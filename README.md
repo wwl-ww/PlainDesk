@@ -4,7 +4,7 @@ PlainDesk 是一个铺满所选 Windows 显示器的纯文本桌面。首次运�
 
 ## 下载
 
-从 [GitHub Releases](https://github.com/wwl-ww/PlainDesk/releases/latest) 下载适合 Windows x64 或 ARM64 的便携包。解压到固定文件夹后运行 `PlainDesk.exe`，包内已包含 .NET 运行时。
+从 [GitHub Releases](https://github.com/wwl-ww/PlainDesk/releases/latest) 下载适合 Windows x64 或 ARM64 的 `Setup.exe` 安装包。安装程序会创建开始菜单入口，可选登录 Windows 时启动。也可下载 ZIP 便携包，解压后运行 `PlainDesk.exe`。两种包均已包含 .NET 运行时。
 
 ## 使用
 
