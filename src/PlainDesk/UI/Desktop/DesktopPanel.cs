@@ -29,7 +29,7 @@ internal sealed partial class DesktopPanel : Form
     private readonly TextBox search = new();
     private readonly Dictionary<Guid, Control> rows = new();
     private readonly Dictionary<Guid, Label> copyLabels = new();
-    private readonly Action<Memo[]> save;
+    private readonly Func<Memo[], Memo[]> save;
     private readonly Action<MemoDraft?> saveDraft;
     private readonly Action<DesktopPreferences> savePreferences;
     private readonly Action<string> writeClipboard;
@@ -47,7 +47,7 @@ internal sealed partial class DesktopPanel : Form
     private Rectangle workArea;
     private int dpi = 96;
 
-    public DesktopPanel(Memo[] notes, Action<Memo[]> save, MemoDraft? recoveredDraft, Action<MemoDraft?> saveDraft,
+    public DesktopPanel(Memo[] notes, Func<Memo[], Memo[]> save, MemoDraft? recoveredDraft, Action<MemoDraft?> saveDraft,
         DesktopPreferences preferences, Action<DesktopPreferences> savePreferences, Action<string>? writeClipboard = null)
     {
         this.notes = notes;
@@ -68,7 +68,9 @@ internal sealed partial class DesktopPanel : Form
             }
             else
             {
-                openId = notes.Any(note => note.Id == recoveredDraft.MemoId) ? recoveredDraft.MemoId : null;
+                bool editedExternally = saved is not null && recoveredDraft.OriginalText is not null
+                    && Normalize(saved.Text) != Normalize(recoveredDraft.OriginalText);
+                openId = editedExternally ? null : notes.FirstOrDefault(note => note.Id == recoveredDraft.MemoId)?.Id;
                 draft = recoveredDraft with { MemoId = openId, NewMemoId = saved is null ? recoveredDraft.NewMemoId : null };
                 view = View.Editor;
             }
@@ -123,6 +125,14 @@ internal sealed partial class DesktopPanel : Form
     }
 
     protected override bool ShowWithoutActivation => true;
+
+    public bool IsEditing => view is View.Editor or View.Reader;
+
+    public void RefreshMemos(Memo[] updated)
+    {
+        notes = updated;
+        Render(preserveScroll: true);
+    }
 
     public void Fit(Size displaySize, Rectangle workspace, int deviceDpi)
     {
@@ -317,11 +327,10 @@ internal sealed partial class DesktopPanel : Form
     {
         try
         {
-            save(updated);
-            notes = updated;
+            notes = save(updated);
             return true;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.DecoderFallbackException)
         {
             SetStatus("保存失败。请检查备忘文件夹权限后重试。");
             return false;
