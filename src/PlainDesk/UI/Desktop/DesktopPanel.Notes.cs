@@ -21,21 +21,29 @@ internal sealed partial class DesktopPanel
         Memo[] visible = query.Length == 0
             ? notes
             : notes.Where(note => note.Matches(query)).ToArray();
+        if (rows.Count > 0)
+        {
+            var visibleIds = visible.Select(note => note.Id).ToHashSet();
+            foreach (Guid id in rows.Keys.Where(id => !visibleIds.Contains(id)).ToArray())
+                RemoveNoteRow(id);
+        }
         if (visible.Length == 0)
         {
-            int height = Math.Min(D(73), limit);
-            var empty = new Label
+            SetListScroll(0);
+            if (emptyNotes is null)
             {
-                Text = notes.Length == 0 ? "点「新增」创建条目。" : "没有匹配的条目。",
-                BackColor = Background,
-                ForeColor = Muted,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(D(12), 0, D(8), 0),
-                Dock = DockStyle.Fill
-            };
-            body.Controls.Add(empty);
-            return height;
+                emptyNotes = new Label
+                {
+                    BackColor = Background, ForeColor = Muted, TextAlign = ContentAlignment.MiddleLeft,
+                    Padding = new Padding(D(12), 0, D(8), 0), Dock = DockStyle.Fill
+                };
+                body.Controls.Add(emptyNotes);
+            }
+            emptyNotes.Text = notes.Length == 0 ? "点「新增」创建条目。" : "没有匹配的条目。";
+            return Math.Min(D(73), limit);
         }
+        emptyNotes?.Dispose();
+        emptyNotes = null;
 
         int toolsWidth = D(TypeLabelWidth) + D(view == View.Order ? 126 : 50);
         using Graphics graphics = CreateGraphics();
@@ -49,28 +57,62 @@ internal sealed partial class DesktopPanel
             total = layouts.Sum(RowHeight);
         }
 
-        int top = 0;
+        int scrollHeight = total > limit ? total : 0;
+        if (scrollHeight == 0)
+            SetListScroll(0);
+        int top = body.AutoScrollPosition.Y;
         for (int i = 0; i < visible.Length; i++)
         {
+            Memo note = visible[i];
             int height = RowHeight(layouts[i]);
-            Control row = BuildRow(visible[i], previews[i], i, width, toolsWidth, height, layouts[i]);
-            row.Location = new Point(0, top);
-            body.Controls.Add(row);
-            rows.Add(visible[i].Id, row);
+            if (!rows.TryGetValue(note.Id, out Control? row) || !Equals(row.Tag, note) ||
+                row.Width != width || row.Height != height ||
+                row.Controls.OfType<MemoPreview>().First().Text != previews[i])
+            {
+                RemoveNoteRow(note.Id);
+                row = BuildRow(note, previews[i], width, toolsWidth, height, layouts[i]);
+                row.Location = new Point(0, top);
+                body.Controls.Add(row);
+                rows.Add(note.Id, row);
+            }
+            else
+            {
+                row.Location = new Point(0, top);
+            }
+            row.TabIndex = i;
+            if (view == View.Order)
+            {
+                foreach (ActionButton button in row.Controls.OfType<ActionButton>())
+                    button.Enabled = button.Icon == ActionIcon.Down ? i + 1 < visible.Length : i > 0;
+            }
+            if (body.Controls.GetChildIndex(row) != i)
+                body.Controls.SetChildIndex(row, i);
             top += height;
         }
 
-        int visibleHeight = Math.Min(total, limit);
-        if (total > visibleHeight)
-        {
-            body.AutoScroll = true;
-            body.AutoScrollMinSize = new Size(0, total);
-        }
-
-        return visibleHeight;
+        SetListScroll(scrollHeight);
+        return Math.Min(total, limit);
 
         MemoPreview.ContentLayout[] MeasureRows(int memoWidth) =>
             visible.Select((note, index) => MeasureMemo(graphics, note, previews[index], memoWidth)).ToArray();
+    }
+
+    private void RemoveNoteRow(Guid id)
+    {
+        rowMetadata.Remove(id);
+        if (rows.Remove(id, out Control? row))
+            row.Dispose();
+    }
+
+    private void SetListScroll(int contentHeight)
+    {
+        if (contentHeight == 0 && body.AutoScroll)
+            body.AutoScrollPosition = Point.Empty;
+        var minSize = new Size(0, contentHeight);
+        if (body.AutoScrollMinSize != minSize)
+            body.AutoScrollMinSize = minSize;
+        if (body.AutoScroll != (contentHeight > 0))
+            body.AutoScroll = contentHeight > 0;
     }
 
     private static string SearchPreview(Memo note, string query)
@@ -107,7 +149,7 @@ internal sealed partial class DesktopPanel
 
     private Font NoteFont(string text) => HasCjkText(text) ? readingFont : memoFont;
 
-    private Control BuildRow(Memo note, string content, int index, int width, int toolsWidth, int contentHeight,
+    private Control BuildRow(Memo note, string content, int width, int toolsWidth, int contentHeight,
         MemoPreview.ContentLayout layout)
     {
         var row = new Panel { Size = new Size(width, contentHeight), BackColor = Background, Tag = note };
@@ -128,10 +170,11 @@ internal sealed partial class DesktopPanel
         preview.SetBounds(0, 0, contentWidth, contentHeight - 1);
         preview.Click += (_, _) =>
         {
+            var current = (Memo)preview.Tag!;
             if (ordering)
-                Copy(note);
+                Copy(current);
             else
-                ActivateEntry(note);
+                ActivateEntry(current);
         };
         preview.Tag = note;
         preview.MouseUp += (_, e) =>
@@ -143,9 +186,9 @@ internal sealed partial class DesktopPanel
 
         if (ordering)
         {
-            AddRowButton("移到最前", ActionIcon.Top, 122, index > 0, () => MoveNote(index, 0, ActionIcon.Top));
-            AddRowButton("上移备忘", ActionIcon.Up, 82, index > 0, () => MoveNote(index, index - 1, ActionIcon.Up));
-            AddRowButton("下移备忘", ActionIcon.Down, 42, index + 1 < notes.Length, () => MoveNote(index, index + 1, ActionIcon.Down));
+            AddRowButton("移到最前", ActionIcon.Top, 122, () => MoveNote(row.TabIndex, 0, ActionIcon.Top));
+            AddRowButton("上移备忘", ActionIcon.Up, 82, () => MoveNote(row.TabIndex, row.TabIndex - 1, ActionIcon.Up));
+            AddRowButton("下移备忘", ActionIcon.Down, 42, () => MoveNote(row.TabIndex, row.TabIndex + 1, ActionIcon.Down));
         }
         else
         {
@@ -173,10 +216,9 @@ internal sealed partial class DesktopPanel
         row.Controls.Add(separator);
         return row;
 
-        void AddRowButton(string label, ActionIcon icon, int inset, bool enabled, Action action)
+        void AddRowButton(string label, ActionIcon icon, int inset, Action action)
         {
             var button = MakeButton(label, icon, action, iconOnly: true);
-            button.Enabled = enabled;
             button.SetBounds(width - D(inset), (contentHeight - D(38)) / 2, D(38), D(38));
             row.Controls.Add(button);
         }

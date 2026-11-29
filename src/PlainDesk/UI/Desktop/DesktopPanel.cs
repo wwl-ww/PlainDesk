@@ -4,7 +4,7 @@ using static PlainDesk.DesktopTheme;
 
 namespace PlainDesk;
 
-internal sealed partial class DesktopPanel : Form
+internal sealed partial class DesktopPanel : DesktopSurfaceForm
 {
     private enum View { Notes, Editor, Reader, Order }
 
@@ -22,16 +22,16 @@ internal sealed partial class DesktopPanel : Form
     private Font readingFont;
     private Font boldMemoFont;
     private Font boldReadingFont;
-    private readonly Panel header = new();
-    private readonly Panel body = new();
-    private readonly Panel memoActions = new() { AccessibleName = "条目操作", AccessibleRole = AccessibleRole.Grouping, Visible = false };
+    private readonly Panel header = new BufferedSection();
+    private readonly Panel body = new BufferedSection();
+    private readonly Panel memoActions = new BufferedSection { AccessibleName = "条目操作", AccessibleRole = AccessibleRole.Grouping, Visible = false };
     private readonly Label rule = new();
     private readonly Label status = new();
     private readonly System.Windows.Forms.Timer statusTimer = new() { Interval = 1500 };
     private readonly System.Windows.Forms.Timer draftTimer = new() { Interval = 300 };
     private readonly System.Windows.Forms.Timer rowFeedbackTimer = new() { Interval = 1600 };
-    private readonly Panel toolbar = new();
-    private readonly Panel searchField = new();
+    private readonly Panel toolbar = new BufferedSection();
+    private readonly Panel searchField = new BufferedSection();
     private readonly TextBox search = new();
     private readonly ToolTip iconTips = new() { InitialDelay = 400 };
     private readonly ReferenceRegion reference;
@@ -53,12 +53,17 @@ internal sealed partial class DesktopPanel : Form
     private Guid? openId;
     private TextBoxBase? editor;
     private TextBox? titleInput;
+    private Label? contentCaption;
+    private int editorToolbarDpi;
     private ActionButton? primaryAction;
     private ActionButton? searchButton;
     private bool searchExpanded;
     private Guid? expandedMemoId;
     private bool choosingMemoColor;
     private Control? memoActionsAnchor;
+    private Label? emptyNotes;
+    private (View View, int Dpi, int Width, bool SearchExpanded, bool CanSort, bool ExistingEntry)? headerLayout;
+    private (View View, int Dpi, int TextSize)? notesLayout;
     private Rectangle workArea;
     private bool referenceOnOtherDisplay;
     private ExtensionManifest[] extensions = [];
@@ -169,17 +174,20 @@ internal sealed partial class DesktopPanel : Form
             draftTimer.Start();
     }
 
-    protected override bool ShowWithoutActivation => true;
-
     public bool IsEditing => view is View.Editor or View.Reader;
 
     public void SyncExtensions(ExtensionManifest[] active)
     {
         if (extensions.SequenceEqual(active))
             return;
+        var previousPlacement = LocalReferencePlacement();
         extensions = active;
-        if (!workArea.IsEmpty)
+        if (workArea.IsEmpty)
+            return;
+        if (LocalReferencePlacement() != previousPlacement)
             Render(preserveScroll: true);
+        else if (previousPlacement != ReferencePlacement.Hidden)
+            reference.ShowExtensions(active);
     }
 
     public void SetReferenceOnOtherDisplay(bool attached)
@@ -264,25 +272,27 @@ internal sealed partial class DesktopPanel : Form
         int scroll = preserveScroll ? -body.AutoScrollPosition.Y : 0;
         editor = null;
         titleInput = null;
-        primaryAction = null;
-        searchButton = null;
+        contentCaption = null;
 
         SuspendLayout();
+        if (memoActionsAnchor?.Tag is Memo previousAnchor && expandedMemoId != previousAnchor.Id)
+            SetMemoActionExpanded(previousAnchor.Id, false);
         ClearMemoActions();
         body.SuspendLayout();
-        ClearControls(header);
-        ClearControls(toolbar);
-        ClearControls(body);
-        rows.Clear();
-        rowMetadata.Clear();
-        body.AutoScroll = false;
-        body.AutoScrollMinSize = Size.Empty;
-        body.Padding = Padding.Empty;
+        var nextNotesLayout = (view, dpi, preferences.TextSize);
+        if (notesLayout != nextNotesLayout)
+        {
+            ClearControls(body);
+            rows.Clear();
+            rowMetadata.Clear();
+            emptyNotes = null;
+            body.AutoScroll = false;
+            body.AutoScrollMinSize = Size.Empty;
+            body.Padding = Padding.Empty;
+        }
+        notesLayout = view is View.Notes or View.Order ? nextNotesLayout : null;
 
-        var placement = referenceOnOtherDisplay ? ReferencePlacement.Hidden
-            : (preferences.ReferenceDisplayId is not null || extensions.Length != 0) && preferences.Reference == ReferencePlacement.Hidden
-                ? ReferencePlacement.Right : preferences.Reference;
-        WorkspaceLayout arrangement = WorkspaceLayout.Arrange(workArea, dpi, preferences with { Reference = placement },
+        WorkspaceLayout arrangement = WorkspaceLayout.Arrange(workArea, dpi, preferences with { Reference = LocalReferencePlacement() },
             D(MemoActionSize) + D(MemoActionGap) + D(4));
         reference.Visible = !arrangement.Reference.IsEmpty;
         if (!arrangement.Reference.IsEmpty)
@@ -298,6 +308,8 @@ internal sealed partial class DesktopPanel : Form
         int bodyTop = headerTop + headerHeight + D(14);
         searchField.Visible = view == View.Notes && searchExpanded;
         toolbar.Visible = view == View.Editor;
+        if (view != View.Editor)
+            ClearControls(toolbar);
         if (view == View.Notes && searchExpanded)
         {
             int fieldWidth = Math.Min(D(520), width);
@@ -324,7 +336,16 @@ internal sealed partial class DesktopPanel : Form
 
         header.SetBounds(left, headerTop, width, headerHeight);
         rule.SetBounds(left, header.Bottom + D(2), width, 1);
-        BuildHeader(statusInHeader ? statusLeft - D(8) : actionsLeft - D(12), actionsLeft);
+        var nextHeaderLayout = (view, dpi, width, view == View.Notes && searchExpanded,
+            view == View.Notes && notes.Length > 1, view == View.Editor && openId.HasValue);
+        if (headerLayout != nextHeaderLayout)
+        {
+            ClearControls(header);
+            primaryAction = null;
+            searchButton = null;
+            BuildHeader(statusInHeader ? statusLeft - D(8) : actionsLeft - D(12), actionsLeft);
+            headerLayout = nextHeaderLayout;
+        }
 
         int bodyHeight = view == View.Editor
             ? BuildEditor(width, bodyLimit)
@@ -358,6 +379,10 @@ internal sealed partial class DesktopPanel : Form
             newInput.Focus();
         }
     }
+
+    private ReferencePlacement LocalReferencePlacement() => referenceOnOtherDisplay ? ReferencePlacement.Hidden
+        : (preferences.ReferenceDisplayId is not null || extensions.Length != 0) && preferences.Reference == ReferencePlacement.Hidden
+            ? ReferencePlacement.Right : preferences.Reference;
 
     private void BuildHeader(int captionWidth, int actionsLeft)
     {
@@ -525,6 +550,21 @@ internal sealed partial class DesktopPanel : Form
     {
         while (parent.Controls.Count > 0)
             parent.Controls[0].Dispose();
+    }
+
+    private sealed class BufferedSection : Panel
+    {
+        public BufferedSection() => DoubleBuffered = true;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var parameters = base.CreateParams;
+                parameters.ExStyle |= WindowsDesktop.CompositedStyle;
+                return parameters;
+            }
+        }
     }
 
     protected override void Dispose(bool disposing)

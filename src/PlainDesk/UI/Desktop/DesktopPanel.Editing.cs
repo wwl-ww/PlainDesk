@@ -15,16 +15,25 @@ internal sealed partial class DesktopPanel
         int stepX = buttonWidth + D(4);
         int stepY = D(38);
         int columns = Math.Clamp((width - left + D(4)) / stepX, 1, kinds.Length);
-        toolbar.Controls.Add(new Label { Text = "类型", ForeColor = Muted, AutoSize = true, Location = new Point(D(2), D(8)) });
-        for (int i = 0; i < kinds.Length; i++)
+        if (toolbar.Controls.Count == 0 || toolbar.Width != width || editorToolbarDpi != dpi)
         {
-            MemoKind kind = kinds[i];
-            var button = MakeButton(kind.Label(), EntryTypeLabel.IconFor(kind), () => SelectEditorKind(kind), primary: kind == current);
-            button.AccessibleName = kind == MemoKind.Software ? "软件（快捷方式）" : kind.Label();
-            button.AccessibleDescription = kind == current ? "当前类型" : null;
-            button.Tag = kind;
-            button.SetBounds(left + i % columns * stepX, i / columns * stepY, buttonWidth, D(34));
-            toolbar.Controls.Add(button);
+            ClearControls(toolbar);
+            toolbar.Controls.Add(new Label { Text = "类型", ForeColor = Muted, AutoSize = true, Location = new Point(D(2), D(8)) });
+            for (int i = 0; i < kinds.Length; i++)
+            {
+                MemoKind kind = kinds[i];
+                var button = MakeButton(kind.Label(), EntryTypeLabel.IconFor(kind), () => SelectEditorKind(kind));
+                button.AccessibleName = kind == MemoKind.Software ? "软件（快捷方式）" : kind.Label();
+                button.Tag = kind;
+                button.SetBounds(left + i % columns * stepX, i / columns * stepY, buttonWidth, D(34));
+                toolbar.Controls.Add(button);
+            }
+            editorToolbarDpi = dpi;
+        }
+        foreach (ActionButton button in toolbar.Controls.OfType<ActionButton>())
+        {
+            button.Primary = Equals(button.Tag, current);
+            button.AccessibleDescription = button.Primary ? "当前类型" : null;
         }
         return (kinds.Length + columns - 1) / columns * stepY + D(8);
     }
@@ -51,8 +60,16 @@ internal sealed partial class DesktopPanel
             return;
         UpdateEditorDraft(shell: shell);
         SetStatus(string.Empty);
-        Render();
-        body.Controls.OfType<ActionButton>().First(button => Equals(button.Tag, shell)).Focus();
+        string fieldName = EditorFieldName();
+        contentCaption!.Text = fieldName;
+        editor!.AccessibleName = fieldName;
+        foreach (ActionButton button in body.Controls.OfType<ActionButton>().Where(button => button.Tag is ScriptShell))
+        {
+            button.Primary = Equals(button.Tag, shell);
+            button.AccessibleDescription = button.Primary ? "当前命令解释器" : null;
+            if (button.Primary)
+                button.Focus();
+        }
     }
 
     private string EditorFieldName() => EditorKind() switch
@@ -127,7 +144,7 @@ internal sealed partial class DesktopPanel
         }
 
         string fieldName = EditorFieldName();
-        AddFieldLabel(fieldName, contentLabelTop);
+        contentCaption = AddFieldLabel(fieldName, contentLabelTop);
         if (kind is MemoKind.Software or MemoKind.File)
             AddFieldAction("选择文件", ActionIcon.Paperclip, ChooseEntryFile, contentLabelTop, D(104));
         editor = singleLine ? CreateLineInput(fieldName, kind == MemoKind.Link ? "https://" : "输入完整路径或选择文件")
@@ -139,11 +156,12 @@ internal sealed partial class DesktopPanel
         editor.TextChanged += (_, _) => UpdateEditorDraft();
         return Math.Min(totalHeight, limit);
 
-        void AddFieldLabel(string label, int top)
+        Label AddFieldLabel(string label, int top)
         {
             var caption = new Label { Text = label, ForeColor = Muted, TextAlign = ContentAlignment.MiddleLeft, AutoSize = true };
             caption.Location = new Point(D(2), top + D(6));
             body.Controls.Add(caption);
+            return caption;
         }
 
         void AddFieldAction(string label, ActionIcon icon, Action action, int top, int size)

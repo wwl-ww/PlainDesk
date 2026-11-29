@@ -13,7 +13,7 @@ internal sealed class ActionButton : Button
 {
     private const TextFormatFlags LabelFlags = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding
         | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter;
-    private readonly bool primary;
+    private bool primary;
     private readonly int radius;
     private readonly int focusStroke;
     private readonly int iconSize;
@@ -42,6 +42,18 @@ internal sealed class ActionButton : Button
     }
 
     public ActionIcon Icon { get; }
+
+    public bool Primary
+    {
+        get => primary;
+        set
+        {
+            if (primary == value)
+                return;
+            primary = value;
+            Invalidate();
+        }
+    }
 
     public bool Emphasized
     {

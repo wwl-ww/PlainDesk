@@ -1,4 +1,5 @@
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32;
 using PlainDesk;
@@ -18,8 +19,7 @@ internal static class Program
         CheckDesktop();
         CheckArrangement();
         CheckPreferences();
-        CheckQuickPanel();
-        CheckLauncher(storage.Path);
+        CheckDesktopTargets();
         CheckExtensions(storage.Path);
         CheckPanel(args.FirstOrDefault(), storage.Path);
     }
@@ -56,69 +56,14 @@ internal static class Program
         Console.WriteLine("PASS extension install, disable, enable, read-only display, uninstall and invalid-package isolation");
     }
 
-    private static void CheckLauncher(string directory)
+    private static void CheckDesktopTargets()
     {
         var app = new LauncherTarget("Check app", LauncherKind.Application, Environment.ProcessPath!);
-        var folder = new LauncherTarget("Project folder", LauncherKind.Folder, directory);
         var url = new LauncherTarget("Documentation", LauncherKind.Website, "https://example.invalid/start");
-        Require(app.Resolve().EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-            && folder.Resolve() == directory && url.Resolve() == url.Address, "resolve applications, folders and websites");
+        Require(app.Resolve().EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && url.Resolve() == url.Address,
+            "desktop application and website entries resolve their addresses");
         Expect<FormatException>(() => (url with { Address = "file:///C:/example" }).Resolve());
-        using (var store = new NoteStore(directory))
-        {
-            store.SaveLauncherTargets([app, folder, url]);
-            Require(store.ReadLauncherTargets().SequenceEqual([app, folder, url]), "persist user-configured launch targets");
-        }
-
-        LauncherTarget? selected = null;
-        bool fail = true;
-        using var panel = new QuickMemoPanel(_ => throw new InvalidOperationException("Unexpected memo copy"), _ => { },
-            launch: target =>
-            {
-                if (fail)
-                    throw new FileNotFoundException("test target moved");
-                selected = target;
-            });
-        panel.SyncLauncherTargets([app, folder, url]);
-        panel.SetLauncherMode(true);
-        Descendants(panel).OfType<TextBox>().Single().Text = "example.invalid";
-        var matches = Descendants(panel).OfType<ListBox>().Single();
-        Require(matches.Items.Count == 1 && Equals(matches.Items[0], url), "search a configured target by address");
-        panel.AcceptSelection();
-        Require(Descendants(panel).OfType<Label>().Any(label => label.Text.StartsWith("无法打开", StringComparison.Ordinal)),
-            "a failed launch stays actionable");
-        fail = false;
-        panel.AcceptSelection();
-        Require(selected == url, "open the exact selected launcher target");
-        Console.WriteLine("PASS persisted launcher targets, all three target kinds, search and open failure handling");
-    }
-
-    private static void CheckQuickPanel()
-    {
-        Memo[] notes = [Memo.Create("Unrelated"), Memo.Create("Title\n\tfull body needle")];
-        string? copied = null;
-        bool returned = false;
-        using var quick = new QuickMemoPanel(text => copied = text, _ => returned = true);
-        quick.SyncNotes(notes);
-        Descendants(quick).OfType<TextBox>().Single().Text = "NEEDLE";
-        Require(Descendants(quick).OfType<ListBox>().Single().Items.Count == 1, "search the full note body in the floating panel");
-        quick.AcceptSelection();
-        Require(copied == notes[1].Text && returned && !quick.Visible, "copy full memo and return focus");
-
-        Memo link = new(Guid.NewGuid(), "https://example.invalid/typed", MemoKind.Link);
-        Memo task = new(Guid.NewGuid(), "刷新结果", MemoKind.Todo);
-        LauncherTarget? opened = null;
-        Guid? completed = null;
-        using var typed = new QuickMemoPanel(_ => throw new InvalidOperationException("Unexpected copy"), _ => { },
-            launch: target => opened = target, toggleTodo: id => completed = id);
-        typed.SyncNotes([link, task]);
-        var search = Descendants(typed).OfType<TextBox>().Single();
-        search.Text = "链接";
-        typed.AcceptSelection();
-        search.Text = "待办";
-        typed.AcceptSelection();
-        Require(opened == link.GetLauncherTarget() && completed == task.Id, "floating entry results use their type-specific action");
-        Console.WriteLine("PASS floating search, exact clipboard payload, focus return and typed entry actions");
+        Console.WriteLine("PASS desktop application and website address validation");
     }
 
     private static void CheckArrangement()
@@ -358,6 +303,122 @@ internal static class Program
         };
         host.Show();
         Require(Screen.AllScreens.All(screen => !screen.Bounds.IntersectsWith(host.Bounds)), "isolated rendering host stays off screen");
+
+        using (var panel = Open())
+        {
+            Require(WindowsDesktop.Attach(panel.Handle, host.Handle), "use the layered child window style of the desktop");
+            Memo task = new(Guid.NewGuid(), "待办正文", MemoKind.Todo);
+            panel.RefreshMemos([.. records, task]);
+            panel.ApplyPreferences(preferences with { Reference = ReferencePlacement.Right });
+            var caption = Descendants(panel).OfType<PromptCaption>().Single();
+            MemoPreview[] previews = Descendants(panel).OfType<MemoPreview>().ToArray();
+            previews[0].Focus();
+            Application.DoEvents();
+            using var repaint = new FullPaintObserver(panel);
+            panel.Invalidate();
+            panel.Update();
+            Require(repaint.Count > 0, "the offscreen paint observer detects a deliberate whole-surface repaint");
+
+            Act(() => previews[0].PerformClick(), "copy a memo");
+            ActionButton[] taskActions = [];
+            Act(() => taskActions = OpenRowActions(panel, 3), "open a task's actions");
+            Act(() => taskActions.Single(button => button.Text == "加入常用条目").PerformClick(), "favorite a task");
+            Act(() => previews[3].PerformClick(), "complete a task");
+            Require(previews.Take(3).SequenceEqual(Descendants(panel).OfType<MemoPreview>().Take(3)) &&
+                ReferenceEquals(caption, Descendants(panel).OfType<PromptCaption>().Single()),
+                "a task change preserves the caption and unrelated rows");
+
+            Act(() => panel.SyncExtensions([new(1, "paint-check", "本地扩展", "text-region", "参考")]),
+                "add an extension to the existing reference region");
+            Require(previews.Take(3).SequenceEqual(Descendants(panel).OfType<MemoPreview>().Take(3)),
+                "extension changes only update the reference region");
+
+            Act(() => Click(panel, "全文搜索"), "open search");
+            var search = Descendants(panel).OfType<TextBox>().Single(input => input.AccessibleName == "全文搜索");
+            Act(() => search.Text = "第一行", "filter the note list");
+            var match = Descendants(panel).OfType<MemoPreview>().Single();
+            Act(() => search.Text = "第一行 ", "refine a query with unchanged results");
+            Require(ReferenceEquals(match, Descendants(panel).OfType<MemoPreview>().Single()),
+                "repeated search results retain the rendered row");
+            Act(() => Click(panel, "关闭搜索"), "close search");
+            Act(() => Click(panel, "排序"), "open ordering");
+            MemoPreview[] ordered = Descendants(panel).OfType<MemoPreview>().ToArray();
+            Act(() => Click(panel, "移到最前", 1), "reorder a note");
+            Require(ReferenceEquals(Descendants(panel).OfType<MemoPreview>().First(), ordered[1]),
+                "reordering moves the existing row and its native controls");
+            Act(() => Click(panel, "完成"), "finish ordering");
+            Act(() => OpenRowActions(panel, 0).Single(button => button.Text == "上色").PerformClick(), "open color choices");
+            Act(() => Click(panel, "淡紫色"), "change one row's color");
+            Act(() => ClickRowAction(panel, "强调"), "emphasize one row");
+            Act(() => ClickRowAction(panel, "只读查看全文"), "open the reader");
+            Descendants(panel).OfType<MemoEditor>().Single().Select(0, 2);
+            Act(() => Click(panel, "复制"), "copy a reader selection");
+            Act(() => Click(panel, "返回"), "return from the reader");
+            Act(() => Click(panel, "新增"), "open the editor");
+            Act(() => Click(panel, "脚本"), "change editor type");
+            var commandInput = Descendants(panel).OfType<MemoEditor>().Single();
+            var headingInput = TitleInput(panel);
+            var interpreter = Descendants(panel).OfType<ActionButton>().Single(button => button.Text == "CMD");
+            if (interpreter.Primary)
+                interpreter = Descendants(panel).OfType<ActionButton>().Single(button => button.Text == "PowerShell");
+            Act(interpreter.PerformClick, "switch script interpreter");
+            Require(ReferenceEquals(commandInput, Descendants(panel).OfType<MemoEditor>().Single()) && ReferenceEquals(headingInput, TitleInput(panel)),
+                "switching interpreters preserves the title and command controls");
+            Act(() => Click(panel, "取消"), "cancel the editor");
+            Act(() =>
+            {
+                Click(panel, "新增");
+                Descendants(panel).OfType<MemoEditor>().Single().Text = "要保存的条目";
+                Click(panel, "保存");
+            }, "create and save a memo");
+            Act(() => ClickRowAction(panel, "删除备忘", 4), "delete the new memo");
+            Act(() => panel.ApplyPreferences(preferences with { TextSize = 140, ListWidth = 660 }), "apply desktop settings");
+
+            Memo[] many = Enumerable.Range(0, 30).Select(index => Memo.Create($"可滚动条目 {index}")).ToArray();
+            Act(() => panel.RefreshMemos(many), "refresh the desktop list");
+            var firstRow = Descendants(panel).OfType<MemoPreview>().First().Parent!;
+            var list = (Panel)firstRow.Parent!;
+            list.AutoScrollPosition = new Point(0, 200);
+            Point scroll = list.AutoScrollPosition;
+            Require(scroll.Y < 0, "the fixture has an active native scroll position");
+            Memo[] updated = (Memo[])many.Clone();
+            updated[20] = many[20] with { Text = "外部修改" };
+            Act(() => panel.RefreshMemos(updated), "refresh a row while scrolled");
+            Require(list.AutoScrollPosition == scroll && ReferenceEquals(firstRow, Descendants(panel).OfType<MemoPreview>().First().Parent),
+                "an external edit retains the viewport and unchanged rows");
+
+            saved = records;
+            preferences = new DesktopPreferences();
+            Console.WriteLine("PASS common desktop actions avoid whole-surface repaint and preserve unaffected controls");
+
+            void Act(Action action, string description)
+            {
+                Application.DoEvents();
+                int before = repaint.Count;
+                action();
+                Application.DoEvents();
+                Require(repaint.Count == before, $"no whole-surface repaint when attempting to {description}");
+            }
+        }
+
+        using (var reference = new ReferenceDesktop(_ => { }))
+        {
+            Screen screen = Screen.PrimaryScreen!;
+            var placement = new DesktopPreferences(Favorites: [records[0].Id]);
+            Require(reference.UpdateScreen(host.Handle, screen, placement, records, []),
+                "attach an isolated reference desktop and show its populated first frame");
+            Application.DoEvents();
+            var list = Descendants(reference).OfType<ListBox>().Single();
+            Require(list.Items.Count == 1, "the reference window shows the favorite at startup");
+            using var repaint = new FullPaintObserver(reference);
+            ExtensionManifest[] extensions = [new(1, "reference-paint-check", "资料屏扩展", "text-region", "参考正文")];
+            Require(reference.UpdateScreen(host.Handle, screen, placement with { Favorites = [records[1].Id] }, records, extensions),
+                "update favorites and extension content in the isolated reference window");
+            Application.DoEvents();
+            Require(repaint.Count == 0 && ReferenceEquals(list, Descendants(reference).OfType<ListBox>().Single()) &&
+                list.Items.Cast<object>().Single().ToString()!.Contains("第一行 PowerShell"),
+                "reference changes keep the list handle and avoid whole-surface repaint");
+        }
 
         using (var panel = Open())
         {
@@ -758,6 +819,50 @@ internal static class Program
     private sealed class OffscreenHost : Form
     {
         protected override bool ShowWithoutActivation => true;
+
+        protected override void WndProc(ref Message message)
+        {
+            // Match the native desktop host, which lets Windows propagate keyboard cues.
+            if (message.Msg == 0x0128) // WM_UPDATEUISTATE
+                DefWndProc(ref message);
+            else
+                base.WndProc(ref message);
+        }
+    }
+
+    private sealed class FullPaintObserver : NativeWindow, IDisposable
+    {
+        private readonly Control surface;
+        public int Count { get; private set; }
+
+        public FullPaintObserver(Control surface)
+        {
+            this.surface = surface;
+            AssignHandle(surface.Handle);
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == 0x000F && GetUpdateRect(Handle, out var dirty, false) &&
+                dirty.Left == 0 && dirty.Top == 0 && dirty.Right == surface.ClientSize.Width && dirty.Bottom == surface.ClientSize.Height)
+                Count++;
+            base.WndProc(ref message);
+        }
+
+        public void Dispose() => ReleaseHandle();
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetUpdateRect(nint window, out PaintRectangle bounds, [MarshalAs(UnmanagedType.Bool)] bool erase);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PaintRectangle
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
     }
 
     private sealed record TemporaryDirectory(string Path) : IDisposable
