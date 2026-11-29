@@ -15,15 +15,21 @@ internal static class Program
         try
         {
             using var store = new NoteStore(directory);
-            using var session = new DesktopSession(store);
+            var notes = store.Read(() => MessageBox.Show("主备忘文件无法读取。要恢复上一份本地备份吗？\n\n异常主文件会另存一份。",
+                "PlainDesk", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes);
+            using var session = new DesktopSession(store, notes);
             Application.Run(session);
+        }
+        catch (OperationCanceledException)
+        {
+            // The user declined recovery.
         }
         catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33)
         {
             MessageBox.Show("备忘文件正在使用。可以通过系统托盘打开或退出正在运行的 PlainDesk。",
                 "PlainDesk", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
         {
             MessageBox.Show($"无法读取备忘。请检查备忘文件夹后重新打开。\n\n{directory}\n\n{error.Message}",
                 "PlainDesk", MessageBoxButtons.OK, MessageBoxIcon.Error);

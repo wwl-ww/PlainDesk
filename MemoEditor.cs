@@ -1,11 +1,9 @@
-using System.Runtime.InteropServices;
-
 namespace PlainDesk;
 
 internal sealed class MemoEditor : RichTextBox
 {
-    private const uint SetTextMode = 0x0400 + 89;
-    private const int PlainText = 1;
+    private const int PasteMessage = 0x0302;
+    private bool applyingDisplayOptions;
 
     public MemoEditor()
     {
@@ -22,13 +20,59 @@ internal sealed class MemoEditor : RichTextBox
         Dock = DockStyle.Fill;
     }
 
-    protected override void OnHandleCreated(EventArgs e)
+    protected override void WndProc(ref Message message)
     {
-        // The Rich Edit control must be empty when switching to plain-text mode.
-        SendMessage(Handle, SetTextMode, PlainText, 0);
-        base.OnHandleCreated(e);
+        if (message.Msg == PasteMessage)
+        {
+            PastePlainText();
+            return;
+        }
+        base.WndProc(ref message);
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
+    protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+    {
+        if (keyData == (Keys.Control | Keys.V) || keyData == (Keys.Shift | Keys.Insert))
+        {
+            PastePlainText();
+            return true;
+        }
+        return base.ProcessCmdKey(ref message, keyData);
+    }
+
+    private void PastePlainText()
+    {
+        if (!ReadOnly)
+            Paste(DataFormats.GetFormat(DataFormats.UnicodeText));
+    }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        if (!applyingDisplayOptions)
+            base.OnTextChanged(e);
+    }
+
+    public void ApplyDisplayOptions(bool wrap, int tabWidth)
+    {
+        string text = Text;
+        int start = SelectionStart;
+        int length = SelectionLength;
+        applyingDisplayOptions = true;
+        try
+        {
+            WordWrap = wrap;
+            ScrollBars = wrap ? RichTextBoxScrollBars.Vertical : RichTextBoxScrollBars.Both;
+            if (Text != text)
+                Text = text;
+            int space = Math.Max(1, TextRenderer.MeasureText(new string(' ', tabWidth), Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width);
+            SelectAll();
+            SelectionTabs = Enumerable.Range(1, 32).Select(index => index * space).ToArray();
+            Select(start, length);
+        }
+        finally
+        {
+            applyingDisplayOptions = false;
+        }
+    }
 }

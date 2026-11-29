@@ -3,7 +3,7 @@ using static PlainDesk.DesktopTheme;
 
 namespace PlainDesk;
 
-internal enum ActionIcon { Add, Sort, Check, Cancel, Edit, Up, Down }
+internal enum ActionIcon { Add, Sort, Check, Cancel, Edit, Up, Down, Top, Read, Undo, Copy }
 
 internal sealed class ActionButton : Button
 {
@@ -120,6 +120,24 @@ internal sealed class ActionButton : Button
             case ActionIcon.Down:
                 graphics.DrawLine(pen, 8, 3, 8, 13);
                 graphics.DrawLines(pen, new Point[] { new(4, 9), new(8, 13), new(12, 9) });
+                break;
+            case ActionIcon.Top:
+                graphics.DrawLine(pen, 4, 2, 12, 2);
+                graphics.DrawLine(pen, 8, 6, 8, 14);
+                graphics.DrawLines(pen, new Point[] { new(4, 10), new(8, 6), new(12, 10) });
+                break;
+            case ActionIcon.Read:
+                graphics.DrawRectangle(pen, 3, 2, 10, 12);
+                graphics.DrawLine(pen, 6, 6, 10, 6);
+                graphics.DrawLine(pen, 6, 10, 10, 10);
+                break;
+            case ActionIcon.Undo:
+                graphics.DrawLines(pen, new Point[] { new(6, 3), new(2, 7), new(6, 11) });
+                graphics.DrawLines(pen, new Point[] { new(2, 7), new(11, 7), new(14, 10), new(14, 13) });
+                break;
+            case ActionIcon.Copy:
+                graphics.DrawRectangle(pen, 6, 6, 8, 8);
+                graphics.DrawLines(pen, new Point[] { new(3, 10), new(3, 3), new(10, 3) });
                 break;
         }
 

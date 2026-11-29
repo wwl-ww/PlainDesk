@@ -1,0 +1,80 @@
+namespace PlainDesk;
+
+internal sealed class PreferencesDialog : Form
+{
+    private sealed record DisplayChoice(string? Id, string Text)
+    {
+        public override string ToString() => Text;
+    }
+
+    public PreferencesDialog(DesktopPreferences preferences, DisplayTarget[] displays, Action<DesktopPreferences> save)
+    {
+        Text = "PlainDesk 桌面设置";
+        AutoScaleMode = AutoScaleMode.Dpi;
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ClientSize = new Size(426, 204);
+        BackColor = DesktopTheme.Background;
+        ForeColor = DesktopTheme.Text;
+
+        var form = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 4
+        };
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 122));
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int i = 0; i < 3; i++)
+            form.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
+        Controls.Add(form);
+
+        var monitor = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+        monitor.Items.Add(new DisplayChoice(null, "跟随主屏"));
+        monitor.Items.AddRange(displays.Select(display => new DisplayChoice(display.Id, display.Label)).ToArray());
+        if (preferences.DisplayId is string disconnected &&
+            !displays.Any(display => string.Equals(display.Id, disconnected, StringComparison.OrdinalIgnoreCase)))
+            monitor.Items.Add(new DisplayChoice(disconnected, "上次选择的显示器（未连接）"));
+        monitor.SelectedItem = monitor.Items.Cast<DisplayChoice>().First(choice =>
+            string.Equals(choice.Id, preferences.DisplayId, StringComparison.OrdinalIgnoreCase));
+        var size = new NumericUpDown { Minimum = 9, Maximum = 18, DecimalPlaces = 1, Increment = 0.5m,
+            Value = preferences.TextSize / 10m, Width = 96 };
+        var width = new NumericUpDown { Minimum = 420, Maximum = 1200, Increment = 20,
+            Value = preferences.ListWidth, Width = 96 };
+
+        AddRow("显示器", monitor, 0);
+        AddRow("正文字号（pt）", size, 1);
+        AddRow("列表宽度（逻辑像素）", width, 2);
+
+        var apply = new Button { Text = "应用", AutoSize = true, ForeColor = DesktopTheme.AccentInk,
+            BackColor = DesktopTheme.Accent, FlatStyle = FlatStyle.Flat };
+        var close = new Button { Text = "关闭", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
+        actions.Controls.AddRange([apply, close]);
+        form.Controls.Add(actions, 0, 3);
+        form.SetColumnSpan(actions, 2);
+        AcceptButton = apply;
+        CancelButton = close;
+        apply.Click += (_, _) =>
+        {
+            try
+            {
+                var selected = (DisplayChoice)monitor.SelectedItem!;
+                save(preferences with { DisplayId = selected.Id, TextSize = (int)(size.Value * 10), ListWidth = (int)width.Value });
+                Close();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                MessageBox.Show(this, "无法保存桌面设置，请检查数据文件夹后重试。", "PlainDesk",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        };
+
+        void AddRow(string label, Control control, int index)
+        {
+            form.Controls.Add(new Label { Text = label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, index);
+            control.AccessibleName = label;
+            form.Controls.Add(control, 1, index);
+        }
+    }
+}
