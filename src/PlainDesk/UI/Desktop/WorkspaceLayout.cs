@@ -1,5 +1,8 @@
 namespace PlainDesk;
 
+internal readonly record struct DesktopWorkspace(Size DisplaySize, Rectangle WorkArea, int Dpi,
+    DesktopPreferences Preferences, bool ReferenceOnOtherDisplay, ExtensionManifest[] Extensions);
+
 internal readonly record struct WorkspaceLayout(Rectangle Notes, Rectangle Reference)
 {
     public static WorkspaceLayout Arrange(Rectangle work, int dpi, DesktopPreferences preferences, int notesRightGutter = 0)

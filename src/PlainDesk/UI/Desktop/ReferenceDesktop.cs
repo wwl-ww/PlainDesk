@@ -4,7 +4,6 @@ internal sealed class ReferenceDesktop : DesktopSurfaceForm
 {
     private readonly ReferenceRegion region;
     private readonly Font font = new("Microsoft YaHei UI", 11.5f);
-    private Rectangle placement;
 
     public ReferenceDesktop(Action<Guid> toggleTodo)
     {
@@ -22,18 +21,9 @@ internal sealed class ReferenceDesktop : DesktopSurfaceForm
 
     public bool UpdateScreen(nint host, Screen screen, DesktopPreferences preferences, Memo[] notes, ExtensionManifest[] extensions)
     {
-        bool attaching = WindowsDesktop.GetParent(Handle) != host;
-        if ((attaching || !Visible) && !WindowsDesktop.Attach(Handle, host))
-            return false;
-
         Rectangle bounds = screen.Bounds;
-        if (attaching || !Visible || placement != bounds)
-        {
-            ClientSize = bounds.Size;
-            if (!WindowsDesktop.Place(Handle, host, bounds.Location))
-                return false;
-            placement = bounds;
-        }
+        if (!PlaceOnDesktop(host, bounds))
+            return false;
 
         Rectangle work = screen.WorkingArea;
         int dpi = Math.Max(96, (int)WindowsDesktop.GetDpiForWindow(Handle));
@@ -47,7 +37,7 @@ internal sealed class ReferenceDesktop : DesktopSurfaceForm
         region.ShowExtensions(extensions);
         if (!Visible)
             Show();
-        return true;
+        return PresentDesktop();
     }
 
     protected override void Dispose(bool disposing)

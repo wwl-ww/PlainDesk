@@ -18,6 +18,7 @@ internal static class Program
         CheckTypedStorage(Path.Combine(textStorage.Path, "typed"));
         CheckDesktop();
         CheckArrangement();
+        CheckWorkspacePresentation();
         CheckPreferences();
         CheckDesktopTargets();
         CheckExtensions(storage.Path);
@@ -53,7 +54,46 @@ internal static class Program
         Require(catalog.Read().Installed.Length == 0 && catalog.Read().Errors.Length == 1, "uninstall the intended extension only");
         File.WriteAllText(package, JsonSerializer.Serialize(manifest with { ApiVersion = 999 }, json));
         Expect<InvalidDataException>(() => catalog.Install(package));
-        Console.WriteLine("PASS extension install, disable, enable, read-only display, uninstall and invalid-package isolation");
+
+        string? chosen = null;
+        ExtensionManifest[] visible = [];
+        using var manager = new ExtensionManager(catalog, active => visible = active, _ => chosen)
+        {
+            StartPosition = FormStartPosition.Manual,
+            Location = new Point(Screen.AllScreens.Max(screen => screen.Bounds.Right) + 120, 60)
+        };
+        manager.Show();
+        Application.DoEvents();
+        using var repaint = new FullPaintObserver(manager);
+        var list = Descendants(manager).OfType<ListBox>().Single();
+        ClickWithoutFlash("安装 JSON 扩展");
+        Require(list.Items.Count == 0, "canceling the extension picker does not change the inventory");
+        chosen = package;
+        ClickWithoutFlash("安装 JSON 扩展");
+        Require(visible.Length == 0 && list.Items.Count == 0, "reject an invalid package through the install button");
+        File.WriteAllText(package, JsonSerializer.Serialize(manifest, json));
+        ClickWithoutFlash("安装 JSON 扩展");
+        Require(visible.SequenceEqual([manifest]) && list.Items.Count == 1, "install through the extension manager");
+        list.SelectedIndex = 0;
+        var toggle = Descendants(manager).OfType<Button>().Single(button => button.Text == "停用");
+        int enableTransitions = 0;
+        toggle.EnabledChanged += (_, _) => enableTransitions++;
+        ClickWithoutFlash("停用");
+        Require(visible.Length == 0 && toggle.Enabled && enableTransitions == 0, "disable without a transient disabled button");
+        ClickWithoutFlash("启用");
+        Require(visible.SequenceEqual([manifest]) && toggle.Enabled && enableTransitions == 0, "enable without a transient disabled button");
+        ClickWithoutFlash("卸载");
+        Require(visible.Length == 0 && list.Items.Count == 0, "uninstall through the extension manager");
+        Console.WriteLine("PASS extension actions, invalid packages, and read-only extension display without whole-dialog repaint");
+
+        void ClickWithoutFlash(string text)
+        {
+            Application.DoEvents();
+            int before = repaint.Count;
+            Click(manager, text);
+            Application.DoEvents();
+            Require(repaint.Count == before, $"no whole-dialog repaint during {text}");
+        }
     }
 
     private static void CheckDesktopTargets()
@@ -124,6 +164,91 @@ internal static class Program
         }
         Console.WriteLine("PASS settings labels, larger fonts and a fixed footer in short windows");
     }
+
+    private static void CheckWorkspacePresentation()
+    {
+        using var host = new OffscreenHost
+        {
+            StartPosition = FormStartPosition.Manual, FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false,
+            Location = new Point(Screen.AllScreens.Max(screen => screen.Bounds.Right) + 120, 60), Size = new Size(1100, 780)
+        };
+        host.Show();
+        Require(!WindowsDesktop.HasDesktopPanel(host.Handle), "an empty host does not block PlainDesk startup");
+        var preferences = new DesktopPreferences();
+        const string draftText = "恢复草稿\r\nDraft from disk";
+        var draft = new MemoDraft(null, draftText, Guid.NewGuid());
+        using var panel = new DesktopPanel([], updated => updated, draft, _ => { }, preferences, _ => { });
+        var bounds = new Rectangle(host.PointToScreen(new Point(20, 20)), new Size(1000, 710));
+        Require(panel.PlaceOnDesktop(host.Handle, bounds), "prepare the native geometry of a new desktop surface");
+        Require(WindowsDesktop.HasDesktopPanel(host.Handle), "an existing PlainDesk surface blocks an overlapping launch");
+        panel.Show();
+        Require(HasOpacity(panel.Handle, 0), "a shown desktop remains transparent before the first complete frame");
+        var workspace = new DesktopWorkspace(bounds.Size, new Rectangle(Point.Empty, bounds.Size), panel.DeviceDpi, preferences, false, []);
+        panel.UpdateWorkspace(workspace);
+        var input = Descendants(panel).OfType<MemoEditor>().Single();
+        Require(Normalize(input.Text) == Normalize(draftText) && HasOpacity(panel.Handle, 0),
+            "the native recovered draft has been laid out while the surface is still transparent");
+        Require(WindowsDesktop.IsDesktopWindow(host.Handle, host.Handle) &&
+            WindowsDesktop.IsDesktopWindow(input.Handle, host.Handle), "the desktop and its native descendants count as desktop foreground");
+        Require(panel.PresentDesktop() && HasOpacity(panel.Handle, 255), "reveal the finished first frame");
+        Application.DoEvents();
+
+        using var repaint = new FullPaintObserver(panel);
+        for (int i = 0; i < 3; i++)
+        {
+            Require(panel.PlaceOnDesktop(host.Handle, bounds), "repeat the ordinary desktop synchronization");
+            panel.UpdateWorkspace(workspace);
+            Require(panel.PresentDesktop(), "keep the existing presentation");
+        }
+        Application.DoEvents();
+        Require(repaint.Count == 0 && repaint.PositionChanges == 0 &&
+            ReferenceEquals(input, Descendants(panel).OfType<MemoEditor>().Single()),
+            "unchanged reconnect ticks do not move, repaint or rebuild the open editor");
+
+        using var settings = new PreferencesDialog(preferences, [], updated =>
+            panel.UpdateWorkspace(workspace with { Preferences = updated }))
+        {
+            StartPosition = FormStartPosition.Manual,
+            Location = host.Location
+        };
+        Require(!WindowsDesktop.IsDesktopWindow(settings.Handle, host.Handle), "an ordinary top-level dialog is outside the desktop surface");
+        settings.Shown += (_, _) =>
+        {
+            Descendants(settings).OfType<CheckBox>().Single().Checked = false;
+            var tabWidth = Descendants(settings).OfType<ComboBox>().Single(control => control.AccessibleName == "Tab 宽度");
+            tabWidth.SelectedIndex = 5;
+            Click(settings, "应用");
+        };
+        settings.ShowDialog(host);
+        Application.DoEvents();
+        // RichEdit can recreate its own native handle when its display options change.
+        Require(repaint.Count == 0 && repaint.PositionChanges == 0 &&
+            ReferenceEquals(input, Descendants(panel).OfType<MemoEditor>().Single()) && !input.WordWrap &&
+            Normalize(input.Text) == Normalize(draftText) && panel.Workspace.Preferences.TabWidth == 7,
+            "applying editor options through settings preserves the draft and avoids repainting the desktop");
+
+        using var replacement = new OffscreenHost
+        {
+            StartPosition = FormStartPosition.Manual, FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false,
+            Location = new Point(host.Right + 20, host.Top), Size = host.Size
+        };
+        replacement.Show();
+        var replacementBounds = new Rectangle(replacement.PointToScreen(new Point(20, 20)), bounds.Size);
+        nint handle = panel.Handle;
+        Require(panel.PlaceOnDesktop(replacement.Handle, replacementBounds) && HasOpacity(handle, 255),
+            "an already drawn desktop surface stays opaque when the shell host changes");
+        Require(panel.PresentDesktop() && panel.Handle == handle && ReferenceEquals(input, Descendants(panel).OfType<MemoEditor>().Single()) &&
+            !WindowsDesktop.HasDesktopPanel(host.Handle) && WindowsDesktop.HasDesktopPanel(replacement.Handle),
+            "reattach the existing surface and draft without leaving a second hosted window");
+        Console.WriteLine("PASS first frame, duplicate-surface detection, desktop foreground, reattachment and modal settings");
+    }
+
+    private static bool HasOpacity(nint window, byte expected) =>
+        GetLayeredWindowAttributes(window, 0, out byte alpha, out uint flags) && flags == 2 && alpha == expected;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetLayeredWindowAttributes(nint window, nint colorKey, out byte alpha, out uint flags);
 
     private static void CheckTextStore(string root)
     {
@@ -309,7 +434,7 @@ internal static class Program
             Require(WindowsDesktop.Attach(panel.Handle, host.Handle), "use the layered child window style of the desktop");
             Memo task = new(Guid.NewGuid(), "待办正文", MemoKind.Todo);
             panel.RefreshMemos([.. records, task]);
-            panel.ApplyPreferences(preferences with { Reference = ReferencePlacement.Right });
+            SetPreferences(panel, preferences with { Reference = ReferencePlacement.Right });
             var caption = Descendants(panel).OfType<PromptCaption>().Single();
             MemoPreview[] previews = Descendants(panel).OfType<MemoPreview>().ToArray();
             previews[0].Focus();
@@ -320,6 +445,10 @@ internal static class Program
             Require(repaint.Count > 0, "the offscreen paint observer detects a deliberate whole-surface repaint");
 
             Act(() => previews[0].PerformClick(), "copy a memo");
+            Act(() => Require(PressKey(previews[0], Keys.Apps), "the keyboard context-menu key opens row actions"),
+                "open row actions from the keyboard");
+            var firstAction = Descendants(panel).OfType<ActionButton>().Single(button => button.Text == "只读查看全文");
+            Act(() => Require(PressKey(firstAction, Keys.Escape), "Escape closes the row actions"), "dismiss row actions from the keyboard");
             ActionButton[] taskActions = [];
             Act(() => taskActions = OpenRowActions(panel, 3), "open a task's actions");
             Act(() => taskActions.Single(button => button.Text == "加入常用条目").PerformClick(), "favorite a task");
@@ -328,7 +457,7 @@ internal static class Program
                 ReferenceEquals(caption, Descendants(panel).OfType<PromptCaption>().Single()),
                 "a task change preserves the caption and unrelated rows");
 
-            Act(() => panel.SyncExtensions([new(1, "paint-check", "本地扩展", "text-region", "参考")]),
+            Act(() => panel.UpdateWorkspace(panel.Workspace with { Extensions = [new(1, "paint-check", "本地扩展", "text-region", "参考")] }),
                 "add an extension to the existing reference region");
             Require(previews.Take(3).SequenceEqual(Descendants(panel).OfType<MemoPreview>().Take(3)),
                 "extension changes only update the reference region");
@@ -340,7 +469,7 @@ internal static class Program
             Act(() => search.Text = "第一行 ", "refine a query with unchanged results");
             Require(ReferenceEquals(match, Descendants(panel).OfType<MemoPreview>().Single()),
                 "repeated search results retain the rendered row");
-            Act(() => Click(panel, "关闭搜索"), "close search");
+            Act(() => Require(PressKey(search, Keys.Escape), "Escape closes search"), "close search from the keyboard");
             Act(() => Click(panel, "排序"), "open ordering");
             MemoPreview[] ordered = Descendants(panel).OfType<MemoPreview>().ToArray();
             Act(() => Click(panel, "移到最前", 1), "reorder a note");
@@ -372,7 +501,23 @@ internal static class Program
                 Click(panel, "保存");
             }, "create and save a memo");
             Act(() => ClickRowAction(panel, "删除备忘", 4), "delete the new memo");
-            Act(() => panel.ApplyPreferences(preferences with { TextSize = 140, ListWidth = 660 }), "apply desktop settings");
+            Act(() => SetPreferences(panel, preferences with { TextSize = 140, ListWidth = 660 }), "apply desktop settings");
+
+            var localReference = Descendants(panel).OfType<ReferenceRegion>().Single();
+            Control header = Descendants(panel).OfType<PromptCaption>().Single().Parent!;
+            int newCaptions = 0;
+            header.ControlAdded += (_, e) => { if (e.Control is PromptCaption) newCaptions++; };
+            DesktopWorkspace previousLayout = panel.Workspace;
+            Act(() => panel.UpdateWorkspace(previousLayout with
+            {
+                ReferenceOnOtherDisplay = true,
+                WorkArea = Rectangle.Inflate(previousLayout.WorkArea, -35, -10),
+                Dpi = 192,
+                Preferences = previousLayout.Preferences with { Reference = ReferencePlacement.Left, ListWidth = 485 }
+            }), "apply a combined DPI, layout, settings and reference-screen update");
+            Require(!localReference.Visible && newCaptions == 1, "simultaneous desktop changes build one final header");
+            Act(() => panel.UpdateWorkspace(previousLayout), "restore the reference region after disconnect");
+            Require(localReference.Visible && newCaptions == 2, "the fallback renders once and restores the local reference region");
 
             Memo[] many = Enumerable.Range(0, 30).Select(index => Memo.Create($"可滚动条目 {index}")).ToArray();
             Act(() => panel.RefreshMemos(many), "refresh the desktop list");
@@ -425,7 +570,7 @@ internal static class Program
             foreach (int dpi in new[] { 96, 144, 192 })
             {
                 var work = new Rectangle(0, 0, 900, dpi == 192 ? 290 : 560);
-                panel.Fit(work.Size, work, dpi);
+                panel.UpdateWorkspace(panel.Workspace with { DisplaySize = work.Size, WorkArea = work, Dpi = dpi });
                 ActionButton[] options = OpenRowActions(panel, 0);
                 var column = options[0].Parent!;
                 Require(work.Contains(column.Bounds) && options.All(button => column.ClientRectangle.Contains(button.Bounds)),
@@ -492,15 +637,15 @@ internal static class Program
                 Descendants(panel).OfType<MemoPreview>().Select(row => row.Text).SequenceEqual(records.Select(memo => memo.Text)),
                 "closing search clears the query and restores manual order");
             preferences = preferences with { Reference = ReferencePlacement.Right };
-            panel.ApplyPreferences(preferences);
+            SetPreferences(panel, preferences);
             ClickRowAction(panel, "加入常用备忘", 1);
             var favoriteList = Descendants(panel).OfType<ListBox>().Single();
             Require(favoriteList.Items.Count == 1 && preferences.Favorites?.Single() == records[1].Id,
                 "pin a note into the visible reference region");
             var referenceRegion = Descendants(panel).OfType<ReferenceRegion>().Single();
-            panel.SetReferenceOnOtherDisplay(true);
+            panel.UpdateWorkspace(panel.Workspace with { ReferenceOnOtherDisplay = true });
             Require(!referenceRegion.Visible, "hide the local reference region while it has a dedicated display");
-            panel.SetReferenceOnOtherDisplay(false);
+            panel.UpdateWorkspace(panel.Workspace with { ReferenceOnOtherDisplay = false });
             Require(referenceRegion.Visible && favoriteList.Items.Count == 1, "restore the local reference region when the other display is absent");
             var previews = Descendants(panel).OfType<MemoPreview>().ToArray();
             previews[0].PerformClick();
@@ -540,7 +685,7 @@ internal static class Program
             int tabIndex = editor.Text.IndexOf('\t');
             int firstStop = editor.GetPositionFromCharIndex(tabIndex + 1).X - editor.GetPositionFromCharIndex(tabIndex).X;
             preferences = preferences with { Wrap = false, TabWidth = 7 };
-            panel.ApplyPreferences(preferences);
+            SetPreferences(panel, preferences);
             editor = Descendants(panel).OfType<RichTextBox>().Single();
             Require(!editor.WordWrap && editor.ScrollBars == RichTextBoxScrollBars.Both, "editor can scroll sideways");
             int secondStop = editor.GetPositionFromCharIndex(tabIndex + 1).X - editor.GetPositionFromCharIndex(tabIndex).X;
@@ -572,9 +717,9 @@ internal static class Program
             Require(saved.Count(memo => memo.Id == records[1].Id && memo.Text == text) == 1, "duplicate leaves original intact");
             Require(saved.Length == 4 && saved[^1].Text.EndsWith("  继续编辑  ", StringComparison.Ordinal) && pending is null, "save new independent record and clear draft");
 
-            panel.ApplyPreferences(preferences with { Reference = ReferencePlacement.Hidden });
+            SetPreferences(panel, preferences with { Reference = ReferencePlacement.Hidden });
             var before = Descendants(panel).OfType<MemoPreview>().First().Width;
-            panel.ApplyPreferences(preferences with { TextSize = 160, ListWidth = 520, Reference = ReferencePlacement.Hidden });
+            SetPreferences(panel, preferences with { TextSize = 160, ListWidth = 520, Reference = ReferencePlacement.Hidden });
             Require(Descendants(panel).OfType<MemoPreview>().First().Width < before, "list width updates immediately");
             ClickRowAction(panel, "编辑备忘", 1);
             Descendants(panel).OfType<RichTextBox>().Single().AppendText("取消内容");
@@ -604,6 +749,7 @@ internal static class Program
         }
         using (var panel = Open())
         {
+            using var entryPaints = new FullPaintObserver(panel);
             Require(ContentInput(panel).AccessibleName == "链接网址" && TitleInput(panel).Text == "项目资料", "restore both the draft type and title");
             Click(panel, "保存");
             RunEntry(0);
@@ -693,11 +839,21 @@ internal static class Program
             Require(preview.Lines.Length == 1 && preview.IsTruncated, "the desktop uses one line even when the content has several");
             if (capture is not null)
             {
-                panel.ApplyPreferences(preferences with { TextSize = 115, ListWidth = 740, Reference = ReferencePlacement.Hidden });
+                SetPreferences(panel, preferences with { TextSize = 115, ListWidth = 740, Reference = ReferencePlacement.Hidden });
                 CapturePanel(panel, capture);
             }
 
-            void RunEntry(int index) => Descendants(panel).OfType<MemoPreview>().ElementAt(index).PerformClick();
+            void RunEntry(int index)
+            {
+                Application.DoEvents();
+                int before = entryPaints.Count;
+                int positionsBefore = entryPaints.PositionChanges;
+                var entry = Descendants(panel).OfType<MemoPreview>().ElementAt(index);
+                entry.PerformClick();
+                Application.DoEvents();
+                Require(entryPaints.Count == before && entryPaints.PositionChanges == positionsBefore,
+                    $"dispatch entry action {index} without moving or repainting the desktop");
+            }
             void Add(MemoKind kind, string text, string? title = null)
             {
                 Click(panel, "新增");
@@ -733,11 +889,14 @@ internal static class Program
                 }, target => opened = target, entry => startedScript = entry);
             host.Controls.Add(panel);
             panel.Show();
-            panel.Fit(host.ClientSize, host.ClientRectangle, panel.DeviceDpi);
+            panel.UpdateWorkspace(panel.Workspace with { DisplaySize = host.ClientSize, WorkArea = host.ClientRectangle, Dpi = panel.DeviceDpi });
             Application.DoEvents();
             return panel;
         }
     }
+
+    private static void SetPreferences(DesktopPanel panel, DesktopPreferences updated) =>
+        panel.UpdateWorkspace(panel.Workspace with { Preferences = updated });
 
     private static TextBox TitleInput(Control root) => Descendants(root).OfType<TextBox>().Single(input => input.AccessibleName == "标题");
 
@@ -834,6 +993,7 @@ internal static class Program
     {
         private readonly Control surface;
         public int Count { get; private set; }
+        public int PositionChanges { get; private set; }
 
         public FullPaintObserver(Control surface)
         {
@@ -843,6 +1003,8 @@ internal static class Program
 
         protected override void WndProc(ref Message message)
         {
+            if (message.Msg == 0x0047) // WM_WINDOWPOSCHANGED
+                PositionChanges++;
             if (message.Msg == 0x000F && GetUpdateRect(Handle, out var dirty, false) &&
                 dirty.Left == 0 && dirty.Top == 0 && dirty.Right == surface.ClientSize.Width && dirty.Bottom == surface.ClientSize.Height)
                 Count++;

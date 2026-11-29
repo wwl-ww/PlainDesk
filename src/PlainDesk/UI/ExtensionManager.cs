@@ -9,7 +9,8 @@ internal sealed class ExtensionManager : Form
         public override string ToString() => Extension.Manifest.Title + (Extension.Enabled ? " · 已启用" : " · 已停用");
     }
 
-    public ExtensionManager(ExtensionCatalog catalog, Action<ExtensionManifest[]> sync)
+    public ExtensionManager(ExtensionCatalog catalog, Action<ExtensionManifest[]> sync,
+        Func<IWin32Window, string?>? choosePackage = null)
     {
         Text = "管理本地扩展";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -32,14 +33,15 @@ internal sealed class ExtensionManager : Form
         var install = new Button { Text = "安装 JSON 扩展", AutoSize = true };
         var toggle = new Button { Text = "启用或停用", AutoSize = true };
         var remove = new Button { Text = "卸载", AutoSize = true };
+        bool refreshing = false;
         actions.Controls.AddRange([install, toggle, remove]);
         Controls.AddRange([list, notice, actions]);
 
         install.Click += (_, _) =>
         {
-            using var picker = new OpenFileDialog { Filter = "PlainDesk 扩展 (*.json)|*.json", CheckFileExists = true };
-            if (picker.ShowDialog(this) == DialogResult.OK)
-                Apply(() => catalog.Install(picker.FileName));
+            string? path = (choosePackage ?? PickPackage)(this);
+            if (path is not null)
+                Apply(() => catalog.Install(path));
         };
         toggle.Click += (_, _) =>
         {
@@ -53,11 +55,17 @@ internal sealed class ExtensionManager : Form
         };
         list.SelectedIndexChanged += (_, _) =>
         {
+            if (!refreshing)
+                UpdateButtons();
+        };
+        RefreshList();
+
+        void UpdateButtons()
+        {
             var item = list.SelectedItem as Item;
             toggle.Text = item?.Extension.Enabled == true ? "停用" : "启用";
             toggle.Enabled = remove.Enabled = item is not null;
-        };
-        RefreshList();
+        }
 
         void Apply(Action operation, string? selection = null)
         {
@@ -77,6 +85,7 @@ internal sealed class ExtensionManager : Form
             ExtensionInventory inventory = catalog.Read();
             int top = list.TopIndex;
             list.BeginUpdate();
+            refreshing = true;
             try
             {
                 list.Items.Clear();
@@ -88,11 +97,18 @@ internal sealed class ExtensionManager : Form
             finally
             {
                 list.EndUpdate();
+                refreshing = false;
             }
             notice.Text = inventory.Errors.Length > 0 ? string.Join(Environment.NewLine, inventory.Errors)
                 : inventory.Installed.Length == 0 ? "请选择一个本地 JSON 扩展。" : string.Empty;
-            toggle.Enabled = remove.Enabled = list.SelectedIndex >= 0;
+            UpdateButtons();
             sync(inventory.Active);
         }
+    }
+
+    private static string? PickPackage(IWin32Window owner)
+    {
+        using var picker = new OpenFileDialog { Filter = "PlainDesk 扩展 (*.json)|*.json", CheckFileExists = true };
+        return picker.ShowDialog(owner) == DialogResult.OK ? picker.FileName : null;
     }
 }

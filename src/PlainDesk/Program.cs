@@ -9,6 +9,15 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
 
+        using var desktopInstance = new Mutex(initiallyOwned: false, WindowsDesktop.SessionMutexName, out bool firstInstance);
+        if (!firstInstance || WindowsDesktop.HasRunningSurface())
+        {
+            desktopInstance.Dispose();
+            MessageBox.Show("当前桌面已有 PlainDesk 正在运行。可以从系统托盘使用现有实例。",
+                "PlainDesk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
         string directory = Environment.GetEnvironmentVariable("PLAINDESK_DATA_DIR")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlainDesk");
 

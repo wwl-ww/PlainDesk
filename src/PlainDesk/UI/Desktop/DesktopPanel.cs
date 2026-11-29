@@ -109,7 +109,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
             }
         }
 
-        Text = "PlainDesk";
+        Text = WindowsDesktop.MainSurfaceTitle;
         AccessibleName = "PlainDesk 桌面";
         ShowInTaskbar = false;
         TopLevel = false;
@@ -176,28 +176,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
 
     public bool IsEditing => view is View.Editor or View.Reader;
 
-    public void SyncExtensions(ExtensionManifest[] active)
-    {
-        if (extensions.SequenceEqual(active))
-            return;
-        var previousPlacement = LocalReferencePlacement();
-        extensions = active;
-        if (workArea.IsEmpty)
-            return;
-        if (LocalReferencePlacement() != previousPlacement)
-            Render(preserveScroll: true);
-        else if (previousPlacement != ReferencePlacement.Hidden)
-            reference.ShowExtensions(active);
-    }
-
-    public void SetReferenceOnOtherDisplay(bool attached)
-    {
-        if (referenceOnOtherDisplay == attached)
-            return;
-        referenceOnOtherDisplay = attached;
-        if (!workArea.IsEmpty)
-            Render(preserveScroll: true);
-    }
+    public DesktopWorkspace Workspace => new(ClientSize, workArea, dpi, preferences, referenceOnOtherDisplay, extensions);
 
     public void RefreshMemos(Memo[] updated)
     {
@@ -224,30 +203,39 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
             FocusMemo(id);
     }
 
-    public void Fit(Size displaySize, Rectangle workspace, int deviceDpi)
+    public void UpdateWorkspace(DesktopWorkspace next)
     {
-        if (ClientSize == displaySize && workArea == workspace && dpi == deviceDpi)
-            return;
+        DesktopWorkspace previous = Workspace;
+        ReferencePlacement oldPlacement = LocalReferencePlacement();
+        workArea = next.WorkArea;
+        dpi = next.Dpi;
+        preferences = next.Preferences;
+        referenceOnOtherDisplay = next.ReferenceOnOtherDisplay;
+        extensions = next.Extensions;
+        if (ClientSize != next.DisplaySize)
+            ClientSize = next.DisplaySize;
 
-        ClientSize = displaySize;
-        workArea = workspace;
-        dpi = deviceDpi;
-        Render(preserveScroll: true);
-    }
-
-    public void ApplyPreferences(DesktopPreferences updated)
-    {
-        var previous = preferences;
-        preferences = updated;
-        if ((previous with { Wrap = updated.Wrap, TabWidth = updated.TabWidth }) == updated)
+        ReferencePlacement placement = LocalReferencePlacement();
+        bool fontChanged = previous.Preferences.TextSize != preferences.TextSize;
+        bool layoutChanged = previous.WorkArea != workArea || previous.Dpi != dpi || fontChanged ||
+            previous.Preferences.ListWidth != preferences.ListWidth || oldPlacement != placement ||
+            (placement != ReferencePlacement.Hidden && previous.Preferences.ReferenceWidth != preferences.ReferenceWidth);
+        if (!layoutChanged)
         {
-            if (previous.Wrap != updated.Wrap || previous.TabWidth != updated.TabWidth)
+            if (placement != ReferencePlacement.Hidden)
+            {
+                if (!(previous.Preferences.Favorites ?? []).SequenceEqual(preferences.Favorites ?? []))
+                    reference.ShowMemos(notes, preferences.Favorites);
+                if (!previous.Extensions.SequenceEqual(extensions))
+                    reference.ShowExtensions(extensions);
+            }
+            if (previous.Preferences.Wrap != preferences.Wrap || previous.Preferences.TabWidth != preferences.TabWidth)
                 (editor as MemoEditor ?? body.Controls.OfType<MemoEditor>().FirstOrDefault())
-                    ?.ApplyDisplayOptions(updated.Wrap, updated.TabWidth);
+                    ?.ApplyDisplayOptions(preferences.Wrap, preferences.TabWidth);
             return;
         }
 
-        if (Math.Abs(memoFont.Size - updated.TextSize / 10f) < 0.001f)
+        if (!fontChanged)
         {
             Render(preserveScroll: true);
             return;
@@ -256,10 +244,11 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         using var previousReadingFont = readingFont;
         using var previousBoldMemoFont = boldMemoFont;
         using var previousBoldReadingFont = boldReadingFont;
-        memoFont = CreateMonoFont(updated.TextSize / 10f);
-        readingFont = new Font("Microsoft YaHei UI", updated.TextSize / 10f);
-        boldMemoFont = CreateMonoFont(updated.TextSize / 10f, FontStyle.Bold);
-        boldReadingFont = new Font("Microsoft YaHei UI", updated.TextSize / 10f, FontStyle.Bold);
+        float size = preferences.TextSize / 10f;
+        memoFont = CreateMonoFont(size);
+        readingFont = new Font("Microsoft YaHei UI", size);
+        boldMemoFont = CreateMonoFont(size, FontStyle.Bold);
+        boldReadingFont = new Font("Microsoft YaHei UI", size, FontStyle.Bold);
         Render(preserveScroll: true);
     }
 

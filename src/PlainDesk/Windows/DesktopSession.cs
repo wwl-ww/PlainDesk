@@ -15,9 +15,6 @@ internal sealed class DesktopSession : ApplicationContext
     private Memo[] notes;
     private ExtensionManifest[] extensions;
     private DesktopPreferences preferences;
-    private Rectangle lastDisplayArea;
-    private Rectangle lastWorkArea;
-    private int lastDpi;
 
     public DesktopSession(NoteStore store, TextMemoStore library, Memo[] notes)
     {
@@ -65,7 +62,6 @@ internal sealed class DesktopSession : ApplicationContext
         using var manager = new ExtensionManager(extensionCatalog, active =>
         {
             extensions = active;
-            panel?.SyncExtensions(active);
             UpdateDesktop();
         });
         manager.ShowDialog();
@@ -79,42 +75,30 @@ internal sealed class DesktopSession : ApplicationContext
         if (host == 0 || target is null)
             return;
 
+        nint currentWindow = panel is { IsDisposed: false, IsHandleCreated: true } ? panel.Handle : 0;
+        if ((currentWindow == 0 || WindowsDesktop.GetParent(currentWindow) != host) && WindowsDesktop.HasDesktopPanel(host))
+            return;
+
         Rectangle displayArea = target.Bounds;
         Rectangle workArea = target.WorkingArea;
         if (panel is null || panel.IsDisposed || !panel.IsHandleCreated || !WindowsDesktop.IsWindow(panel.Handle))
         {
             panel?.Dispose();
             panel = new DesktopPanel(notes, Save, store.ReadDraft(), store.SaveDraft, preferences, SavePreferences);
-            panel.SyncExtensions(extensions);
         }
 
-        bool attaching = WindowsDesktop.GetParent(panel.Handle) != host;
-        if ((attaching || !panel.Visible) && !WindowsDesktop.Attach(panel.Handle, host))
+        if (!panel.PlaceOnDesktop(host, displayArea))
             return;
 
-        int dpi = (int)WindowsDesktop.GetDpiForWindow(panel.Handle);
-        if (dpi == 0)
-            dpi = 96;
-
-        if (attaching || !panel.Visible || displayArea != lastDisplayArea || workArea != lastWorkArea || dpi != lastDpi)
-        {
-            var relativeWorkArea = new Rectangle(workArea.Left - displayArea.Left, workArea.Top - displayArea.Top,
-                workArea.Width, workArea.Height);
-            if (!WindowsDesktop.Place(panel.Handle, host, displayArea.Location))
-                return;
-
-            if (!panel.Visible)
-            {
-                // Initialize the attached window before adding the native controls of a recovered draft.
-                panel.ClientSize = displayArea.Size;
-                panel.Show();
-            }
-            panel.Fit(displayArea.Size, relativeWorkArea, dpi);
-            lastDisplayArea = displayArea;
-            lastWorkArea = workArea;
-            lastDpi = dpi;
-        }
-        panel.SetReferenceOnOtherDisplay(UpdateReference(host, assignment.Reference?.Screen));
+        int dpi = Math.Max(96, (int)WindowsDesktop.GetDpiForWindow(panel.Handle));
+        var relativeWorkArea = new Rectangle(workArea.Left - displayArea.Left, workArea.Top - displayArea.Top,
+            workArea.Width, workArea.Height);
+        bool referenceAttached = UpdateReference(host, assignment.Reference?.Screen);
+        // Draft controls require a shown parent. A new layered surface is transparent until it has painted.
+        if (!panel.Visible)
+            panel.Show();
+        panel.UpdateWorkspace(new DesktopWorkspace(displayArea.Size, relativeWorkArea, dpi, preferences, referenceAttached, extensions));
+        panel.PresentDesktop();
     }
 
     private bool UpdateReference(nint host, Screen? screen)
@@ -179,7 +163,6 @@ internal sealed class DesktopSession : ApplicationContext
         using var dialog = new PreferencesDialog(preferences, DisplayTarget.List(), updated =>
         {
             SavePreferences(updated);
-            panel?.ApplyPreferences(updated);
             UpdateDesktop();
         });
         dialog.ShowDialog();
@@ -215,6 +198,9 @@ internal sealed class DesktopSession : ApplicationContext
     private void ShowDesktop()
     {
         UpdateDesktop();
+        nint host = panel is { IsHandleCreated: true } ? WindowsDesktop.GetParent(panel.Handle) : 0;
+        if (WindowsDesktop.IsDesktopForeground(host))
+            return;
         try
         {
             var shell = new Shell32();
