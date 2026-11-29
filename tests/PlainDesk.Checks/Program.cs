@@ -16,7 +16,22 @@ internal static class Program
         CheckTextStore(textStorage.Path);
         CheckDesktop();
         CheckArrangement();
+        CheckQuickPanel();
         CheckPanel(args.FirstOrDefault());
+    }
+
+    private static void CheckQuickPanel()
+    {
+        Memo[] notes = [Memo.Create("Unrelated"), Memo.Create("Title\n\tfull body needle")];
+        string? copied = null;
+        bool returned = false;
+        using var quick = new QuickMemoPanel(text => copied = text, _ => returned = true);
+        quick.SyncNotes(notes);
+        Descendants(quick).OfType<TextBox>().Single().Text = "NEEDLE";
+        Require(Descendants(quick).OfType<ListBox>().Single().Items.Count == 1, "search the full note body in the floating panel");
+        quick.AcceptSelection();
+        Require(copied == notes[1].Text && returned && !quick.Visible, "copy full memo and return focus");
+        Console.WriteLine("PASS floating full-text search, exact clipboard payload and focus-return callback");
     }
 
     private static void CheckArrangement()
