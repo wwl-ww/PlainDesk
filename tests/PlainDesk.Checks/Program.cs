@@ -117,6 +117,12 @@ internal static class Program
         Require(DisplayTarget.Select([primary, selected], selected.Id) == selected, "choose the requested display");
         Require(DisplayTarget.Select([primary], selected.Id) == primary, "fall back while disconnected");
         Require(DisplayTarget.Select([primary, selected], selected.Id) == selected, "return to the original display on reconnect");
+        var screenPreferences = new DesktopPreferences(ReferenceDisplayId: selected.Id);
+        Require(DisplayTarget.Assign([primary], screenPreferences) == (primary, null), "keep the primary assignment while the reference display is absent");
+        if (selected.Screen.DeviceName != primary.Screen.DeviceName)
+            Require(DisplayTarget.Assign([primary, selected], screenPreferences) == (primary, selected), "assign both displays independently");
+        Require(DisplayTarget.Assign([primary], screenPreferences with { ReferenceDisplayId = primary.Id }).Reference is null,
+            "avoid putting two full-screen surfaces on the same monitor");
 
         string path = $@"Software\PlainDeskChecks-{Guid.NewGuid():N}";
         try
@@ -177,6 +183,11 @@ internal static class Program
             var favoriteList = Descendants(panel).OfType<ListBox>().Single();
             Require(favoriteList.Items.Count == 1 && preferences.Favorites?.Single() == records[1].Id,
                 "pin a note into the visible reference region");
+            var referenceRegion = Descendants(panel).OfType<ReferenceRegion>().Single();
+            panel.SetReferenceOnOtherDisplay(true);
+            Require(!referenceRegion.Visible, "hide the local reference region while it has a dedicated display");
+            panel.SetReferenceOnOtherDisplay(false);
+            Require(referenceRegion.Visible && favoriteList.Items.Count == 1, "restore the local reference region when the other display is absent");
             var previews = Descendants(panel).OfType<MemoPreview>().ToArray();
             previews[0].PerformClick();
             previews[1].PerformClick();

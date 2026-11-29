@@ -10,6 +10,7 @@ internal sealed class DesktopSession : ApplicationContext
     private readonly ContextMenuStrip menu;
     private readonly System.Windows.Forms.Timer reconnect = new() { Interval = 1200 };
     private DesktopPanel? panel;
+    private ReferenceDesktop? referenceDesktop;
     private Memo[] notes;
     private DesktopPreferences preferences;
     private Rectangle lastDisplayArea;
@@ -58,7 +59,8 @@ internal sealed class DesktopSession : ApplicationContext
     private void UpdateDesktop()
     {
         nint host = WindowsDesktop.FindHost();
-        Screen? target = preferences.DisplayId is null ? Screen.PrimaryScreen : DisplayTarget.Select(preferences.DisplayId);
+        var assignment = DisplayTarget.Assign(DisplayTarget.List(), preferences);
+        Screen? target = assignment.Main?.Screen;
         if (host == 0 || target is null)
             return;
 
@@ -91,6 +93,24 @@ internal sealed class DesktopSession : ApplicationContext
             lastWorkArea = workArea;
             lastDpi = dpi;
         }
+        panel.SetReferenceOnOtherDisplay(UpdateReference(host, assignment.Reference?.Screen));
+    }
+
+    private bool UpdateReference(nint host, Screen? screen)
+    {
+        if (screen is null)
+        {
+            referenceDesktop?.Dispose();
+            referenceDesktop = null;
+            return false;
+        }
+        if (referenceDesktop is null || referenceDesktop.IsDisposed || !referenceDesktop.IsHandleCreated
+            || !WindowsDesktop.IsWindow(referenceDesktop.Handle))
+        {
+            referenceDesktop?.Dispose();
+            referenceDesktop = new ReferenceDesktop();
+        }
+        return referenceDesktop.UpdateScreen(host, screen, preferences, notes);
     }
 
     private Memo[] Save(Memo[] updated)
@@ -191,6 +211,7 @@ internal sealed class DesktopSession : ApplicationContext
         {
             reconnect.Dispose();
             panel?.Dispose();
+            referenceDesktop?.Dispose();
             tray.Dispose();
             menu.Dispose();
         }
