@@ -1,0 +1,267 @@
+using System.Drawing.Imaging;
+using System.Text.Json;
+using Microsoft.Win32;
+using PlainDesk;
+
+internal static class Program
+{
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        Application.SetHighDpiMode(HighDpiMode.SystemAware);
+        Application.EnableVisualStyles();
+        using var storage = new TemporaryDirectory(Directory.CreateTempSubdirectory("PlainDesk-check-").FullName);
+        CheckStore(storage.Path);
+        CheckDesktop();
+        CheckPanel(args.FirstOrDefault());
+    }
+
+    private static void CheckStore(string folder)
+    {
+        string notesPath = Path.Combine(folder, "notes.json");
+        string[] legacy = ["  原始备忘\r\n\t有缩进", "重复", "重复"];
+        File.WriteAllText(notesPath, JsonSerializer.Serialize(legacy));
+        Memo[] original;
+        using (var store = new NoteStore(folder))
+        {
+            original = store.Read(() => throw new InvalidOperationException("Unexpected recovery"));
+            Require(original.Select(memo => memo.Text).SequenceEqual(legacy), "legacy text and order");
+            Require(original.Select(memo => memo.Id).Distinct().Count() == 3, "stable IDs for duplicate bodies");
+            Require(store.Read(() => false).SequenceEqual(original), "IDs persisted during migration");
+            store.Save([original[2], original[0], original[1]]);
+            store.SaveDraft(new MemoDraft(original[0].Id, "未保存\n\t草稿  "));
+            store.SavePreferences(new DesktopPreferences("monitor-test", 160, 520, false, 6));
+        }
+        using (var store = new NoteStore(folder))
+        {
+            Require(store.ReadDraft()?.Text == "未保存\n\t草稿  ", "draft survives reopening");
+            Require(store.ReadPreferences() == new DesktopPreferences("monitor-test", 160, 520, false, 6), "preferences survive reopening");
+            store.SaveDraft(null);
+            Require(store.ReadDraft() is null, "draft clears");
+
+            string previous = File.ReadAllText(Path.Combine(folder, "notes.backup.json"));
+            string committed = File.ReadAllText(notesPath);
+            string blocked = notesPath + ".tmp";
+            Directory.CreateDirectory(blocked);
+            Expect<Exception>(() => store.Save([]), error => error is IOException or UnauthorizedAccessException);
+            Directory.Delete(blocked);
+            Require(File.ReadAllText(notesPath) == committed, "failed save leaves the main file intact");
+
+            File.WriteAllText(notesPath, "{ broken");
+            Expect<OperationCanceledException>(() => store.Read(() => false));
+            Require(File.ReadAllText(notesPath) == "{ broken", "declining recovery preserves the corrupt file");
+            Memo[] restored = store.Read(() => true);
+            Require(restored.SequenceEqual(original), "restore previous valid snapshot");
+            Require(File.ReadAllText(Path.Combine(folder, "notes.backup.json")) == previous, "recovery preserves the backup");
+            Require(Directory.GetFiles(folder, "notes.damaged-*.json").Single() is string damaged &&
+                File.ReadAllText(damaged) == "{ broken", "recovery preserves the damaged original");
+
+            File.WriteAllText(notesPath, "false");
+            File.WriteAllText(Path.Combine(folder, "notes.backup.json"), "false");
+            Expect<InvalidDataException>(() => store.Read(() => throw new InvalidOperationException("Bad backups cannot be offered")));
+        }
+        Console.WriteLine("PASS migration, stable IDs, draft and settings persistence, failed save and verified backup recovery");
+    }
+
+    private static void CheckDesktop()
+    {
+        DisplayTarget[] connected = DisplayTarget.List();
+        var primary = connected.First(display => display.Screen.Primary);
+        DisplayTarget selected = connected.FirstOrDefault(display => !display.Screen.Primary)
+            ?? new DisplayTarget(primary.Screen, "test-second", "备用屏");
+        Require(DisplayTarget.Select([primary, selected], selected.Id) == selected, "choose the requested display");
+        Require(DisplayTarget.Select([primary], selected.Id) == primary, "fall back while disconnected");
+        Require(DisplayTarget.Select([primary, selected], selected.Id) == selected, "return to the original display on reconnect");
+
+        string path = $@"Software\PlainDeskChecks-{Guid.NewGuid():N}";
+        try
+        {
+            using RegistryKey user = Registry.CurrentUser.CreateSubKey(path);
+            Require(!LoginStartup.IsRegistered(user), "login startup defaults to off");
+            const string exe = @"C:\Example Folder\PlainDesk.exe";
+            LoginStartup.Set(user, exe, true);
+            Require(LoginStartup.IsRegistered(user), "login startup registration");
+            using (var key = user.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                Require(key?.GetValue("PlainDesk") as string == $"\"{exe}\"", "quote the executable path");
+            LoginStartup.Set(user, exe, false);
+            Require(!LoginStartup.IsRegistered(user), "remove login startup registration");
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false);
+        }
+        Console.WriteLine("PASS display choice, disconnect/reconnect selection and isolated login-startup registration");
+    }
+
+    private static void CheckPanel(string? capture)
+    {
+        string text = "第一行 PowerShell\r\n  Get-ChildItem\r\n\t第三行\r\n隐藏关键词";
+        Memo[] records = [Memo.Create("第一条"), Memo.Create(text), Memo.Create("第三条")];
+        Memo[] saved = records;
+        MemoDraft? pending = null;
+        DesktopPreferences preferences = new();
+        string? copied = null;
+        bool denyClipboard = false;
+        using var host = new OffscreenHost
+        {
+            StartPosition = FormStartPosition.Manual, FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false,
+            Location = new Point(Screen.AllScreens.Max(screen => screen.Bounds.Right) + 120, 60), Size = new Size(1300, 820)
+        };
+        host.Show();
+        Require(Screen.AllScreens.All(screen => !screen.Bounds.IntersectsWith(host.Bounds)), "isolated rendering host stays off screen");
+
+        using (var panel = Open())
+        {
+            var search = Descendants(panel).OfType<TextBox>().Single();
+            search.Text = "隐藏关键词";
+            Require(Descendants(panel).OfType<MemoPreview>().Select(row => row.Text).SequenceEqual([text]), "search beyond preview");
+            Click(panel, "全文");
+            var reader = Descendants(panel).OfType<RichTextBox>().Single();
+            Require(reader.ReadOnly && Normalize(reader.Text) == Normalize(text), "read-only full text includes hidden line");
+            reader.Select(4, 10);
+            Require(reader.SelectedText.Length == 10, "reader supports partial selection");
+            Click(panel, "复制");
+            Require(copied == reader.SelectedText, "copy only the selected part in the reader");
+            Click(panel, "返回");
+            search.Clear();
+            Require(Descendants(panel).OfType<MemoPreview>().Select(row => row.Text).SequenceEqual(records.Select(memo => memo.Text)), "clearing search restores manual order");
+            var previews = Descendants(panel).OfType<MemoPreview>().ToArray();
+            previews[0].PerformClick();
+            previews[1].PerformClick();
+            Require(copied == text && previews[1].Parent!.Controls.OfType<Label>().Any(label => label.Text == "已复制") &&
+                !previews[0].Parent!.Controls.OfType<Label>().Any(label => label.Text == "已复制"), "copy confirms the latest row and uses the full text");
+            denyClipboard = true;
+            previews[2].PerformClick();
+            Require(previews[2].Parent!.Controls.OfType<Label>().Any(label => label.Text == "复制失败"), "clipboard failure is shown by the row");
+            denyClipboard = false;
+
+            Click(panel, "编辑", 1);
+            var editor = Descendants(panel).OfType<RichTextBox>().Single();
+            Require(editor.WordWrap && editor.ScrollBars == RichTextBoxScrollBars.Vertical, "editor wraps by default");
+            var wrap = Descendants(panel).OfType<CheckBox>().Single();
+            var tabs = Descendants(panel).OfType<NumericUpDown>().Single();
+            int tabIndex = editor.Text.IndexOf('\t');
+            int firstStop = editor.GetPositionFromCharIndex(tabIndex + 1).X - editor.GetPositionFromCharIndex(tabIndex).X;
+            wrap.Checked = false;
+            tabs.Value = 7;
+            Require(!editor.WordWrap && editor.ScrollBars == RichTextBoxScrollBars.Both, "editor can scroll sideways");
+            int secondStop = editor.GetPositionFromCharIndex(tabIndex + 1).X - editor.GetPositionFromCharIndex(tabIndex).X;
+            Require(secondStop > firstStop && preferences.TabWidth == 7, $"Tab width changes in the native editor ({firstStop} → {secondStop})");
+            Require(Normalize(editor.Text) == Normalize(text), "folding and tabs leave text intact");
+            Click(panel, "删除");
+            Require(saved.SequenceEqual([records[0], records[2]]), "delete note");
+            Click(panel, "撤销删除");
+            Require(saved.SequenceEqual(records), "undo restores original order and identity");
+
+            Click(panel, "排序");
+            Click(panel, "置顶", 2);
+            Require(saved.SequenceEqual([records[2], records[0], records[1]]), "move to the top in one action");
+            Click(panel, "完成");
+            Click(panel, "编辑", 2);
+            Click(panel, "复制为新备忘");
+            var copy = Descendants(panel).OfType<RichTextBox>().Single();
+            Require(Normalize(copy.Text) == Normalize(text) && pending?.MemoId is null && pending?.NewMemoId is not null, "duplicating opens an independent draft");
+            copy.AppendText("\n  继续编辑  ");
+            Require(panel.FlushDraft(), "flush draft before exit");
+        }
+
+        using (var panel = Open())
+        {
+            var editor = Descendants(panel).OfType<RichTextBox>().Single();
+            Require(editor.Text.EndsWith("  继续编辑  ", StringComparison.Ordinal), "reopen a saved draft");
+            Click(panel, "保存");
+            Require(saved.Count(memo => memo.Id == records[1].Id && memo.Text == text) == 1, "duplicate leaves original intact");
+            Require(saved.Length == 4 && saved[^1].Text.EndsWith("  继续编辑  ", StringComparison.Ordinal) && pending is null, "save new independent record and clear draft");
+
+            var before = Descendants(panel).OfType<MemoPreview>().First().Width;
+            panel.ApplyPreferences(preferences with { TextSize = 160, ListWidth = 520 });
+            Require(Descendants(panel).OfType<MemoPreview>().First().Width < before, "list width updates immediately");
+            Click(panel, "编辑", 1);
+            Descendants(panel).OfType<RichTextBox>().Single().AppendText("取消内容");
+            Require(panel.FlushDraft() && pending is not null, "persist changes before testing cancellation");
+            Click(panel, "取消");
+            Require(pending is null, "cancel clears editing draft");
+            if (capture is not null)
+            {
+                using var image = new Bitmap(panel.Width, panel.Height);
+                panel.DrawToBitmap(image, panel.ClientRectangle);
+                image.Save(capture, ImageFormat.Png);
+            }
+        }
+        pending = new MemoDraft(null, saved[^1].Text, saved[^1].Id);
+        using (var panel = Open())
+        {
+            Require(Descendants(panel).OfType<MemoPreview>().Count() == saved.Length, "an already saved draft does not reopen or duplicate");
+            Require(panel.FlushDraft() && pending is null, "clear stale draft left after a completed save");
+        }
+        Console.WriteLine("PASS search, reader, delete and undo, move-to-first, duplicate, resumed draft, font/width and native wrap/tab controls");
+
+        DesktopPanel Open()
+        {
+            var panel = new DesktopPanel(saved, updated => saved = updated, pending, draft => pending = draft,
+                preferences, updated => preferences = updated, text =>
+                {
+                    if (denyClipboard)
+                        throw new System.Runtime.InteropServices.ExternalException("test clipboard unavailable");
+                    copied = text;
+                });
+            host.Controls.Add(panel);
+            panel.Show();
+            panel.Fit(host.ClientSize, host.ClientRectangle, panel.DeviceDpi);
+            Application.DoEvents();
+            return panel;
+        }
+    }
+
+    private static void Click(Control root, string name, int occurrence = 0) =>
+        Descendants(root).OfType<Button>().Where(button => button.Text == name).ElementAt(occurrence).PerformClick();
+
+    private static IEnumerable<Control> Descendants(Control root)
+    {
+        foreach (Control child in root.Controls)
+        {
+            yield return child;
+            foreach (Control descendant in Descendants(child))
+                yield return descendant;
+        }
+    }
+
+    private static string Normalize(string value) => value.Replace("\r\n", "\n");
+
+    private static void Require(bool condition, string label)
+    {
+        if (!condition)
+            throw new InvalidOperationException(label);
+    }
+
+    private static void Expect<T>(Action action, Func<T, bool>? filter = null) where T : Exception
+    {
+        try
+        {
+            action();
+        }
+        catch (T error) when (filter is null || filter(error))
+        {
+            return;
+        }
+        throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+    }
+
+    private sealed class OffscreenHost : Form
+    {
+        protected override bool ShowWithoutActivation => true;
+    }
+
+    private sealed record TemporaryDirectory(string Path) : IDisposable
+    {
+        public void Dispose()
+        {
+            foreach (string file in Directory.EnumerateFiles(Path))
+                File.Delete(file);
+            string blocked = System.IO.Path.Combine(Path, "notes.json.tmp");
+            if (Directory.Exists(blocked))
+                Directory.Delete(blocked);
+            Directory.Delete(Path);
+        }
+    }
+}

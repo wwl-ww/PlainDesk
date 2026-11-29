@@ -1,16 +1,16 @@
 # PlainDesk
 
-PlainDesk 是一个铺满 Windows 主屏的纯文本备忘桌面。普通应用窗口可以盖住它，切回桌面时就能使用。Windows 任务栏照常可用。
+PlainDesk 是一个铺满所选 Windows 显示器的纯文本备忘桌面。首次运行默认使用主屏。切回桌面即可查看、编辑和复制备忘。
 
 ## 使用
 
-1. 双击 `artifacts\win-x64\PlainDesk.exe`，然后切回桌面。
-2. 点「新增」写入命令、路径或多行文字。点条目旁的「编辑」修改正文。
-3. 单击条目的正文区域复制全文。桌面预览最多显示三行，复制会保留预览里省略的内容和缩进。
-4. 点「排序」，再用上下箭头调整条目顺序。每次移动都会保存。
-5. 要关闭 PlainDesk，右击系统托盘中的 PlainDesk 图标，选「退出 PlainDesk」。
+1. 双击 `artifacts\next-release\win-x64\PlainDesk.exe`，然后切回桌面。
+2. 用搜索框查找完整正文。点「全文」查看或复制选中文字。单击列表中的正文仍会复制整条，条目旁会显示结果。
+3. 在编辑页可调整自动折行和 Tab 显示宽度，也可将当前正文复制成新的备忘草稿。删除条目后，用列表中的「撤销删除」恢复。
+4. 点「排序」，用「置顶」或上下箭头调整顺序。每次移动都会保存。
+5. 右击托盘图标，打开「桌面设置」选择显示器、字号与列表宽度，也可设置登录 Windows 时启动或退出。
 
-备忘和顺序保存在 `%LOCALAPPDATA%\PlainDesk\notes.json`。
+本地备忘和顺序保存在 `%LOCALAPPDATA%\PlainDesk\notes.json`。未保存的编辑保存在 `draft.json`，重开时自动继续。保存时保留上一份有效版本 `notes.backup.json`。主文件损坏后，启动时会提供恢复提示，并保留异常主文件副本。
 
 ## 外观
 
@@ -22,5 +22,11 @@ PlainDesk 是一个铺满 Windows 主屏的纯文本备忘桌面。普通应用�
 
 ```powershell
 dotnet build -c Release
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=embedded -o artifacts/win-x64
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=embedded -o artifacts/next-release/win-x64
+```
+
+在独立数据目录和测试注册表项中验证新功能。
+
+```powershell
+dotnet run --project tests/PlainDesk.Checks -c Release
 ```
