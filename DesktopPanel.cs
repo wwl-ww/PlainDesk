@@ -12,6 +12,7 @@ internal sealed class DesktopPanel : Form
     private readonly Font headingFont = CreateMonoFont(14f, FontStyle.Bold);
     private readonly Font interfaceFont = new("Microsoft YaHei UI", 9f);
     private readonly Font memoFont = CreateMonoFont(10.5f);
+    private readonly Font readingFont = new("Microsoft YaHei UI", 10.5f);
     private readonly Panel header = new();
     private readonly Panel body = new();
     private readonly Label rule = new();
@@ -22,6 +23,7 @@ internal sealed class DesktopPanel : Form
     private View view;
     private int? editingIndex;
     private MemoEditor? editor;
+    private ActionButton? primaryAction;
     private Rectangle workArea;
     private int dpi = 96;
 
@@ -73,6 +75,7 @@ internal sealed class DesktopPanel : Form
         string? draft = editor?.Text;
         int scroll = preserveScroll ? -body.AutoScrollPosition.Y : 0;
         editor = null;
+        primaryAction = null;
 
         SuspendLayout();
         body.SuspendLayout();
@@ -82,7 +85,7 @@ internal sealed class DesktopPanel : Form
         body.AutoScrollMinSize = Size.Empty;
         body.Padding = Padding.Empty;
 
-        int inset = D(44);
+        int inset = Math.Clamp(workArea.Width / 24, D(20), D(44));
         int width = Math.Min(D(740), workArea.Width - 2 * inset);
         int left = workArea.Left + inset;
         int headerTop = workArea.Top + inset;
@@ -156,15 +159,18 @@ internal sealed class DesktopPanel : Form
         var button = MakeButton(text, action, primary);
         button.SetBounds(left, (header.Height - D(34)) / 2, width, D(34));
         header.Controls.Add(button);
+        if (primary)
+            primaryAction = button;
     }
 
     private int BuildEditor(int limit, string? draft)
     {
         int height = Math.Min(D(250), limit);
         body.Padding = new Padding(D(13));
-        editor = new MemoEditor { Font = memoFont };
+        string text = draft ?? (editingIndex.HasValue ? notes[editingIndex.Value] : string.Empty);
+        editor = new MemoEditor { Font = text.Length == 0 ? readingFont : NoteFont(text) };
         body.Controls.Add(editor);
-        editor.Text = draft ?? (editingIndex.HasValue ? notes[editingIndex.Value] : string.Empty);
+        editor.Text = text;
         return height;
     }
 
@@ -230,13 +236,16 @@ internal sealed class DesktopPanel : Form
     private int[] MeasureRows(Graphics graphics, int memoWidth)
     {
         int padding = D(9);
-        int line = MemoPreview.LineHeight(graphics, memoFont);
         return notes.Select(note =>
         {
-            int count = MemoPreview.MeasureLines(graphics, memoFont, note, memoWidth - 2 * padding, line);
+            Font font = NoteFont(note);
+            int line = MemoPreview.LineHeight(graphics, font);
+            int count = MemoPreview.MeasureLines(graphics, font, note, memoWidth - 2 * padding, line);
             return Math.Max(D(42), count * line + 2 * padding);
         }).ToArray();
     }
+
+    private Font NoteFont(string text) => HasCjkText(text) ? readingFont : memoFont;
 
     private Control BuildRow(int index, int width, int toolsWidth, int height)
     {
@@ -244,7 +253,7 @@ internal sealed class DesktopPanel : Form
         var row = new Panel { Size = new Size(width, height), BackColor = Background };
         var separator = new Label { BackColor = Divider, TabStop = false };
         separator.SetBounds(0, height - 1, width, 1);
-        var preview = new MemoPreview(note, memoFont, D(9));
+        var preview = new MemoPreview(note, NoteFont(note), D(9));
         preview.SetBounds(0, 0, width - toolsWidth, height - 1);
         preview.Click += (_, _) => Copy(note);
         row.Controls.Add(preview);
@@ -272,7 +281,7 @@ internal sealed class DesktopPanel : Form
         }
     }
 
-    private Button MakeButton(string text, Action action, bool primary = false)
+    private ActionButton MakeButton(string text, Action action, bool primary = false)
     {
         var button = new ActionButton(text, primary, D(8), D(2));
         button.Click += (_, _) => action();
@@ -281,9 +290,15 @@ internal sealed class DesktopPanel : Form
 
     private void ChangeView(View next)
     {
+        bool preserveScroll = view != View.Editor && next != View.Editor;
+        int? editedNote = view == View.Editor && next == View.Notes ? editingIndex : null;
         view = next;
         SetStatus(string.Empty);
-        Render();
+        Render(preserveScroll, editedNote);
+        if (editedNote is int index)
+            FocusMemo(index);
+        else if (next != View.Editor)
+            primaryAction?.Focus();
     }
 
     private void OpenEditor(int? index)
@@ -323,6 +338,7 @@ internal sealed class DesktopPanel : Form
 
         view = View.Notes;
         Render(revealIndex: index);
+        FocusMemo(index);
         SetStatus("已保存", transient: true);
     }
 
@@ -334,9 +350,16 @@ internal sealed class DesktopPanel : Form
         if (TrySave(updated))
         {
             Render(preserveScroll: true, revealIndex: to);
+            var row = body.Controls[to];
+            string direction = offset < 0 ? "↑" : "↓";
+            var mover = row.Controls.OfType<ActionButton>().First(button => button.Text == direction);
+            if (!mover.Focus())
+                FocusMemo(to);
             SetStatus("顺序已保存", transient: true);
         }
     }
+
+    private void FocusMemo(int index) => body.Controls[index].Controls.OfType<MemoPreview>().First().Focus();
 
     private bool TrySave(string[] updated)
     {
@@ -397,6 +420,7 @@ internal sealed class DesktopPanel : Form
             headingFont.Dispose();
             interfaceFont.Dispose();
             memoFont.Dispose();
+            readingFont.Dispose();
         }
     }
 }

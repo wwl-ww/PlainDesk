@@ -34,6 +34,20 @@ internal static class DesktopTheme
         return new Font(FontFamily.GenericMonospace, size, style);
     }
 
+    public static bool HasCjkText(string text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (rune.Value is >= 0x2e80 and <= 0xd7af
+                or >= 0xf900 and <= 0xfaff
+                or >= 0xff00 and <= 0xffef
+                or >= 0x20000 and <= 0x323af)
+                return true;
+        }
+
+        return false;
+    }
+
     public static GraphicsPath RoundedRectangle(Rectangle bounds, int radius)
     {
         int arc = Math.Min(radius * 2, Math.Min(bounds.Width, bounds.Height));
@@ -46,4 +60,3 @@ internal static class DesktopTheme
         return path;
     }
 }
-

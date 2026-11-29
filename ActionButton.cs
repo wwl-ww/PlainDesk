@@ -31,7 +31,7 @@ internal sealed class ActionButton : Button
             return;
 
         bool hover = Enabled && ClientRectangle.Contains(PointToClient(Cursor.Position));
-        bool focus = Focused && ShowFocusCues;
+        bool focus = Focused;
         bool pressed = hover && Capture && (Control.MouseButtons & MouseButtons.Left) != 0;
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
@@ -66,6 +66,18 @@ internal sealed class ActionButton : Button
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
+        Invalidate();
+    }
+
+    protected override void OnGotFocus(EventArgs e)
+    {
+        base.OnGotFocus(e);
+        Invalidate();
+    }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        base.OnLostFocus(e);
         Invalidate();
     }
 }
