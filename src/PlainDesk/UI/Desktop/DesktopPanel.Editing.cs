@@ -42,12 +42,25 @@ internal sealed partial class DesktopPanel
     private MemoKind EditorKind() => draft?.Kind is MemoKind kind && Enum.IsDefined(kind)
         ? kind : CurrentMemo()?.Kind ?? MemoKind.Memo;
 
+    private ScriptShell EditorShell() => draft?.Shell is ScriptShell shell && Enum.IsDefined(shell)
+        ? shell : CurrentMemo()?.Shell ?? ScriptShell.PowerShell;
+
+    private void SelectScriptShell(ScriptShell shell)
+    {
+        if (shell == EditorShell())
+            return;
+        UpdateEditorDraft(shell: shell);
+        SetStatus(string.Empty);
+        Render();
+        body.Controls.OfType<ActionButton>().First(button => Equals(button.Tag, shell)).Focus();
+    }
+
     private string EditorFieldName() => EditorKind() switch
     {
         MemoKind.Link => "链接网址",
         MemoKind.Software => "软件或快捷方式路径",
         MemoKind.File => "文件路径",
-        MemoKind.Script => "脚本代码",
+        MemoKind.Script => $"{EditorShell().Label()} 命令",
         MemoKind.Todo => "待办事项",
         MemoKind.Tip => "贴士内容",
         _ => "备忘正文"
@@ -80,7 +93,8 @@ internal sealed partial class DesktopPanel
         bool singleLine = address && !text.Contains('\n') && !text.Contains('\r');
         int labelHeight = D(32);
         int titleHeight = D(38);
-        int contentLabelTop = labelHeight + titleHeight + D(12);
+        int shellTop = labelHeight + titleHeight + D(12);
+        int contentLabelTop = shellTop + (kind == MemoKind.Script ? D(42) : 0);
         int contentTop = contentLabelTop + labelHeight;
         int preferredContentHeight = singleLine ? 40 : kind switch
         {
@@ -104,6 +118,13 @@ internal sealed partial class DesktopPanel
         titleInput.Text = draft?.Title ?? saved?.Title ?? string.Empty;
         AddEditorInput(titleInput, new Rectangle(0, labelHeight, width, titleHeight));
         titleInput.TextChanged += (_, _) => UpdateEditorDraft();
+
+        if (kind == MemoKind.Script)
+        {
+            AddFieldLabel("命令解释器", shellTop);
+            AddShellButton(ScriptShell.Cmd, D(84), D(68));
+            AddShellButton(ScriptShell.PowerShell, D(156), D(122));
+        }
 
         string fieldName = EditorFieldName();
         AddFieldLabel(fieldName, contentLabelTop);
@@ -129,6 +150,16 @@ internal sealed partial class DesktopPanel
         {
             var button = MakeButton(label, icon, action);
             button.SetBounds(Math.Max(0, width - size), top, size, labelHeight);
+            body.Controls.Add(button);
+        }
+
+        void AddShellButton(ScriptShell shell, int left, int size)
+        {
+            bool selected = shell == EditorShell();
+            var button = MakeButton(shell.Label(), ActionIcon.Code, () => SelectScriptShell(shell), primary: selected);
+            button.AccessibleDescription = selected ? "当前命令解释器" : null;
+            button.Tag = shell;
+            button.SetBounds(left, shellTop, size, labelHeight);
             body.Controls.Add(button);
         }
     }
@@ -227,12 +258,15 @@ internal sealed partial class DesktopPanel
         draftTimer.Start();
     }
 
-    private void UpdateEditorDraft(MemoKind? kind = null)
+    private void UpdateEditorDraft(MemoKind? kind = null, ScriptShell? shell = null)
     {
         if (editor is not null)
+        {
+            MemoKind currentKind = kind ?? EditorKind();
             UpdateDraft(new MemoDraft(openId, editor.Text, openId.HasValue ? null : draft?.NewMemoId ?? Guid.NewGuid(),
                 openId.HasValue ? draft?.OriginalText ?? CurrentMemo()?.Text : null,
-                kind ?? EditorKind(), titleInput?.Text ?? string.Empty));
+                currentKind, titleInput?.Text ?? string.Empty, currentKind == MemoKind.Script ? shell ?? EditorShell() : null));
+        }
     }
 
     public bool FlushDraft()
@@ -275,7 +309,9 @@ internal sealed partial class DesktopPanel
 
         MemoDraft? previous = draft;
         bool wasDirty = draftDirty;
-        draft = new MemoDraft(null, editor?.Text ?? original.Text, Guid.NewGuid(), Kind: EditorKind(), Title: titleInput?.Text);
+        MemoKind kind = EditorKind();
+        draft = new MemoDraft(null, editor?.Text ?? original.Text, Guid.NewGuid(), Kind: kind, Title: titleInput?.Text,
+            Shell: kind == MemoKind.Script ? EditorShell() : null);
         draftDirty = true;
         if (!FlushDraft())
         {
@@ -318,7 +354,7 @@ internal sealed partial class DesktopPanel
         MemoKind kind = EditorKind();
         Memo? original = index >= 0 ? notes[index] : null;
         Memo memo = new(original?.Id ?? newId, text, kind, kind == MemoKind.Todo && original?.Completed == true,
-            string.IsNullOrEmpty(title) ? null : title);
+            string.IsNullOrEmpty(title) ? null : title, kind == MemoKind.Script ? EditorShell() : ScriptShell.PowerShell);
         if (!ValidateTarget(memo) || !FlushDraft())
             return;
         Memo[] updated = index >= 0 ? (Memo[])notes.Clone() : [.. notes, memo];

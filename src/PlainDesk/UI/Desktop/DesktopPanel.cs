@@ -40,6 +40,7 @@ internal sealed partial class DesktopPanel : Form
     private readonly Action<DesktopPreferences> savePreferences;
     private readonly Action<string> writeClipboard;
     private readonly Action<LauncherTarget> openTarget;
+    private readonly Action<Memo>? runScript;
     private Memo[] notes;
     private DesktopPreferences preferences;
     private MemoDraft? draft;
@@ -62,7 +63,7 @@ internal sealed partial class DesktopPanel : Form
 
     public DesktopPanel(Memo[] notes, Func<Memo[], Memo[]> save, MemoDraft? recoveredDraft, Action<MemoDraft?> saveDraft,
         DesktopPreferences preferences, Action<DesktopPreferences> savePreferences, Action<string>? writeClipboard = null,
-        Action<LauncherTarget>? openTarget = null)
+        Action<LauncherTarget>? openTarget = null, Action<Memo>? runScript = null)
     {
         this.notes = notes;
         this.save = save;
@@ -70,6 +71,7 @@ internal sealed partial class DesktopPanel : Form
         this.savePreferences = savePreferences;
         this.writeClipboard = writeClipboard ?? WriteClipboard;
         this.openTarget = openTarget ?? LauncherTarget.Open;
+        this.runScript = runScript;
         reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget) { Visible = false };
         this.preferences = preferences;
         memoFont = CreateMonoFont(preferences.TextSize / 10f);
@@ -80,7 +82,8 @@ internal sealed partial class DesktopPanel : Form
             Memo? saved = notes.FirstOrDefault(note => note.Id == (recoveredDraft.MemoId ?? recoveredDraft.NewMemoId));
             if (saved is not null && Normalize(saved.Text) == Normalize(recoveredDraft.Text)
                 && (recoveredDraft.Kind is null || recoveredDraft.Kind == saved.Kind)
-                && (recoveredDraft.Title is null || recoveredDraft.Title.Trim() == (saved.Title ?? string.Empty)))
+                && (recoveredDraft.Title is null || recoveredDraft.Title.Trim() == (saved.Title ?? string.Empty))
+                && (recoveredDraft.Shell is null || recoveredDraft.Shell == saved.Shell))
             {
                 draftDirty = true;
             }

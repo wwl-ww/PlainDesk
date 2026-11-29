@@ -282,7 +282,7 @@ internal sealed partial class DesktopPanel
 
     private void ActivateEntry(Memo entry)
     {
-        EntryActionResult result = EntryActions.Activate(entry, writeClipboard, openTarget, ToggleTodo);
+        EntryActionResult result = EntryActions.Activate(entry, writeClipboard, openTarget, ToggleTodo, runScript);
         ShowRowFeedback(entry.Id, result);
         if (result.Success && entry.Kind == MemoKind.Todo)
             FocusMemo(entry.Id);

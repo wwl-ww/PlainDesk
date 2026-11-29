@@ -173,7 +173,7 @@ internal sealed class QuickMemoPanel : Form
         EntryActionResult result = EntryActions.Activate(selection.Memo, copy, launch, toggleTodo);
         if (!result.Success)
             feedback.Text = result.Message;
-        else if (selection.Memo.GetLauncherTarget() is not null)
+        else if (selection.Memo.Kind == MemoKind.Script || selection.Memo.GetLauncherTarget() is not null)
             Hide();
         else
             Dismiss();

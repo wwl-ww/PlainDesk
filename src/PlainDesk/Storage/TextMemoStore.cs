@@ -7,7 +7,7 @@ namespace PlainDesk;
 internal sealed class TextMemoStore(string directory)
 {
     private sealed record Entry(Guid Id, string Name, string Hash, MemoKind Kind = MemoKind.Memo, bool Completed = false,
-        string? Title = null);
+        string? Title = null, ScriptShell Shell = ScriptShell.PowerShell);
     private sealed record FileMemo(Entry Entry, Memo Memo);
     internal sealed record SaveResult(Memo[] Notes, bool Conflict);
 
@@ -48,7 +48,7 @@ internal sealed class TextMemoStore(string directory)
             index = JsonSerializer.Deserialize<Entry[]>(File.ReadAllText(indexFile, Utf8))
                 ?? throw new InvalidDataException("备忘索引为空。");
             if (index.Any(entry => entry is null || entry.Id == Guid.Empty || !IsNoteName(entry.Name)
-                    || string.IsNullOrWhiteSpace(entry.Hash) || !ValidType(entry.Kind, entry.Completed))
+                    || string.IsNullOrWhiteSpace(entry.Hash) || !ValidType(entry.Kind, entry.Completed, entry.Shell))
                 || index.Select(entry => entry.Id).Distinct().Count() != index.Length
                 || index.Select(entry => entry.Name).Distinct(Names).Count() != index.Length)
                 throw new InvalidDataException("备忘索引包含无效记录。");
@@ -68,7 +68,7 @@ internal sealed class TextMemoStore(string directory)
             recovered = JsonSerializer.Deserialize<Memo[]>(File.ReadAllText(backup, Utf8))
                 ?? throw new InvalidDataException("文本备份为空。");
             if (recovered.Any(note => note is null || note.Id == Guid.Empty || note.Text is null
-                    || !ValidType(note.Kind, note.Completed))
+                    || !ValidType(note.Kind, note.Completed, note.Shell))
                 || recovered.Select(note => note.Id).Distinct().Count() != recovered.Length)
                 throw new InvalidDataException("文本备份包含无效记录。");
         }
@@ -120,7 +120,7 @@ internal sealed class TextMemoStore(string directory)
 
             if (memo.Text == loaded?.Text || memo.Text == file.Memo.Text)
             {
-                result.Add(new FileMemo(file.Entry with { Kind = memo.Kind, Completed = memo.Completed, Title = memo.Title },
+                result.Add(new FileMemo(file.Entry with { Kind = memo.Kind, Completed = memo.Completed, Title = memo.Title, Shell = memo.Shell },
                     memo with { Text = file.Memo.Text }));
                 continue;
             }
@@ -184,14 +184,14 @@ internal sealed class TextMemoStore(string directory)
         {
             if (contents.Remove(entry.Name, out string? text))
             {
-                result.Add(FromFile(new Memo(entry.Id, text, entry.Kind, entry.Completed, entry.Title), entry.Name));
+                result.Add(FromFile(new Memo(entry.Id, text, entry.Kind, entry.Completed, entry.Title, entry.Shell), entry.Name));
                 continue;
             }
 
             FileMemo[] matches = untracked.Where(file => file.Entry.Hash == entry.Hash).Take(2).ToArray();
             if (missingHashes[entry.Hash] == 1 && matches.Length == 1 && contents.Remove(matches[0].Entry.Name))
                 result.Add(new FileMemo(entry with { Name = matches[0].Entry.Name },
-                    new Memo(entry.Id, matches[0].Memo.Text, entry.Kind, entry.Completed, entry.Title)));
+                    new Memo(entry.Id, matches[0].Memo.Text, entry.Kind, entry.Completed, entry.Title, entry.Shell)));
         }
 
         result.AddRange(untracked.Where(file => contents.ContainsKey(file.Entry.Name)));
@@ -221,9 +221,11 @@ internal sealed class TextMemoStore(string directory)
     }
 
     private static FileMemo FromFile(Memo memo, string name) =>
-        new(new Entry(memo.Id, name, Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(memo.Text))), memo.Kind, memo.Completed, memo.Title), memo);
+        new(new Entry(memo.Id, name, Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(memo.Text))), memo.Kind, memo.Completed,
+            memo.Title, memo.Shell), memo);
 
-    private static bool ValidType(MemoKind kind, bool completed) => Enum.IsDefined(kind) && (!completed || kind == MemoKind.Todo);
+    private static bool ValidType(MemoKind kind, bool completed, ScriptShell shell) =>
+        Enum.IsDefined(kind) && Enum.IsDefined(shell) && (!completed || kind == MemoKind.Todo);
 
     private static string NameFor(Guid id) => $"{id:N}.txt";
     private static bool IsNoteName(string? name) => !string.IsNullOrWhiteSpace(name) && Path.GetFileName(name) == name

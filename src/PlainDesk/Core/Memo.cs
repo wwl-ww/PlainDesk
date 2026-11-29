@@ -1,6 +1,7 @@
 namespace PlainDesk;
 
 internal enum MemoKind { Memo, Script, Link, Software, Todo, Tip, File }
+internal enum ScriptShell { PowerShell, Cmd }
 
 internal static class MemoKinds
 {
@@ -14,20 +15,30 @@ internal static class MemoKinds
         MemoKind.Tip => "贴士",
         _ => "备忘"
     };
+
+    public static string Label(this ScriptShell shell) => shell == ScriptShell.Cmd ? "CMD" : "PowerShell";
 }
 
-internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo, bool Completed = false, string? Title = null)
+internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo, bool Completed = false, string? Title = null,
+    ScriptShell Shell = ScriptShell.PowerShell)
 {
     public static Memo Create(string text) => new(Guid.NewGuid(), text);
 
     public bool Matches(string query) => Text.Contains(query, StringComparison.OrdinalIgnoreCase)
         || Title?.Contains(query, StringComparison.OrdinalIgnoreCase) == true
+        || Kind == MemoKind.Script && Shell.Label().Contains(query, StringComparison.OrdinalIgnoreCase)
         || Kind.Label().Contains(query, StringComparison.OrdinalIgnoreCase);
 
-    public string TypeLabel() => Kind == MemoKind.Todo ? (Completed ? "✓ 待办" : "□ 待办") : Kind.Label();
+    public string TypeLabel() => Kind switch
+    {
+        MemoKind.Script => Shell.Label(),
+        MemoKind.Todo => Completed ? "✓ 待办" : "□ 待办",
+        _ => Kind.Label()
+    };
 
     public string ActionLabel() => Kind switch
     {
+        MemoKind.Script => $"运行 {Shell.Label()} 脚本",
         MemoKind.Link => "打开链接",
         MemoKind.Software => "打开软件",
         MemoKind.File => "打开文件",
@@ -63,7 +74,7 @@ internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo,
 }
 
 internal sealed record MemoDraft(Guid? MemoId, string Text, Guid? NewMemoId = null, string? OriginalText = null,
-    MemoKind? Kind = null, string? Title = null);
+    MemoKind? Kind = null, string? Title = null, ScriptShell? Shell = null);
 
 internal enum ReferencePlacement { Hidden, Left, Right }
 

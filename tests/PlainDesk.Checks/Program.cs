@@ -175,7 +175,10 @@ internal static class Program
         Memo[] baseline = store.Open(() => [], () => false);
         Require(baseline.SequenceEqual([old]), "old index defaults to memo and retains the original identity and contents");
 
-        Memo script = Memo.Create("  Write-Output 'hello'\r\n\t# line two") with { Kind = MemoKind.Script, Title = "构建脚本" };
+        Memo script = Memo.Create("  echo hello\r\n\trem line two") with
+        {
+            Kind = MemoKind.Script, Title = "构建脚本", Shell = ScriptShell.Cmd
+        };
         Memo file = Memo.Create(Path.Combine(root, "会议资料 example.txt")) with { Kind = MemoKind.File };
         File.WriteAllText(file.Text, "这份文件独立于备忘库。");
         Memo todo = Memo.Create("检查文本文件") with { Kind = MemoKind.Todo };
@@ -196,12 +199,13 @@ internal static class Program
         File.WriteAllText(Path.Combine(folder, "script.txt"), "external edit");
         var conflict = store.Save(done, [done[0], done[1] with { Text = "application edit" }, done[2], done[3]]);
         Require(conflict.Conflict && conflict.Notes.Where(entry => entry.Kind == MemoKind.Script)
-            .Select(entry => (entry.Title, entry.Text)).SequenceEqual([(script.Title, "external edit"), (script.Title, "application edit")]),
-            "both conflict versions retain their titles and type");
+            .Select(entry => (entry.Title, entry.Shell, entry.Text))
+            .SequenceEqual([(script.Title, script.Shell, "external edit"), (script.Title, script.Shell, "application edit")]),
+            "both conflict versions retain their titles, type and shell");
         File.WriteAllText(index, "{ invalid");
         Memo[] restored = new TextMemoStore(root).Open(() => [], () => true);
-        Require(restored[^1] == done[^1] && restored[1].Kind == MemoKind.Script && restored[2] == file,
-            "backup restores type, file path and completion state");
+        Require(restored[^1] == done[^1] && restored[1].Kind == MemoKind.Script && restored[1].Shell == ScriptShell.Cmd
+            && restored[2] == file, "backup restores type, shell, file path and completion state");
         Console.WriteLine("PASS entry type and completion storage, legacy compatibility, rename, concurrent edit and recovery");
     }
 
@@ -297,6 +301,7 @@ internal static class Program
         DesktopPreferences preferences = new();
         string? copied = null;
         LauncherTarget? opened = null;
+        Memo? startedScript = null;
         bool denyClipboard = false;
         using var host = new OffscreenHost
         {
@@ -433,7 +438,10 @@ internal static class Program
 
             Add(MemoKind.Script, "  Write-Output 'one'\r\n\t# next line", "构建脚本");
             RunEntry(1);
-            Require(saved[1].Kind == MemoKind.Script && copied == saved[1].Text, "script action copies the entire text");
+            Require(startedScript == saved[1] && startedScript.Shell == ScriptShell.PowerShell,
+                "clicking a script runs its complete text with the selected shell");
+            ClickRowAction(panel, "复制整条脚本", 1);
+            Require(copied == saved[1].Text, "the row menu copies the complete script without launching it");
             var scriptPreview = Descendants(panel).OfType<MemoPreview>().ElementAt(1);
             var scriptRow = scriptPreview.Parent!;
             var typeLabel = scriptRow.Controls.OfType<EntryTypeLabel>().Single();
@@ -475,6 +483,14 @@ internal static class Program
             search.Text = "next line";
             Require(Descendants(panel).OfType<MemoPreview>().Single().Text == saved[1].Title, "desktop search includes undisplayed content");
             Click(panel, "关闭搜索");
+            ClickRowAction(panel, "编辑脚本", 1);
+            Click(panel, "CMD");
+            Require(TitleInput(panel).Text == "构建脚本" && ContentInput(panel).AccessibleName == "CMD 命令"
+                && panel.FlushDraft() && pending?.Shell == ScriptShell.Cmd, "switching shells preserves title and records the shell in the draft");
+            ContentInput(panel).Text = "echo one\r\nrem next line";
+            Click(panel, "保存");
+            RunEntry(1);
+            Require(startedScript == saved[1] && startedScript.Shell == ScriptShell.Cmd, "CMD scripts use the CMD runner");
             Click(panel, "新增");
             TitleInput(panel).Text = "待转换";
             ContentInput(panel).Text = "第一行\n第二行";
@@ -538,7 +554,7 @@ internal static class Program
                     if (denyClipboard)
                         throw new System.Runtime.InteropServices.ExternalException("test clipboard unavailable");
                     copied = text;
-                }, target => opened = target);
+                }, target => opened = target, entry => startedScript = entry);
             host.Controls.Add(panel);
             panel.Show();
             panel.Fit(host.ClientSize, host.ClientRectangle, panel.DeviceDpi);

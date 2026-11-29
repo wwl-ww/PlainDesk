@@ -11,8 +11,23 @@ internal readonly record struct EntryActionResult(string Message, bool Success, 
 
 internal static class EntryActions
 {
-    public static EntryActionResult Activate(Memo entry, Action<string> copy, Action<LauncherTarget> open, Action<Guid>? toggleTodo)
+    public static EntryActionResult Activate(Memo entry, Action<string> copy, Action<LauncherTarget> open, Action<Guid>? toggleTodo,
+        Action<Memo>? runScript = null)
     {
+        if (entry.Kind == MemoKind.Script)
+        {
+            try
+            {
+                (runScript ?? ScriptRunner.Launch)(entry);
+                return new("已启动", true);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException
+                or ArgumentException or Win32Exception or InvalidOperationException)
+            {
+                return new("启动失败", false);
+            }
+        }
+
         if (entry.GetLauncherTarget() is LauncherTarget target)
         {
             try

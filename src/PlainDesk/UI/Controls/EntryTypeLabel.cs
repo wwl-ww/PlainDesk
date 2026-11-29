@@ -13,9 +13,13 @@ internal sealed class EntryTypeLabel : Label
     {
         this.iconSize = iconSize;
         this.iconGap = iconGap;
-        Text = entry.Kind.Label();
-        AccessibleName = entry.Kind == MemoKind.Todo
-            ? (entry.Completed ? "待办，已完成" : "待办，未完成") : Text;
+        Text = entry.Kind == MemoKind.Script ? (entry.Shell == ScriptShell.Cmd ? "CMD" : "PS") : entry.Kind.Label();
+        AccessibleName = entry.Kind switch
+        {
+            MemoKind.Script => $"{entry.Shell.Label()} 脚本",
+            MemoKind.Todo => entry.Completed ? "待办，已完成" : "待办，未完成",
+            _ => Text
+        };
         ForeColor = entry.Completed ? Success : Muted;
         Icon = IconFor(entry.Kind, entry.Completed);
     }
