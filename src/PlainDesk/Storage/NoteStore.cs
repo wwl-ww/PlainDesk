@@ -120,6 +120,12 @@ internal sealed class NoteStore : IDisposable
 
     public void SavePreferences(DesktopPreferences preferences) => Write(Path.Combine(directory, "preferences.json"), preferences);
 
+    public LauncherTarget[] ReadLauncherTargets() => ReadOptional<LauncherTarget[]>("launcher.json")
+        ?.Where(target => target is not null && !string.IsNullOrEmpty(target.Title) && !string.IsNullOrEmpty(target.Address)
+            && Enum.IsDefined(target.Kind)).ToArray() ?? [];
+
+    public void SaveLauncherTargets(LauncherTarget[] targets) => Write(Path.Combine(directory, "launcher.json"), targets);
+
     private T? ReadOptional<T>(string name) where T : class
     {
         try

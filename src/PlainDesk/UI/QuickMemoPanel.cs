@@ -9,7 +9,12 @@ internal sealed class QuickMemoPanel : Form
     private readonly TextBox search = new();
     private readonly ListBox results = new();
     private readonly Label feedback = new();
+    private readonly Button accept;
+    private readonly Button mode = new();
+    private readonly Action<LauncherTarget> launch;
     private Memo[] memos = [];
+    private LauncherTarget[] targets = [];
+    private bool launching;
     private nint previousWindow;
 
     private sealed record Result(Memo Memo)
@@ -21,10 +26,12 @@ internal sealed class QuickMemoPanel : Form
         }
     }
 
-    public QuickMemoPanel(Action<string> copy, Action<nint>? restoreFocus = null)
+    public QuickMemoPanel(Action<string> copy, Action<nint>? restoreFocus = null,
+        Action<LauncherTarget>? launch = null, Action<QuickMemoPanel>? configure = null)
     {
         this.copy = copy;
         this.restoreFocus = restoreFocus ?? WindowFocus.Restore;
+        this.launch = launch ?? LauncherTarget.Open;
         Text = "PlainDesk 浮动面板";
         AccessibleName = Text;
         ClientSize = new Size(580, 360);
@@ -51,7 +58,7 @@ internal sealed class QuickMemoPanel : Form
         results.AccessibleName = "匹配的备忘";
         results.DoubleClick += (_, _) => AcceptSelection();
 
-        var accept = new Button { Text = "复制并收起", AutoSize = true, Dock = DockStyle.Right,
+        accept = new Button { Text = "复制并收起", AutoSize = true, Dock = DockStyle.Right,
             BackColor = DesktopTheme.Accent, ForeColor = DesktopTheme.AccentInk, FlatStyle = FlatStyle.Flat };
         accept.Click += (_, _) => AcceptSelection();
         var footer = new Panel { Dock = DockStyle.Bottom, Height = 38 };
@@ -59,13 +66,25 @@ internal sealed class QuickMemoPanel : Form
         feedback.TextAlign = ContentAlignment.MiddleLeft;
         feedback.ForeColor = DesktopTheme.Muted;
         footer.Controls.AddRange([feedback, accept]);
-        Controls.AddRange([results, footer, search]);
+        mode.Text = "切到启动器（F2）";
+        mode.AutoSize = true;
+        mode.Click += (_, _) => SetLauncherMode(!launching);
+        var modes = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34 };
+        modes.Controls.Add(mode);
+        if (configure is not null)
+        {
+            var manage = new Button { Text = "管理启动项", AutoSize = true };
+            manage.Click += (_, _) => configure(this);
+            modes.Controls.Add(manage);
+        }
+        Controls.AddRange([results, footer, search, modes]);
     }
 
     public void Present(Memo[] notes, nint previous)
     {
         previousWindow = previous;
         search.Clear();
+        SetLauncherMode(false);
         SyncNotes(notes);
         Rectangle work = previous != 0 ? Screen.FromHandle(previous).WorkingArea : Screen.FromPoint(Cursor.Position).WorkingArea;
         Location = new Point(work.Left + Math.Max(0, (work.Width - Width) / 2),
@@ -79,6 +98,25 @@ internal sealed class QuickMemoPanel : Form
     {
         memos = notes;
         UpdateResults();
+    }
+
+    public void SyncLauncherTargets(LauncherTarget[] updated)
+    {
+        targets = updated;
+        if (launching)
+            UpdateResults();
+    }
+
+    internal void SetLauncherMode(bool enabled)
+    {
+        launching = enabled;
+        search.PlaceholderText = enabled ? "搜索应用、文件夹和网址" : "搜索完整备忘";
+        search.AccessibleName = enabled ? "搜索启动项" : "搜索备忘";
+        accept.Text = enabled ? "打开" : "复制并收起";
+        mode.Text = enabled ? "切到备忘（F2）" : "切到启动器（F2）";
+        results.AccessibleName = enabled ? "匹配的启动项" : "匹配的备忘";
+        UpdateResults();
+        search.Focus();
     }
 
     public void Dismiss()
@@ -95,18 +133,38 @@ internal sealed class QuickMemoPanel : Form
 
     private void UpdateResults()
     {
-        Result[] matches = FindMatches(memos, search.Text).Select(note => new Result(note)).ToArray();
+        string query = search.Text.Trim();
+        object[] matches = launching
+            ? targets.Where(target => target.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || target.Address.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray()
+            : FindMatches(memos, search.Text).Select(note => new Result(note)).ToArray();
         results.BeginUpdate();
         results.Items.Clear();
         results.Items.AddRange(matches);
         if (matches.Length > 0)
             results.SelectedIndex = 0;
         results.EndUpdate();
-        feedback.Text = matches.Length == 0 ? "没有匹配的备忘" : string.Empty;
+        feedback.Text = matches.Length > 0 ? string.Empty : launching
+            ? (targets.Length == 0 ? "通过「管理启动项」添加目标。" : "没有匹配的启动项。")
+            : "没有匹配的备忘";
     }
 
     internal void AcceptSelection()
     {
+        if (results.SelectedItem is LauncherTarget target)
+        {
+            try
+            {
+                launch(target);
+                Hide();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException
+                or ArgumentException or System.ComponentModel.Win32Exception)
+            {
+                feedback.Text = $"无法打开「{target.Title}」。{error.Message}";
+            }
+            return;
+        }
         if (results.SelectedItem is not Result selection)
             return;
         try
@@ -129,6 +187,9 @@ internal sealed class QuickMemoPanel : Form
                 return true;
             case Keys.Enter:
                 AcceptSelection();
+                return true;
+            case Keys.F2:
+                SetLauncherMode(!launching);
                 return true;
             case Keys.Up:
             case Keys.Down:

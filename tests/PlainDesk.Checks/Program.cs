@@ -17,7 +17,45 @@ internal static class Program
         CheckDesktop();
         CheckArrangement();
         CheckQuickPanel();
+        CheckLauncher(storage.Path);
         CheckPanel(args.FirstOrDefault());
+    }
+
+    private static void CheckLauncher(string directory)
+    {
+        var app = new LauncherTarget("Check app", LauncherKind.Application, Environment.ProcessPath!);
+        var folder = new LauncherTarget("Project folder", LauncherKind.Folder, directory);
+        var url = new LauncherTarget("Documentation", LauncherKind.Website, "https://example.invalid/start");
+        Require(app.Resolve().EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            && folder.Resolve() == directory && url.Resolve() == url.Address, "resolve applications, folders and websites");
+        Expect<FormatException>(() => (url with { Address = "file:///C:/example" }).Resolve());
+        using (var store = new NoteStore(directory))
+        {
+            store.SaveLauncherTargets([app, folder, url]);
+            Require(store.ReadLauncherTargets().SequenceEqual([app, folder, url]), "persist user-configured launch targets");
+        }
+
+        LauncherTarget? selected = null;
+        bool fail = true;
+        using var panel = new QuickMemoPanel(_ => throw new InvalidOperationException("Unexpected memo copy"), _ => { },
+            launch: target =>
+            {
+                if (fail)
+                    throw new FileNotFoundException("test target moved");
+                selected = target;
+            });
+        panel.SyncLauncherTargets([app, folder, url]);
+        panel.SetLauncherMode(true);
+        Descendants(panel).OfType<TextBox>().Single().Text = "example.invalid";
+        var matches = Descendants(panel).OfType<ListBox>().Single();
+        Require(matches.Items.Count == 1 && Equals(matches.Items[0], url), "search a configured target by address");
+        panel.AcceptSelection();
+        Require(Descendants(panel).OfType<Label>().Any(label => label.Text.StartsWith("无法打开", StringComparison.Ordinal)),
+            "a failed launch stays actionable");
+        fail = false;
+        panel.AcceptSelection();
+        Require(selected == url, "open the exact selected launcher target");
+        Console.WriteLine("PASS persisted launcher targets, all three target kinds, search and open failure handling");
     }
 
     private static void CheckQuickPanel()
