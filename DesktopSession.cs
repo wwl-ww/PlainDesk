@@ -1,3 +1,5 @@
+using Microsoft.Win32;
+
 namespace PlainDesk;
 
 internal sealed class DesktopSession : ApplicationContext
@@ -7,19 +9,32 @@ internal sealed class DesktopSession : ApplicationContext
     private readonly ContextMenuStrip menu;
     private readonly System.Windows.Forms.Timer reconnect = new() { Interval = 1200 };
     private DesktopPanel? panel;
-    private string[] notes;
+    private Memo[] notes;
+    private DesktopPreferences preferences;
     private Rectangle lastDisplayArea;
     private Rectangle lastWorkArea;
     private int lastDpi;
 
-    public DesktopSession(NoteStore store)
+    public DesktopSession(NoteStore store, Memo[] notes)
     {
         this.store = store;
-        notes = store.Read();
+        this.notes = notes;
+        preferences = store.ReadPreferences();
 
         menu = new ContextMenuStrip();
         menu.Items.Add("转到桌面", null, (_, _) => ShowDesktop());
-        menu.Items.Add("退出 PlainDesk", null, (_, _) => ExitThread());
+        menu.Items.Add("桌面设置", null, (_, _) => OpenPreferences());
+        var startup = new ToolStripMenuItem("登录 Windows 时启动");
+        menu.Opening += (_, _) => ReadStartup(startup);
+        startup.Click += (_, _) => SetStartup(startup);
+        menu.Items.Add(startup);
+        menu.Items.Add("退出 PlainDesk", null, (_, _) =>
+        {
+            if (panel?.FlushDraft() != false)
+                ExitThread();
+            else
+                ShowDesktop();
+        });
         tray = new NotifyIcon
         {
             Text = "PlainDesk",
@@ -37,16 +52,16 @@ internal sealed class DesktopSession : ApplicationContext
     private void UpdateDesktop()
     {
         nint host = WindowsDesktop.FindHost();
-        Screen? primary = Screen.PrimaryScreen;
-        if (host == 0 || primary is null)
+        Screen? target = preferences.DisplayId is null ? Screen.PrimaryScreen : DisplayTarget.Select(preferences.DisplayId);
+        if (host == 0 || target is null)
             return;
 
-        Rectangle displayArea = primary.Bounds;
-        Rectangle workArea = primary.WorkingArea;
+        Rectangle displayArea = target.Bounds;
+        Rectangle workArea = target.WorkingArea;
         if (panel is null || panel.IsDisposed || !panel.IsHandleCreated || !WindowsDesktop.IsWindow(panel.Handle))
         {
             panel?.Dispose();
-            panel = new DesktopPanel(notes, Save);
+            panel = new DesktopPanel(notes, Save, store.ReadDraft(), store.SaveDraft, preferences, SavePreferences);
         }
 
         bool attaching = WindowsDesktop.GetParent(panel.Handle) != host;
@@ -72,10 +87,54 @@ internal sealed class DesktopSession : ApplicationContext
         }
     }
 
-    private void Save(string[] updated)
+    private void Save(Memo[] updated)
     {
         store.Save(updated);
         notes = updated;
+    }
+
+    private void SavePreferences(DesktopPreferences updated)
+    {
+        store.SavePreferences(updated);
+        preferences = updated;
+    }
+
+    private void OpenPreferences()
+    {
+        using var dialog = new PreferencesDialog(preferences, DisplayTarget.List(), updated =>
+        {
+            SavePreferences(updated);
+            panel?.ApplyPreferences(updated);
+            UpdateDesktop();
+        });
+        dialog.ShowDialog();
+    }
+
+    private void ReadStartup(ToolStripMenuItem item)
+    {
+        try
+        {
+            item.Checked = LoginStartup.IsRegistered(Registry.CurrentUser);
+            item.Enabled = true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            item.Enabled = false;
+        }
+    }
+
+    private void SetStartup(ToolStripMenuItem item)
+    {
+        try
+        {
+            LoginStartup.Set(Registry.CurrentUser, Application.ExecutablePath, !item.Checked);
+            ReadStartup(item);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            MessageBox.Show(error.Message, "PlainDesk", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ReadStartup(item);
+        }
     }
 
     private void ShowDesktop()
