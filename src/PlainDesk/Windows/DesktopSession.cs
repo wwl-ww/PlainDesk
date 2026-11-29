@@ -11,6 +11,8 @@ internal sealed class DesktopSession : ApplicationContext
     private readonly System.Windows.Forms.Timer reconnect = new() { Interval = 1200 };
     private DesktopPanel? panel;
     private ReferenceDesktop? referenceDesktop;
+    private QuickMemoPanel? quickPanel;
+    private readonly MemoHotKey memoHotKey;
     private Memo[] notes;
     private DesktopPreferences preferences;
     private Rectangle lastDisplayArea;
@@ -46,6 +48,9 @@ internal sealed class DesktopSession : ApplicationContext
             Visible = true
         };
         tray.DoubleClick += (_, _) => ShowDesktop();
+        memoHotKey = new MemoHotKey(ToggleQuickPanel);
+        menu.Items.Insert(1, new ToolStripMenuItem(memoHotKey.Registered ? "浮动备忘（Ctrl+Alt+K）" : "浮动备忘",
+            null, (_, _) => ToggleQuickPanel()));
 
         UpdateDesktop();
         reconnect.Tick += (_, _) =>
@@ -54,6 +59,19 @@ internal sealed class DesktopSession : ApplicationContext
             UpdateDesktop();
         };
         reconnect.Start();
+    }
+
+    private void ToggleQuickPanel()
+    {
+        if (quickPanel?.Visible == true)
+        {
+            quickPanel.Dismiss();
+            return;
+        }
+        nint previous = WindowFocus.GetForegroundWindow();
+        RefreshMemos();
+        quickPanel ??= new QuickMemoPanel(DesktopPanel.WriteClipboard);
+        quickPanel.Present(notes, previous);
     }
 
     private void UpdateDesktop()
@@ -117,6 +135,8 @@ internal sealed class DesktopSession : ApplicationContext
     {
         var saved = library.Save(notes, updated);
         notes = saved.Notes;
+        if (quickPanel?.Visible == true)
+            quickPanel.SyncNotes(notes);
         if (saved.Conflict)
             tray.ShowBalloonTip(3000, "PlainDesk", "检测到同时修改。两个版本都已保存在备忘库中。", ToolTipIcon.Warning);
         return notes;
@@ -133,6 +153,8 @@ internal sealed class DesktopSession : ApplicationContext
                 return;
             notes = updated;
             panel?.RefreshMemos(updated);
+            if (quickPanel?.Visible == true)
+                quickPanel.SyncNotes(updated);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.DecoderFallbackException)
         {
@@ -212,6 +234,8 @@ internal sealed class DesktopSession : ApplicationContext
             reconnect.Dispose();
             panel?.Dispose();
             referenceDesktop?.Dispose();
+            memoHotKey.Dispose();
+            quickPanel?.Dispose();
             tray.Dispose();
             menu.Dispose();
         }
