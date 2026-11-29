@@ -265,7 +265,8 @@ internal sealed partial class DesktopPanel
             MemoKind currentKind = kind ?? EditorKind();
             UpdateDraft(new MemoDraft(openId, editor.Text, openId.HasValue ? null : draft?.NewMemoId ?? Guid.NewGuid(),
                 openId.HasValue ? draft?.OriginalText ?? CurrentMemo()?.Text : null,
-                currentKind, titleInput?.Text ?? string.Empty, currentKind == MemoKind.Script ? shell ?? EditorShell() : null));
+                currentKind, titleInput?.Text ?? string.Empty, currentKind == MemoKind.Script ? shell ?? EditorShell() : null,
+                draft?.Color, draft?.Emphasized));
         }
     }
 
@@ -311,7 +312,7 @@ internal sealed partial class DesktopPanel
         bool wasDirty = draftDirty;
         MemoKind kind = EditorKind();
         draft = new MemoDraft(null, editor?.Text ?? original.Text, Guid.NewGuid(), Kind: kind, Title: titleInput?.Text,
-            Shell: kind == MemoKind.Script ? EditorShell() : null);
+            Shell: kind == MemoKind.Script ? EditorShell() : null, Color: original.Color, Emphasized: original.Emphasized);
         draftDirty = true;
         if (!FlushDraft())
         {
@@ -354,7 +355,8 @@ internal sealed partial class DesktopPanel
         MemoKind kind = EditorKind();
         Memo? original = index >= 0 ? notes[index] : null;
         Memo memo = new(original?.Id ?? newId, text, kind, kind == MemoKind.Todo && original?.Completed == true,
-            string.IsNullOrEmpty(title) ? null : title, kind == MemoKind.Script ? EditorShell() : ScriptShell.PowerShell);
+            string.IsNullOrEmpty(title) ? null : title, kind == MemoKind.Script ? EditorShell() : ScriptShell.PowerShell,
+            original?.Color ?? draft?.Color ?? MemoColor.Default, original?.Emphasized ?? draft?.Emphasized ?? false);
         if (!ValidateTarget(memo) || !FlushDraft())
             return;
         Memo[] updated = index >= 0 ? (Memo[])notes.Clone() : [.. notes, memo];

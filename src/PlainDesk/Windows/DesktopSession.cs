@@ -130,11 +130,16 @@ internal sealed class DesktopSession : ApplicationContext
         {
             var relativeWorkArea = new Rectangle(workArea.Left - displayArea.Left, workArea.Top - displayArea.Top,
                 workArea.Width, workArea.Height);
-            panel.Fit(displayArea.Size, relativeWorkArea, dpi);
             if (!WindowsDesktop.Place(panel.Handle, host, displayArea.Location))
                 return;
 
-            panel.Show();
+            if (!panel.Visible)
+            {
+                // Initialize the attached window before adding the native controls of a recovered draft.
+                panel.ClientSize = displayArea.Size;
+                panel.Show();
+            }
+            panel.Fit(displayArea.Size, relativeWorkArea, dpi);
             lastDisplayArea = displayArea;
             lastWorkArea = workArea;
             lastDpi = dpi;

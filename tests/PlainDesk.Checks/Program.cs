@@ -130,7 +130,23 @@ internal static class Program
         Require(left.Notes.Left > left.Reference.Right && left.Reference.Width == 380, "place and resize the reference region on the left");
         var narrow = WorkspaceLayout.Arrange(new Rectangle(0, 0, 500, 800), 96, preferences);
         Require(narrow.Reference.Top > narrow.Notes.Bottom && narrow.Reference.Width == narrow.Notes.Width, "stack the regions on narrow displays");
-        Console.WriteLine("PASS composable desktop placement, width and narrow-screen layout");
+        foreach (int dpi in new[] { 96, 144, 192 })
+        {
+            int gutter = 50 * dpi / 96;
+            foreach (var placement in Enum.GetValues<ReferencePlacement>())
+            {
+                foreach (int width in new[] { 480, 1280, 1920 })
+                {
+                    var surface = new Rectangle(0, 0, width, 900);
+                    var layout = WorkspaceLayout.Arrange(surface, dpi, preferences with { Reference = placement, ListWidth = 1200 }, gutter);
+                    Require(layout.Notes.Right + gutter <= surface.Right, $"keep space on the desktop for the action column at {dpi} DPI");
+                    Require(layout.Reference.IsEmpty || layout.Reference.Right <= layout.Notes.Left ||
+                        layout.Reference.Top >= layout.Notes.Bottom || layout.Reference.Left >= layout.Notes.Right + gutter,
+                        $"keep the action column clear of reference content at {dpi} DPI");
+                }
+            }
+        }
+        Console.WriteLine("PASS composable layout and right-side action clearance at 100%, 150% and 200% scaling");
     }
 
     private static void CheckTextStore(string root)
@@ -177,7 +193,7 @@ internal static class Program
 
         Memo script = Memo.Create("  echo hello\r\n\trem line two") with
         {
-            Kind = MemoKind.Script, Title = "构建脚本", Shell = ScriptShell.Cmd
+            Kind = MemoKind.Script, Title = "构建脚本", Shell = ScriptShell.Cmd, Color = MemoColor.Purple, Emphasized = true
         };
         Memo file = Memo.Create(Path.Combine(root, "会议资料 example.txt")) with { Kind = MemoKind.File };
         File.WriteAllText(file.Text, "这份文件独立于备忘库。");
@@ -190,7 +206,7 @@ internal static class Program
 
         File.WriteAllText(Path.Combine(folder, $"{todo.Id:N}.txt"), "外部修改后的待办");
         Memo[] completed = Memo.ToggleTodo(entries, todo.Id);
-        completed[^1] = completed[^1] with { Title = "本周检查" };
+        completed[^1] = completed[^1] with { Title = "本周检查", Color = MemoColor.Green, Emphasized = true };
         Memo[] done = store.Save(entries, completed).Notes;
         Require(done[^1] == completed[^1] with { Text = "外部修改后的待办" }, "merge title and completion with an external text edit");
         store = new TextMemoStore(root);
@@ -199,14 +215,15 @@ internal static class Program
         File.WriteAllText(Path.Combine(folder, "script.txt"), "external edit");
         var conflict = store.Save(done, [done[0], done[1] with { Text = "application edit" }, done[2], done[3]]);
         Require(conflict.Conflict && conflict.Notes.Where(entry => entry.Kind == MemoKind.Script)
-            .Select(entry => (entry.Title, entry.Shell, entry.Text))
-            .SequenceEqual([(script.Title, script.Shell, "external edit"), (script.Title, script.Shell, "application edit")]),
-            "both conflict versions retain their titles, type and shell");
+            .Select(entry => (entry.Title, entry.Shell, entry.Color, entry.Emphasized, entry.Text))
+            .SequenceEqual([(script.Title, script.Shell, script.Color, true, "external edit"),
+                (script.Title, script.Shell, script.Color, true, "application edit")]),
+            "both conflict versions retain their title, shell and appearance");
         File.WriteAllText(index, "{ invalid");
         Memo[] restored = new TextMemoStore(root).Open(() => [], () => true);
-        Require(restored[^1] == done[^1] && restored[1].Kind == MemoKind.Script && restored[1].Shell == ScriptShell.Cmd
-            && restored[2] == file, "backup restores type, shell, file path and completion state");
-        Console.WriteLine("PASS entry type and completion storage, legacy compatibility, rename, concurrent edit and recovery");
+        Require(restored[^1] == done[^1] && restored[1] == script with { Text = "external edit" }
+            && restored[2] == file, "backup restores type, shell, file path, completion state and appearance");
+        Console.WriteLine("PASS entry metadata, appearance, legacy compatibility, rename, concurrent text edit and recovery");
     }
 
     private static void CheckStore(string folder)
@@ -351,14 +368,34 @@ internal static class Program
             var previews = Descendants(panel).OfType<MemoPreview>().ToArray();
             previews[0].PerformClick();
             ClickRowAction(panel, "复制整条备忘", 1);
-            previews = Descendants(panel).OfType<MemoPreview>().ToArray();
-            Require(copied == text && previews[1].Parent!.Controls.OfType<Label>().Any(label => label.AccessibleName == "已复制") &&
+            Require(Descendants(panel).OfType<MemoPreview>().SequenceEqual(previews), "copying through the menu keeps the list controls intact");
+            Require(copied == text && previews[1].Parent!.Controls.OfType<Label>().Any(label => label.Text == "✓" && label.AccessibleName == "已复制") &&
                 !previews[0].Parent!.Controls.OfType<Label>().Any(label => label.AccessibleName == "已复制"),
                 "copy confirms the latest row and uses the full text");
             denyClipboard = true;
             previews[2].PerformClick();
             Require(previews[2].Parent!.Controls.OfType<Label>().Any(label => label.Text == "复制失败"), "clipboard failure is shown by the row");
             denyClipboard = false;
+
+            ActionButton[] options = OpenRowActions(panel, 1);
+            options.Single(button => button.Text == "上色").PerformClick();
+            var colors = Descendants(panel).OfType<ActionButton>().Where(button => button.Icon == ActionIcon.Swatch).ToArray();
+            Require(colors.Length == 6 && colors.All(button => button.Visible && button.AccessibleName == button.Text), "open six named color choices");
+            colors.Single(button => button.Text == "淡紫色").PerformClick();
+            ClickRowAction(panel, "强调", 1);
+            Require(saved[1] == records[1] with { Color = MemoColor.Purple, Emphasized = true } &&
+                previews[1].ForeColor == DesktopTheme.Lavender && Descendants(panel).OfType<MemoPreview>().SequenceEqual(previews),
+                "color and emphasis persist without changing content, identity or list controls");
+            if (capture is not null)
+            {
+                OpenRowActions(panel, 1);
+                CapturePanel(panel, Path.ChangeExtension(capture, ".actions.png"));
+                Descendants(panel).OfType<ActionButton>().Single(button => button.Text == "收起条目操作").PerformClick();
+            }
+            ClickRowAction(panel, "取消强调", 1);
+            OpenRowActions(panel, 1).Single(button => button.Text == "上色").PerformClick();
+            Click(panel, "恢复默认颜色");
+            Require(saved.SequenceEqual(records), "restore the original appearance independently of the content");
 
             ClickRowAction(panel, "编辑备忘", 1);
             var editor = Descendants(panel).OfType<RichTextBox>().Single();
@@ -580,20 +617,27 @@ internal static class Program
 
     private static void ClickRowAction(Control root, string name, int occurrence = 0)
     {
-        FindTrigger().PerformClick();
-        var trigger = FindTrigger();
+        OpenRowActions(root, occurrence).Single(item => item.AccessibleName == name).PerformClick();
+        Require(!Descendants(root).OfType<ActionButton>().Any(button => button.Text == "收起条目操作"),
+            "the row closes when an action is selected");
+    }
+
+    private static ActionButton[] OpenRowActions(Control root, int occurrence)
+    {
+        var trigger = Descendants(root).OfType<ActionButton>().Where(button => button.Icon == ActionIcon.More).ElementAt(occurrence);
+        var rows = Descendants(root).OfType<MemoPreview>().ToArray();
+        trigger.PerformClick();
         var actions = Descendants(root).OfType<Panel>().Single(panel => panel.AccessibleName == "条目操作");
         var options = actions.Controls.OfType<ActionButton>().ToArray();
-        Require(trigger.Text == "收起条目操作" && actions.Visible && options.Length == 5, "the selected row expands its own actions");
+        Require(trigger.Text == "收起条目操作" && actions.Visible &&
+            options.Select(button => button.Icon).SequenceEqual([ActionIcon.Read, ActionIcon.Edit, ActionIcon.Copy,
+                ActionIcon.Palette, ActionIcon.Bold, ActionIcon.Star, ActionIcon.Trash]), "the selected row expands its seven actions");
         Require(options.All(button => button.AccessibleName == button.Text && button.Left == options[0].Left) &&
             options.Zip(options.Skip(1)).All(pair => pair.First.Bottom <= pair.Second.Top),
             "row actions have accessible names and stack vertically");
-        options.Single(item => item.AccessibleName == name).PerformClick();
-        Require(!Descendants(root).OfType<ActionButton>().Any(button => button.Text == "收起条目操作"),
-            "the row closes when an action is selected");
-
-        ActionButton FindTrigger() => Descendants(root).OfType<ActionButton>()
-            .Where(button => button.Icon == ActionIcon.More).ElementAt(occurrence);
+        Require(actions.Left >= trigger.Parent!.Parent!.Right && Descendants(root).OfType<MemoPreview>().SequenceEqual(rows),
+            "expand outside the list without recreating it");
+        return options;
     }
 
     private static IEnumerable<Control> Descendants(Control root)

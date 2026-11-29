@@ -22,6 +22,16 @@ internal static class DesktopTheme
     public static readonly Color Lavender = Color.FromArgb(0xbd, 0xa6, 0xe8);
     public static readonly Color Danger = Color.FromArgb(0xe1, 0x83, 0x8b);
 
+    public static Color MemoInk(MemoColor color) => color switch
+    {
+        MemoColor.Blue => AccentHover,
+        MemoColor.Purple => Lavender,
+        MemoColor.Green => Success,
+        MemoColor.Gold => Warning,
+        MemoColor.Red => Danger,
+        _ => Text
+    };
+
     public static Font CreateMonoFont(float size, FontStyle style = FontStyle.Regular)
     {
         string[] families =
