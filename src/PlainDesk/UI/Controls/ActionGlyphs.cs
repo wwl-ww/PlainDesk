@@ -5,7 +5,8 @@ namespace PlainDesk;
 internal enum ActionIcon
 {
     Add, Sort, Check, Cancel, Edit, Up, Down, Top, Read, Copy, Search, More, Star,
-    Code, Link, Window, Note, Checkbox, CheckboxChecked, Bulb, Trash, Paperclip, Palette, Swatch, Bold
+    Code, Link, Window, Note, Checkbox, CheckboxChecked, Bulb, Trash, Paperclip, Palette, Swatch, Bold, Terminal, Folder,
+    EntryFolder, EntryFolderOpen
 }
 
 internal static class ActionGlyphs
@@ -127,6 +128,11 @@ internal static class ActionGlyphs
                 graphics.DrawLine(pen, 9.3f, 3.5f, 6.7f, 12.5f);
                 graphics.DrawLines(pen, new PointF[] { new(11, 4.5f), new(14, 8), new(11, 11.5f) });
                 break;
+            case ActionIcon.Terminal:
+                graphics.DrawRectangle(pen, 1.5f, 2.5f, 13, 11);
+                graphics.DrawLines(pen, new PointF[] { new(4, 5.5f), new(6.5f, 8), new(4, 10.5f) });
+                graphics.DrawLine(pen, 8.5f, 10.5f, 11.5f, 10.5f);
+                break;
             case ActionIcon.Link:
                 graphics.TranslateTransform(8, 8);
                 graphics.RotateTransform(-35);
@@ -147,6 +153,18 @@ internal static class ActionGlyphs
             case ActionIcon.Window:
                 graphics.DrawRectangle(pen, 2, 3, 12, 10);
                 graphics.DrawLine(pen, 2, 6.5f, 14, 6.5f);
+                break;
+            case ActionIcon.Folder:
+                graphics.DrawPolygon(pen, new PointF[] { new(1.5f, 3.5f), new(6, 3.5f), new(8, 5.5f),
+                    new(14.5f, 5.5f), new(14.5f, 12.5f), new(1.5f, 12.5f) });
+                break;
+            case ActionIcon.EntryFolder:
+            case ActionIcon.EntryFolderOpen:
+                graphics.DrawPolygon(pen, new PointF[] { new(1.5f, 2.5f), new(6, 2.5f), new(8, 4.5f),
+                    new(14.5f, 4.5f), new(14.5f, 13.5f), new(1.5f, 13.5f) });
+                graphics.DrawLines(pen, icon == ActionIcon.EntryFolderOpen
+                    ? new PointF[] { new(5.5f, 8), new(8, 10.5f), new(10.5f, 8) }
+                    : new PointF[] { new(7, 6.8f), new(9.5f, 9), new(7, 11.2f) });
                 break;
             case ActionIcon.Note:
                 graphics.DrawPolygon(pen, new Point[] { new(3, 2), new(10, 2), new(13, 5), new(13, 14), new(3, 14) });

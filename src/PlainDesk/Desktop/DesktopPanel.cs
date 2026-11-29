@@ -7,6 +7,7 @@ namespace PlainDesk;
 internal sealed partial class DesktopPanel : DesktopSurfaceForm
 {
     private enum View { Notes, Editor, Reader, Order }
+    private View readerReturnView;
 
     private const int PrimaryActionWidth = 88;
     private const int SecondaryActionWidth = 76;
@@ -40,7 +41,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private readonly Action<DesktopPreferences> savePreferences;
     private readonly Action<string> writeClipboard;
     private readonly Action<LauncherTarget> openTarget;
-    private readonly Action<Memo>? runScript;
+    private readonly Func<Memo, Task<int?>>? runScript;
     private readonly Func<Guid, Memo?>? readScript;
     private Memo[] notes;
     private DesktopPreferences preferences;
@@ -67,7 +68,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
 
     public DesktopPanel(Memo[] notes, Func<Memo[], Memo[]> save, MemoDraft? recoveredDraft, Action<MemoDraft?> saveDraft,
         DesktopPreferences preferences, Action<DesktopPreferences> savePreferences, Action<string>? writeClipboard = null,
-        Action<LauncherTarget>? openTarget = null, Action<Memo>? runScript = null, Func<Guid, Memo?>? readScript = null)
+        Action<LauncherTarget>? openTarget = null, Func<Memo, Task<int?>>? runScript = null, Func<Guid, Memo?>? readScript = null)
     {
         this.notes = notes;
         this.save = save;
@@ -77,7 +78,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         this.openTarget = openTarget ?? LauncherTarget.Open;
         this.runScript = runScript;
         this.readScript = readScript;
-        reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget, readScript, ReviewScript) { Visible = false };
+        reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget, readScript, ReviewScript, runScript,
+            SaveReferenceFolders) { Visible = false };
         this.preferences = preferences;
         memoFont = CreateMonoFont(preferences.TextSize / 10f);
         readingFont = new Font("Microsoft YaHei UI", preferences.TextSize / 10f);
@@ -87,7 +89,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         if (recoveredDraft is { Text: not null })
         {
             Memo? saved = notes.FirstOrDefault(note => note.Id == (recoveredDraft.MemoId ?? recoveredDraft.NewMemoId));
-            if (saved is not null && Normalize(saved.Text) == Normalize(recoveredDraft.Text)
+            string recoveredText = recoveredDraft.Kind == MemoKind.Folder ? recoveredDraft.FolderContent ?? string.Empty : recoveredDraft.Text;
+            if (saved is not null && Normalize(saved.Text) == Normalize(recoveredText)
                 && (recoveredDraft.Kind is null || recoveredDraft.Kind == saved.Kind)
                 && (recoveredDraft.Title is null || recoveredDraft.Title.Trim() == (saved.Title ?? string.Empty))
                 && (recoveredDraft.Shell is null || recoveredDraft.Shell == saved.Shell)
@@ -165,9 +168,10 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         rowFeedbackTimer.Tick += (_, _) =>
         {
             rowFeedbackTimer.Stop();
-            if (feedbackId is Guid id && rows.TryGetValue(id, out EntryRow? row))
-                LayoutRowMetadata(row);
+            Guid? previous = feedbackId;
             feedbackId = null;
+            if (previous is Guid id)
+                RestoreRowFeedback(id);
         };
         if (draftDirty)
             draftTimer.Start();
@@ -223,8 +227,9 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         {
             if (placement != ReferencePlacement.Hidden)
             {
-                if (!(previous.Preferences.Favorites ?? []).SequenceEqual(preferences.Favorites ?? []))
-                    reference.ShowMemos(notes, preferences.Favorites);
+                if (!(previous.Preferences.Favorites ?? []).SequenceEqual(preferences.Favorites ?? [])
+                    || !(previous.Preferences.OpenReferenceFolders ?? []).SequenceEqual(preferences.OpenReferenceFolders ?? []))
+                    reference.ShowMemos(notes, preferences.Favorites, preferences.OpenReferenceFolders);
                 if (!previous.Extensions.SequenceEqual(extensions))
                     reference.ShowExtensions(extensions);
             }
@@ -257,8 +262,11 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         TextBoxBase? focusedInput = titleFocused ? titleInput : editor?.Focused == true ? editor : null;
         int caret = focusedInput?.SelectionStart ?? 0;
         int selectionLength = focusedInput?.SelectionLength ?? 0;
+        int? pickedIndex = folderPicker?.Focused == true ? folderPicker.SelectedIndex : null;
         int scroll = preserveScroll ? -body.AutoScrollPosition.Y : 0;
         editor = null;
+        folderPicker = null;
+        folderMembers = null;
         titleInput = null;
         contentCaption = null;
 
@@ -286,7 +294,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         if (!arrangement.Reference.IsEmpty)
         {
             reference.Bounds = arrangement.Reference;
-            reference.ShowMemos(notes, preferences.Favorites);
+            reference.ShowMemos(notes, preferences.Favorites, preferences.OpenReferenceFolders);
             reference.ShowExtensions(extensions);
         }
         int width = arrangement.Notes.Width;
@@ -318,7 +326,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         int noteActionCount = notes.Length > 1 ? 3 : 2;
         int actionWidth = view == View.Notes
             ? noteActionCount * D(HeaderIconSize) + (noteActionCount - 1) * D(HeaderIconGap)
-            : D(HeaderActionsWidth);
+            : D(view == View.Reader && CurrentMemo()?.Kind == MemoKind.Tip ? PrimaryActionWidth : HeaderActionsWidth);
         int actionsLeft = Math.Max(0, width - actionWidth);
         int statusLeft = actionsLeft - D(HeaderStatusWidth + 12);
 
@@ -367,6 +375,11 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
             newInput.Select(caret, selectionLength);
             newInput.Focus();
         }
+        else if (pickedIndex is int selected && folderPicker is not null)
+        {
+            folderPicker.SelectedIndex = Math.Min(selected, folderPicker.Items.Count - 1);
+            folderPicker.Focus();
+        }
     }
 
     private ReferencePlacement LocalReferencePlacement() => referenceOnOtherDisplay ? ReferencePlacement.Hidden
@@ -375,11 +388,12 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
 
     private void BuildHeader(int captionWidth, int actionsLeft)
     {
+        bool readingTip = view == View.Reader && CurrentMemo()?.Kind == MemoKind.Tip;
         string mode = view switch
         {
             View.Order => "调整顺序",
             View.Editor => openId.HasValue ? "编辑条目" : "新增条目",
-            View.Reader => "查看全文",
+            View.Reader => readingTip ? "生活贴士" : "查看全文",
             _ => string.Empty
         };
         var title = new PromptCaption(mode, headingFont, interfaceFont, D(12));
@@ -399,8 +413,9 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
                 AddHeaderButton("保存", ActionIcon.Check, SaveEditor, primary: true);
                 break;
             case View.Reader:
-                AddHeaderButton("复制", ActionIcon.Copy, CopySelection);
-                AddHeaderButton("返回", ActionIcon.Cancel, ReturnToNotes, primary: true);
+                if (!readingTip)
+                    AddHeaderButton("复制", ActionIcon.Copy, CopySelection);
+                AddHeaderButton("返回", ActionIcon.Cancel, CloseReader, primary: true);
                 break;
         }
     }
@@ -474,7 +489,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         }
         if (keyData == Keys.Escape && view == View.Reader)
         {
-            ReturnToNotes();
+            CloseReader();
             return true;
         }
         if (view == View.Notes && searchExpanded && keyData == Keys.Escape)
@@ -507,7 +522,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private void ChangeView(View next)
     {
         bool preserveScroll = view is View.Notes or View.Order && next is View.Notes or View.Order;
-        Guid? editedNote = next == View.Notes ? openId : null;
+        Guid? editedNote = next == View.Notes || (view == View.Reader && next == View.Order) ? openId : null;
         expandedMemoId = null;
         view = next;
         SetStatus(string.Empty);

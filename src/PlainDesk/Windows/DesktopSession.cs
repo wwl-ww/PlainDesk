@@ -114,7 +114,7 @@ internal sealed class DesktopSession : ApplicationContext
             || !WindowsDesktop.IsWindow(referenceDesktop.Handle))
         {
             referenceDesktop?.Dispose();
-            referenceDesktop = new ReferenceDesktop(ToggleTodo, ReadScript, current => panel?.ReviewScript(current));
+            referenceDesktop = new ReferenceDesktop(ToggleTodo, ReadScript, current => panel?.ReviewScript(current), SaveReferenceFolders);
         }
         return referenceDesktop.UpdateScreen(host, screen, preferences, notes, extensions);
     }
@@ -159,6 +159,13 @@ internal sealed class DesktopSession : ApplicationContext
     {
         store.SavePreferences(updated);
         preferences = updated;
+    }
+
+    private void SaveReferenceFolders(Guid[] opened)
+    {
+        SavePreferences(preferences with { OpenReferenceFolders = opened });
+        if (panel is not null)
+            panel.UpdateWorkspace(panel.Workspace with { Preferences = preferences });
     }
 
     private void OpenPreferences()

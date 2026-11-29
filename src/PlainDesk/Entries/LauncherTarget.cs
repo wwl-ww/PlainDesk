@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace PlainDesk;
 
-internal enum LauncherKind { Application, Website, File }
+internal enum LauncherKind { Application, Website, Folder }
 
 internal sealed record LauncherTarget(string Title, LauncherKind Kind, string Address)
 {
@@ -24,12 +24,18 @@ internal sealed record LauncherTarget(string Title, LauncherKind Kind, string Ad
         }
 
         string path = address.Trim('"');
-        if (Kind != LauncherKind.File || !Path.IsPathFullyQualified(path))
+        if (Kind != LauncherKind.Folder || !Path.IsPathFullyQualified(path))
             path = Environment.ExpandEnvironmentVariables(path);
         if (!Path.IsPathFullyQualified(path))
-            throw new FormatException("请输入完整路径。");
-        if (Kind == LauncherKind.File)
-            return File.Exists(path) ? path : throw new FileNotFoundException("找不到指定的文件。", path);
+            throw new FormatException(Kind == LauncherKind.Folder ? "请输入完整的文件夹路径。" : "请输入完整路径。");
+        if (Kind == LauncherKind.Folder)
+        {
+            if (Directory.Exists(path))
+                return path;
+            if (File.Exists(path))
+                throw new FormatException("请选择文件夹。");
+            throw new DirectoryNotFoundException("找不到指定的文件夹。");
+        }
         string extension = Path.GetExtension(path);
         if (Kind == LauncherKind.Application && File.Exists(path)
             && (extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)

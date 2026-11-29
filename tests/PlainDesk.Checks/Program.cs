@@ -18,5 +18,7 @@ internal static partial class Program
         CheckDesktopTargets();
         CheckExtensions(storage.Path);
         CheckPanel(args.FirstOrDefault(), storage.Path);
+        CheckEntryActions(Path.Combine(storage.Path, "entry-actions"), args.FirstOrDefault());
+        CheckFolderEntries(Path.Combine(storage.Path, "folders"));
     }
 }

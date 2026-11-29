@@ -28,7 +28,9 @@ internal sealed partial class DesktopPanel
         }
 
         Memo note = row.Entry;
-        const int buttonCount = 7;
+        bool copyable = note.Kind is not (MemoKind.Tip or MemoKind.Folder);
+        bool canMoveToFolder = note.Kind != MemoKind.Folder && notes.Any(entry => entry.Kind == MemoKind.Folder);
+        int buttonCount = choosingMemoColor ? 7 : 6 + (copyable ? 1 : 0) + (canMoveToFolder ? 1 : 0);
         int gaps = buttonCount - 1;
         int spacing = Math.Clamp((workArea.Height - buttonCount * D(24)) / gaps, 0, D(2));
         int size = Math.Clamp((workArea.Height - gaps * spacing) / buttonCount, 1, D(MemoActionSize));
@@ -43,19 +45,26 @@ internal sealed partial class DesktopPanel
         else
         {
             bool favorite = preferences.Favorites?.Contains(note.Id) == true;
-            AddAction("只读查看全文", ActionIcon.Read, Accent, () => OpenReader(id));
+            if (note.Kind == MemoKind.Folder)
+                AddAction(row.FolderExpanded ? "折叠文件夹" : "展开文件夹",
+                    row.FolderExpanded ? ActionIcon.EntryFolderOpen : ActionIcon.EntryFolder, Accent, () => ToggleFolder(id));
+            else
+                AddAction("只读查看全文", ActionIcon.Read, Accent, () => OpenReader(id));
             AddAction($"编辑{note.Kind.Label()}", ActionIcon.Edit, Lavender, () => OpenEditor(id));
-            AddAction($"复制整条{note.Kind.Label()}", ActionIcon.Copy, Success, () =>
-            {
-                UpdateMemoActions(null, id);
-                Copy(note);
-            });
+            if (copyable)
+                AddAction($"复制整条{note.Kind.Label()}", ActionIcon.Copy, Success, () =>
+                {
+                    UpdateMemoActions(null, id);
+                    Copy(note);
+                });
             AddAction("上色", ActionIcon.Palette, note.Color == MemoColor.Default ? Lavender : MemoInk(note.Color),
                 () => UpdateMemoActions(id, id, chooseColor: true), note.Color != MemoColor.Default);
             AddAction(note.Emphasized ? "取消强调" : "强调", ActionIcon.Bold, Warning,
                 () => ChangeMemoAppearance(id, current => current with { Emphasized = !current.Emphasized }), note.Emphasized);
             AddAction(favorite ? "从常用移除" : note.Kind == MemoKind.Memo ? "加入常用备忘" : "加入常用条目",
                 ActionIcon.Star, Warning, () => ToggleFavorite(id), favorite);
+            if (canMoveToFolder)
+                AddAction("移入或移出文件夹", ActionIcon.EntryFolder, Accent, () => ShowFolderDestinations(id));
             AddAction($"删除{note.Kind.Label()}", ActionIcon.Trash, Danger, () => DeleteMemo(id));
         }
         memoActions.Size = new Size(size, top - spacing);
@@ -71,6 +80,50 @@ internal sealed partial class DesktopPanel
             memoActions.Controls.Add(button);
             top = button.Bottom + spacing;
         }
+    }
+
+    private void ShowFolderDestinations(Guid entryId)
+    {
+        var menu = new ContextMenuStrip();
+        menu.Closed += (_, _) => menu.Dispose();
+        Guid? selected = Folders.ParentOf(entryId);
+        if (selected.HasValue)
+            AddDestination("移出文件夹", null);
+        foreach (Memo folder in notes.Where(entry => entry.Kind == MemoKind.Folder))
+            AddDestination(Folders.TitleOf(folder), folder.Id);
+        menu.Show(memoActions, new Point(0, memoActions.Height));
+
+        void AddDestination(string label, Guid? folderId)
+        {
+            var item = new ToolStripMenuItem(label) { Checked = folderId == selected, Enabled = folderId != selected };
+            item.Click += (_, _) => MoveEntryToFolder(entryId, folderId);
+            menu.Items.Add(item);
+        }
+    }
+
+    private void MoveEntryToFolder(Guid id, Guid? folderId)
+    {
+        if (!notes.Any(entry => entry.Id == id && entry.Kind != MemoKind.Folder))
+            return;
+        Memo[] updated = (Memo[])notes.Clone();
+        if (folderId is Guid target)
+        {
+            int index = Array.FindIndex(updated, note => note.Id == target && note.Kind == MemoKind.Folder);
+            if (index < 0)
+                return;
+            Memo folder = updated[index];
+            Guid[] members = EntryFolders.ReadMembers(folder.Text);
+            if (!members.Contains(id))
+                updated[index] = folder with { Text = EntryFolders.WriteMembers([.. members, id]) };
+        }
+        EntryFolders.RemoveFromOtherFolders(updated, folderId, [id]);
+        if (!TrySave(updated))
+            return;
+        Guid focus = folderId ?? id;
+        expandedMemoId = null;
+        Render(preserveScroll: true, revealId: focus);
+        FocusMemo(focus);
+        SetStatus(folderId.HasValue ? "已移入文件夹。" : "已移出文件夹。", transient: true);
     }
 
     private void RepositionMemoActions(object? sender, EventArgs e)

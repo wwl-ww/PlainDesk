@@ -1,6 +1,6 @@
 namespace PlainDesk;
 
-internal enum MemoKind { Memo, Script, Link, Software, Todo, Tip, File }
+internal enum MemoKind { Memo, Script, Link, Software, Todo, Tip, File, Folder }
 internal enum ScriptShell { PowerShell, Cmd }
 internal enum MemoColor { Default, Blue, Purple, Green, Gold, Red }
 
@@ -12,6 +12,7 @@ internal static class MemoKinds
         MemoKind.Link => "链接",
         MemoKind.Software => "软件",
         MemoKind.File => "文件",
+        MemoKind.Folder => "文件夹",
         MemoKind.Todo => "待办",
         MemoKind.Tip => "贴士",
         _ => "备忘"
@@ -26,7 +27,7 @@ internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo,
 {
     public static Memo Create(string text) => new(Guid.NewGuid(), text);
 
-    public bool Matches(string query) => Text.Contains(query, StringComparison.OrdinalIgnoreCase)
+    public bool Matches(string query) => (Kind != MemoKind.Folder && Text.Contains(query, StringComparison.OrdinalIgnoreCase))
         || Title?.Contains(query, StringComparison.OrdinalIgnoreCase) == true
         || Kind == MemoKind.Script && Shell.Label().Contains(query, StringComparison.OrdinalIgnoreCase)
         || Kind.Label().Contains(query, StringComparison.OrdinalIgnoreCase);
@@ -43,13 +44,17 @@ internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo,
         MemoKind.Script => $"运行 {Shell.Label()} 脚本",
         MemoKind.Link => "打开链接",
         MemoKind.Software => "打开软件",
-        MemoKind.File => "打开文件",
+        MemoKind.File => "打开文件夹",
+        MemoKind.Folder => "展开文件夹",
         MemoKind.Todo => Completed ? "恢复待办" : "完成待办",
+        MemoKind.Tip => "阅读生活贴士",
         _ => $"复制{Kind.Label()}"
     };
 
     public string PreviewText()
     {
+        if (Kind == MemoKind.Folder && string.IsNullOrWhiteSpace(Title))
+            return Kind.Label();
         string preview = string.IsNullOrWhiteSpace(Title) ? Text : Title;
         ReadOnlySpan<char> remaining = preview;
         int lineEnd;
@@ -73,7 +78,7 @@ internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo,
     {
         MemoKind.Link => new(Kind.Label(), LauncherKind.Website, Text),
         MemoKind.Software => new(Kind.Label(), LauncherKind.Application, Text),
-        MemoKind.File => new(Kind.Label(), LauncherKind.File, Text),
+        MemoKind.File => new(Kind.Label(), LauncherKind.Folder, Text),
         _ => null
     };
 
@@ -90,4 +95,4 @@ internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo,
 
 internal sealed record MemoDraft(Guid? MemoId, string Text, Guid? NewMemoId = null, string? OriginalText = null,
     MemoKind? Kind = null, string? Title = null, ScriptShell? Shell = null,
-    MemoColor? Color = null, bool? Emphasized = null);
+    MemoColor? Color = null, bool? Emphasized = null, string? FolderContent = null);
