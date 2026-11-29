@@ -9,7 +9,8 @@ internal sealed class MemoPreview : Button
 {
     private const int MaxLines = 1;
     private readonly int inset;
-    private readonly ContentLayout layout;
+    private ContentLayout layout;
+    private bool emphasized;
 
     public sealed record ContentLayout(PreviewLine[] Lines, int LineHeight, bool IsTruncated)
     {
@@ -33,6 +34,14 @@ internal sealed class MemoPreview : Button
         FlatStyle = FlatStyle.Flat;
         Cursor = Cursors.Hand;
         SetStyle(ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    public void ApplyAppearance(Memo entry, ContentLayout updatedLayout)
+    {
+        layout = updatedLayout;
+        ForeColor = DesktopTheme.MemoInk(entry.Color);
+        emphasized = entry.Emphasized;
+        Invalidate();
     }
 
     public static ContentLayout Measure(Graphics graphics, string content, int width, int leading, Font mono, Font reading)
@@ -100,19 +109,22 @@ internal sealed class MemoPreview : Button
         e.Graphics.Clear(DesktopTheme.Background);
         bool focus = Focused;
         bool hover = ClientRectangle.Contains(PointToClient(Cursor.Position));
-        if (focus || hover)
+        if (focus || hover || emphasized)
         {
             var bounds = Rectangle.Inflate(ClientRectangle, -1, -1);
             if (bounds.Width > 0 && bounds.Height > 0)
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                using var path = DesktopTheme.RoundedRectangle(bounds, Math.Max(1, inset / 2));
-                using var background = new SolidBrush(DesktopTheme.Hover);
-                e.Graphics.FillPath(background, path);
-                if (focus)
+                if (focus || hover)
+                {
+                    using var path = DesktopTheme.RoundedRectangle(bounds, Math.Max(1, inset / 2));
+                    using var background = new SolidBrush(DesktopTheme.Hover);
+                    e.Graphics.FillPath(background, path);
+                }
+                if (focus || emphasized)
                 {
                     int offset = Math.Max(2, inset / 3);
-                    using var indicator = new Pen(DesktopTheme.Accent, offset / 2f);
+                    using var indicator = new Pen(focus ? DesktopTheme.Accent : ForeColor, offset / 2f);
                     e.Graphics.DrawLine(indicator, offset, offset + 2, offset, Height - offset - 2);
                 }
             }
@@ -121,7 +133,7 @@ internal sealed class MemoPreview : Button
         int width = Math.Max(1, Width - 2 * inset);
         e.Graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         float top = Math.Max(0, (Height - layout.Height) / 2f);
-        using var brush = new SolidBrush(DesktopTheme.Text);
+        using var brush = new SolidBrush(ForeColor);
         for (int i = 0; i < layout.Lines.Length; i++)
         {
             PreviewLine line = layout.Lines[i];

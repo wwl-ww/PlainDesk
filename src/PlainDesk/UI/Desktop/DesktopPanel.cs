@@ -20,6 +20,8 @@ internal sealed partial class DesktopPanel : Form
     private readonly Font interfaceFont = new("Microsoft YaHei UI", 10f);
     private Font memoFont;
     private Font readingFont;
+    private Font boldMemoFont;
+    private Font boldReadingFont;
     private readonly Panel header = new();
     private readonly Panel body = new();
     private readonly Panel memoActions = new() { AccessibleName = "条目操作", AccessibleRole = AccessibleRole.Grouping, Visible = false };
@@ -55,6 +57,7 @@ internal sealed partial class DesktopPanel : Form
     private ActionButton? searchButton;
     private bool searchExpanded;
     private Guid? expandedMemoId;
+    private bool choosingMemoColor;
     private Control? memoActionsAnchor;
     private Rectangle workArea;
     private bool referenceOnOtherDisplay;
@@ -76,6 +79,8 @@ internal sealed partial class DesktopPanel : Form
         this.preferences = preferences;
         memoFont = CreateMonoFont(preferences.TextSize / 10f);
         readingFont = new Font("Microsoft YaHei UI", preferences.TextSize / 10f);
+        boldMemoFont = CreateMonoFont(preferences.TextSize / 10f, FontStyle.Bold);
+        boldReadingFont = new Font("Microsoft YaHei UI", preferences.TextSize / 10f, FontStyle.Bold);
 
         if (recoveredDraft is { Text: not null })
         {
@@ -83,7 +88,9 @@ internal sealed partial class DesktopPanel : Form
             if (saved is not null && Normalize(saved.Text) == Normalize(recoveredDraft.Text)
                 && (recoveredDraft.Kind is null || recoveredDraft.Kind == saved.Kind)
                 && (recoveredDraft.Title is null || recoveredDraft.Title.Trim() == (saved.Title ?? string.Empty))
-                && (recoveredDraft.Shell is null || recoveredDraft.Shell == saved.Shell))
+                && (recoveredDraft.Shell is null || recoveredDraft.Shell == saved.Shell)
+                && (recoveredDraft.Color is null || recoveredDraft.Color == saved.Color)
+                && (recoveredDraft.Emphasized is null || recoveredDraft.Emphasized == saved.Emphasized))
             {
                 draftDirty = true;
             }
@@ -220,8 +227,12 @@ internal sealed partial class DesktopPanel : Form
         }
         using var previousMemoFont = memoFont;
         using var previousReadingFont = readingFont;
+        using var previousBoldMemoFont = boldMemoFont;
+        using var previousBoldReadingFont = boldReadingFont;
         memoFont = CreateMonoFont(updated.TextSize / 10f);
         readingFont = new Font("Microsoft YaHei UI", updated.TextSize / 10f);
+        boldMemoFont = CreateMonoFont(updated.TextSize / 10f, FontStyle.Bold);
+        boldReadingFont = new Font("Microsoft YaHei UI", updated.TextSize / 10f, FontStyle.Bold);
         Render(preserveScroll: true);
     }
 
@@ -512,6 +523,8 @@ internal sealed partial class DesktopPanel : Form
             interfaceFont.Dispose();
             memoFont.Dispose();
             readingFont.Dispose();
+            boldMemoFont.Dispose();
+            boldReadingFont.Dispose();
         }
     }
 }

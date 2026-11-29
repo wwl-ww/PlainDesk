@@ -2,6 +2,7 @@ namespace PlainDesk;
 
 internal enum MemoKind { Memo, Script, Link, Software, Todo, Tip, File }
 internal enum ScriptShell { PowerShell, Cmd }
+internal enum MemoColor { Default, Blue, Purple, Green, Gold, Red }
 
 internal static class MemoKinds
 {
@@ -20,7 +21,7 @@ internal static class MemoKinds
 }
 
 internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo, bool Completed = false, string? Title = null,
-    ScriptShell Shell = ScriptShell.PowerShell)
+    ScriptShell Shell = ScriptShell.PowerShell, MemoColor Color = MemoColor.Default, bool Emphasized = false)
 {
     public static Memo Create(string text) => new(Guid.NewGuid(), text);
 
@@ -74,7 +75,8 @@ internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo,
 }
 
 internal sealed record MemoDraft(Guid? MemoId, string Text, Guid? NewMemoId = null, string? OriginalText = null,
-    MemoKind? Kind = null, string? Title = null, ScriptShell? Shell = null);
+    MemoKind? Kind = null, string? Title = null, ScriptShell? Shell = null,
+    MemoColor? Color = null, bool? Emphasized = null);
 
 internal enum ReferencePlacement { Hidden, Left, Right }
 

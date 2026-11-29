@@ -6,7 +6,7 @@ namespace PlainDesk;
 internal enum ActionIcon
 {
     Add, Sort, Check, Cancel, Edit, Up, Down, Top, Read, Copy, Search, More, Star,
-    Code, Link, Window, Note, Checkbox, CheckboxChecked, Bulb, Trash, Paperclip
+    Code, Link, Window, Note, Checkbox, CheckboxChecked, Bulb, Trash, Paperclip, Palette, Swatch, Bold
 }
 
 internal sealed class ActionButton : Button
@@ -69,12 +69,12 @@ internal sealed class ActionButton : Button
         bool tinted = Enabled && tint.HasValue;
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-        if (primary || hover || focus || emphasized || tinted)
+        if (primary || hover || focus || emphasized)
         {
             Color fill = primary
                 ? pressed ? AccentPressed : hover ? AccentHover : Accent
                 : tint is Color actionColor && tinted
-                    ? Blend(Background, actionColor, pressed ? 42 : hover ? 33 : emphasized ? 29 : 20)
+                    ? Blend(Background, actionColor, pressed ? 26 : hover ? 19 : 13)
                 : pressed ? Surface : Hover;
             using var brush = new SolidBrush(fill);
             using var path = RoundedRectangle(face, radius);
@@ -93,7 +93,7 @@ internal sealed class ActionButton : Button
 
         bool highlighted = hover || focus || emphasized;
         Color ink = primary ? AccentInk : !Enabled ? Dimmed
-            : tint is Color glyphColor ? glyphColor
+            : tint is Color glyphColor ? (highlighted ? glyphColor : Blend(Muted, glyphColor, 72))
             : highlighted ? DesktopTheme.Text : Muted;
         int labelWidth = iconOnly ? 0 : TextRenderer.MeasureText(Text, Font, Size.Empty, LabelFlags).Width;
         int gap = iconOnly ? 0 : iconGap;
@@ -144,6 +144,34 @@ internal sealed class ActionButton : Button
             case ActionIcon.Cancel:
                 graphics.DrawLine(pen, 4, 4, 12, 12);
                 graphics.DrawLine(pen, 4, 12, 12, 4);
+                break;
+            case ActionIcon.Palette:
+                graphics.DrawEllipse(pen, 2, 2, 12, 12);
+                using (var paint = new SolidBrush(color))
+                {
+                    graphics.FillEllipse(paint, 4, 6, 2, 2);
+                    graphics.FillEllipse(paint, 7, 4, 2, 2);
+                    graphics.FillEllipse(paint, 10, 6, 2, 2);
+                }
+                graphics.DrawLine(pen, 8, 11, 10, 11);
+                break;
+            case ActionIcon.Swatch:
+                using (var paint = new SolidBrush(color))
+                    graphics.FillEllipse(paint, 3, 3, 10, 10);
+                break;
+            case ActionIcon.Bold:
+                using (var letter = new GraphicsPath())
+                {
+                    letter.AddLine(4, 13, 4, 3);
+                    letter.AddLine(4, 3, 8, 3);
+                    letter.AddBezier(8, 3, 12, 3, 12, 8, 8, 8);
+                    letter.AddLine(8, 8, 4, 8);
+                    letter.StartFigure();
+                    letter.AddLine(4, 8, 9, 8);
+                    letter.AddBezier(9, 8, 13, 8, 13, 13, 9, 13);
+                    letter.AddLine(9, 13, 4, 13);
+                    graphics.DrawPath(pen, letter);
+                }
                 break;
             case ActionIcon.Trash:
                 graphics.DrawLine(pen, 2.5f, 4.5f, 13.5f, 4.5f);

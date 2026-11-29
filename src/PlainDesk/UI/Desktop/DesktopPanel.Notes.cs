@@ -9,6 +9,11 @@ internal sealed partial class DesktopPanel
     private const int MemoActionInset = 44;
     private const int MemoActionGap = 8;
     private const int TypeLabelWidth = 60;
+    private static readonly (MemoColor Color, string Label)[] MemoColors =
+    [
+        (MemoColor.Default, "恢复默认颜色"), (MemoColor.Blue, "蓝色"), (MemoColor.Purple, "淡紫色"),
+        (MemoColor.Green, "青绿色"), (MemoColor.Gold, "暖黄色"), (MemoColor.Red, "柔红色")
+    ];
 
     private int BuildNotes(int width, int limit)
     {
@@ -66,9 +71,12 @@ internal sealed partial class DesktopPanel
 
     private MemoPreview.ContentLayout[] MeasureRows(Graphics graphics, Memo[] visible, int memoWidth)
     {
-        int textWidth = Math.Max(1, memoWidth - 2 * D(12));
-        return visible.Select(note => MemoPreview.Measure(graphics, note.PreviewText(), textWidth, D(3), memoFont, readingFont)).ToArray();
+        return visible.Select(note => MeasureMemo(graphics, note, memoWidth)).ToArray();
     }
+
+    private MemoPreview.ContentLayout MeasureMemo(Graphics graphics, Memo note, int memoWidth) =>
+        MemoPreview.Measure(graphics, note.PreviewText(), Math.Max(1, memoWidth - 2 * D(12)), D(3),
+            note.Emphasized ? boldMemoFont : memoFont, note.Emphasized ? boldReadingFont : readingFont);
 
     private int RowHeight(MemoPreview.ContentLayout layout) => Math.Max(D(46), layout.Height + D(20));
 
@@ -91,6 +99,7 @@ internal sealed partial class DesktopPanel
             typeLabel.Click += (_, _) => ActivateEntry(note);
         }
         var preview = new MemoPreview(note.PreviewText(), layout, D(12), ordering ? $"复制{note.Kind.Label()}" : note.ActionLabel());
+        preview.ApplyAppearance(note, layout);
         preview.SetBounds(0, 0, contentWidth, contentHeight - 1);
         preview.Click += (_, _) =>
         {
@@ -153,23 +162,39 @@ internal sealed partial class DesktopPanel
         if (expandedMemoId is not Guid id || !rows.TryGetValue(id, out Control? row) || row.Tag is not Memo note)
         {
             expandedMemoId = null;
+            choosingMemoColor = false;
             return;
         }
 
-        int size = D(MemoActionSize);
-        int spacing = D(4);
+        int spacing = D(2);
+        const int buttonCount = 7;
+        int size = Math.Clamp((workArea.Height - (buttonCount - 1) * spacing) / buttonCount, D(24), D(MemoActionSize));
         int top = 0;
-        bool favorite = preferences.Favorites?.Contains(note.Id) == true;
-        AddAction("只读查看全文", ActionIcon.Read, Accent, () => OpenReader(note.Id));
-        AddAction($"编辑{note.Kind.Label()}", ActionIcon.Edit, Lavender, () => OpenEditor(note.Id));
-        AddAction($"复制整条{note.Kind.Label()}", ActionIcon.Copy, Success, () =>
+        if (choosingMemoColor)
         {
-            UpdateMemoActions(null, note.Id);
-            Copy(note);
-        });
-        AddAction(favorite ? "从常用移除" : note.Kind == MemoKind.Memo ? "加入常用备忘" : "加入常用条目",
-            ActionIcon.Star, Warning, () => ToggleFavorite(note.Id), favorite);
-        AddAction($"删除{note.Kind.Label()}", ActionIcon.Trash, Danger, () => DeleteMemo(note.Id));
+            AddAction("返回条目操作", ActionIcon.Cancel, Muted, () => UpdateMemoActions(id, id));
+            foreach (var (color, label) in MemoColors)
+                AddAction(label, ActionIcon.Swatch, MemoInk(color),
+                    () => ChangeMemoAppearance(id, current => current with { Color = color }), color == note.Color);
+        }
+        else
+        {
+            bool favorite = preferences.Favorites?.Contains(note.Id) == true;
+            AddAction("只读查看全文", ActionIcon.Read, Accent, () => OpenReader(id));
+            AddAction($"编辑{note.Kind.Label()}", ActionIcon.Edit, Lavender, () => OpenEditor(id));
+            AddAction($"复制整条{note.Kind.Label()}", ActionIcon.Copy, Success, () =>
+            {
+                UpdateMemoActions(null, id);
+                Copy(note);
+            });
+            AddAction("上色", ActionIcon.Palette, note.Color == MemoColor.Default ? Lavender : MemoInk(note.Color),
+                () => UpdateMemoActions(id, id, chooseColor: true), note.Color != MemoColor.Default);
+            AddAction(note.Emphasized ? "取消强调" : "强调", ActionIcon.Bold, Warning,
+                () => ChangeMemoAppearance(id, current => current with { Emphasized = !current.Emphasized }), note.Emphasized);
+            AddAction(favorite ? "从常用移除" : note.Kind == MemoKind.Memo ? "加入常用备忘" : "加入常用条目",
+                ActionIcon.Star, Warning, () => ToggleFavorite(id), favorite);
+            AddAction($"删除{note.Kind.Label()}", ActionIcon.Trash, Danger, () => DeleteMemo(id));
+        }
         memoActions.Size = new Size(size, top - spacing);
         memoActionsAnchor = row;
         row.LocationChanged += RepositionMemoActions;
@@ -189,7 +214,7 @@ internal sealed partial class DesktopPanel
     {
         if (memoActionsAnchor is not Control row)
             return;
-        int anchor = body.Top + row.Top + (row.Height - D(MemoActionSize)) / 2;
+        int anchor = body.Top + row.Top + (row.Height - memoActions.Width) / 2;
         int maxTop = Math.Max(workArea.Top, workArea.Bottom - memoActions.Height);
         memoActions.Location = new Point(body.Right + D(MemoActionGap), Math.Clamp(anchor, workArea.Top, maxTop));
         memoActions.Visible = body.ClientRectangle.IntersectsWith(row.Bounds);
@@ -205,6 +230,43 @@ internal sealed partial class DesktopPanel
     }
 
     private void ToggleMemoActions(Guid id) => UpdateMemoActions(expandedMemoId == id ? null : id, id);
+
+    private void ChangeMemoAppearance(Guid id, Func<Memo, Memo> change)
+    {
+        int index = Array.FindIndex(notes, note => note.Id == id);
+        if (index < 0)
+            return;
+        Memo entry = change(notes[index]);
+        if (entry == notes[index])
+        {
+            UpdateMemoActions(null, id);
+            return;
+        }
+
+        var updated = (Memo[])notes.Clone();
+        updated[index] = entry;
+        if (!TrySave(updated))
+            return;
+
+        if (notes.SequenceEqual(updated) && rows.TryGetValue(id, out Control? row) &&
+            row.Controls.OfType<MemoPreview>().FirstOrDefault() is MemoPreview preview)
+        {
+            using Graphics graphics = preview.CreateGraphics();
+            MemoPreview.ContentLayout layout = MeasureMemo(graphics, entry, preview.Width);
+            if (RowHeight(layout) == row.Height)
+            {
+                row.Tag = entry;
+                preview.Tag = entry;
+                preview.ApplyAppearance(entry, layout);
+                UpdateMemoActions(null, id);
+                return;
+            }
+        }
+
+        expandedMemoId = null;
+        Render(preserveScroll: true, revealId: id);
+        FocusMemo(id);
+    }
 
     private void DeleteMemo(Guid id)
     {
@@ -229,11 +291,12 @@ internal sealed partial class DesktopPanel
         SetStatus("已删除。", transient: true);
     }
 
-    private void UpdateMemoActions(Guid? expanded, Guid focusId)
+    private void UpdateMemoActions(Guid? expanded, Guid focusId, bool chooseColor = false)
     {
         if (expandedMemoId is Guid previous)
             SetMemoActionExpanded(previous, false);
         expandedMemoId = expanded;
+        choosingMemoColor = chooseColor;
         ClearMemoActions();
         BuildMemoActions();
         if (expandedMemoId is Guid opened)
