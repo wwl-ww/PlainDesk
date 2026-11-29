@@ -19,6 +19,8 @@ internal static class DesktopTheme
     public static readonly Color PromptGold = Color.FromArgb(0xf3, 0xae, 0x35);
     public static readonly Color Success = Color.FromArgb(0x59, 0xc9, 0xa5);
     public static readonly Color Warning = Color.FromArgb(0xe5, 0xc0, 0x7b);
+    public static readonly Color Lavender = Color.FromArgb(0xbd, 0xa6, 0e8);
+    public static readonly Color Danger = Color.FromArgb(0xe1, 0x83, 0x8b);
 
     public static Font CreateMonoFont(float size, FontStyle style = FontStyle.Regular)
     {

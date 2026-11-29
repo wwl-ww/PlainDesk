@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Windows.Forms.Automation;
 using static PlainDesk.DesktopTheme;
 
@@ -6,18 +5,23 @@ namespace PlainDesk;
 
 internal sealed partial class DesktopPanel
 {
+    private const int MemoActionSize = 38;
+    private const int MemoActionInset = 44;
+    private const int MemoActionGap = 8;
+    private const int TypeLabelWidth = 60;
+
     private int BuildNotes(int width, int limit)
     {
         string query = search.Text.Trim();
         Memo[] visible = view == View.Order || query.Length == 0
             ? notes
-            : notes.Where(note => note.Text.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+            : notes.Where(note => note.Matches(query)).ToArray();
         if (visible.Length == 0)
         {
             int height = Math.Min(D(73), limit);
             var empty = new Label
             {
-                Text = notes.Length == 0 ? "点「新增」放入常用命令或文字。" : "没有匹配的备忘。",
+                Text = notes.Length == 0 ? "点「新增」创建条目。" : "没有匹配的条目。",
                 BackColor = Background,
                 ForeColor = Muted,
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -28,7 +32,7 @@ internal sealed partial class DesktopPanel
             return height;
         }
 
-        int toolsWidth = D(view == View.Order ? 135 : 203);
+        int toolsWidth = D(TypeLabelWidth) + D(view == View.Order ? 126 : 50);
         using Graphics graphics = CreateGraphics();
         MemoPreview.ContentLayout[] layouts = MeasureRows(graphics, visible, width - toolsWidth);
         int total = layouts.Sum(RowHeight);
@@ -63,60 +67,193 @@ internal sealed partial class DesktopPanel
     private MemoPreview.ContentLayout[] MeasureRows(Graphics graphics, Memo[] visible, int memoWidth)
     {
         int textWidth = Math.Max(1, memoWidth - 2 * D(12));
-        return visible.Select(note => MemoPreview.Measure(graphics, note.Text, textWidth, D(3), memoFont, readingFont)).ToArray();
+        return visible.Select(note => MemoPreview.Measure(graphics, note.PreviewText(), textWidth, D(3), memoFont, readingFont)).ToArray();
     }
 
     private int RowHeight(MemoPreview.ContentLayout layout) => Math.Max(D(46), layout.Height + D(20));
 
     private Font NoteFont(string text) => HasCjkText(text) ? readingFont : memoFont;
 
-    private Control BuildRow(Memo note, int index, int width, int toolsWidth, int height, MemoPreview.ContentLayout layout)
+    private Control BuildRow(Memo note, int index, int width, int toolsWidth, int contentHeight,
+        MemoPreview.ContentLayout layout)
     {
-        var row = new Panel { Size = new Size(width, height), BackColor = Background };
+        var row = new Panel { Size = new Size(width, contentHeight), BackColor = Background, Tag = note };
         var separator = new Label { BackColor = Divider, TabStop = false };
-        separator.SetBounds(0, height - 1, width, 1);
-        var preview = new MemoPreview(note.Text, layout, D(12));
-        preview.SetBounds(0, 0, Math.Max(1, width - toolsWidth), height - 1);
-        preview.Click += (_, _) => Copy(note);
-        bool favorite = preferences.Favorites?.Contains(note.Id) == true;
-        var context = new ContextMenuStrip();
-        context.Items.Add(favorite ? "从常用移除" : "加入常用备忘", null, (_, _) => ToggleFavorite(note.Id));
-        preview.ContextMenuStrip = context;
-        preview.Disposed += (_, _) => context.Dispose();
+        separator.SetBounds(0, contentHeight - 1, width, 1);
+        int contentWidth = Math.Max(1, width - toolsWidth);
+        var typeLabel = new EntryTypeLabel(note, D(16), D(5));
+        typeLabel.SetBounds(contentWidth, (contentHeight - D(20)) / 2, D(TypeLabelWidth), D(20));
+        row.Controls.Add(typeLabel);
+        bool ordering = view == View.Order;
+        if (!ordering && note.Kind == MemoKind.Todo)
+        {
+            typeLabel.Cursor = Cursors.Hand;
+            typeLabel.Click += (_, _) => ActivateEntry(note);
+        }
+        var preview = new MemoPreview(note.PreviewText(), layout, D(12), ordering ? $"复制{note.Kind.Label()}" : note.ActionLabel());
+        preview.SetBounds(0, 0, contentWidth, contentHeight - 1);
+        preview.Click += (_, _) =>
+        {
+            if (ordering)
+                Copy(note);
+            else
+                ActivateEntry(note);
+        };
+        preview.Tag = note;
+        preview.MouseUp += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Right)
+                ToggleMemoActions(note.Id);
+        };
         row.Controls.Add(preview);
 
-        if (view == View.Order)
+        if (ordering)
         {
-            AddRowButton("置顶", "移到最前", ActionIcon.Top, width - D(133), D(55), index > 0, () => MoveNote(index, 0, ActionIcon.Top));
-            AddRowButton("↑", "上移备忘", ActionIcon.Up, width - D(77), D(34), index > 0, () => MoveNote(index, index - 1, ActionIcon.Up));
-            AddRowButton("↓", "下移备忘", ActionIcon.Down, width - D(42), D(34), index + 1 < notes.Length, () => MoveNote(index, index + 1, ActionIcon.Down));
+            AddRowButton("移到最前", ActionIcon.Top, 122, index > 0, () => MoveNote(index, 0, ActionIcon.Top));
+            AddRowButton("上移备忘", ActionIcon.Up, 82, index > 0, () => MoveNote(index, index - 1, ActionIcon.Up));
+            AddRowButton("下移备忘", ActionIcon.Down, 42, index + 1 < notes.Length, () => MoveNote(index, index + 1, ActionIcon.Down));
         }
         else
         {
             var feedback = new Label
             {
-                AutoEllipsis = true, LiveSetting = AutomationLiveSetting.Polite, TextAlign = ContentAlignment.MiddleCenter
+                AutoEllipsis = true, LiveSetting = AutomationLiveSetting.Polite,
+                TextAlign = ContentAlignment.MiddleRight, Visible = false
             };
-            feedback.SetBounds(width - D(201), (height - D(29)) / 2, D(65), D(29));
+            feedback.SetBounds(typeLabel.Left, typeLabel.Bottom, typeLabel.Width, D(18));
             row.Controls.Add(feedback);
-            copyLabels.Add(note.Id, feedback);
-            if (copiedId == note.Id)
-                SetCopyLabel(feedback);
-            AddRowButton("全文", "只读查看全文", ActionIcon.Read, width - D(136), D(62), true, () => OpenReader(note.Id));
-            AddRowButton("编辑", "编辑备忘", ActionIcon.Edit, width - D(71), D(68), true, () => OpenEditor(note.Id));
+            var labels = (typeLabel, feedback, contentHeight);
+            rowMetadata.Add(note.Id, labels);
+            if (feedbackId == note.Id)
+                LayoutRowMetadata(labels, rowFeedback);
+            var more = MakeButton(expandedMemoId == note.Id ? "收起条目操作" : "更多条目操作",
+                ActionIcon.More, () => ToggleMemoActions(note.Id), iconOnly: true);
+            more.Tag = note;
+            more.SetBounds(width - D(MemoActionInset), (contentHeight - D(MemoActionSize)) / 2,
+                D(MemoActionSize), D(MemoActionSize));
+            row.Controls.Add(more);
         }
 
         row.Controls.Add(separator);
         return row;
 
-        void AddRowButton(string text, string name, ActionIcon icon, int left, int buttonWidth, bool enabled, Action action)
+        void AddRowButton(string label, ActionIcon icon, int inset, bool enabled, Action action)
         {
-            var button = MakeButton(text, icon, action);
-            button.AccessibleName = name;
+            var button = MakeButton(label, icon, action, iconOnly: true);
             button.Enabled = enabled;
-            button.SetBounds(left, (height - D(36)) / 2, buttonWidth, D(36));
+            button.SetBounds(width - D(inset), (contentHeight - D(38)) / 2, D(38), D(38));
             row.Controls.Add(button);
         }
+    }
+
+    private void BuildMemoActions()
+    {
+        if (expandedMemoId is not Guid id || !rows.TryGetValue(id, out Control? row) || row.Tag is not Memo note)
+        {
+            expandedMemoId = null;
+            return;
+        }
+
+        int size = D(MemoActionSize);
+        int top = 0;
+        bool favorite = preferences.Favorites?.Contains(note.Id) == true;
+        AddAction("只读查看全文", ActionIcon.Read, () => OpenReader(note.Id));
+        AddAction($"编辑{note.Kind.Label()}", ActionIcon.Edit, () => OpenEditor(note.Id));
+        AddAction($"复制整条{note.Kind.Label()}", ActionIcon.Copy, () =>
+        {
+            UpdateMemoActions(null, note.Id);
+            Copy(note);
+        });
+        AddAction(favorite ? "从常用移除" : note.Kind == MemoKind.Memo ? "加入常用备忘" : "加入常用条目",
+            ActionIcon.Star, () => ToggleFavorite(note.Id), favorite);
+        AddAction($"删除{note.Kind.Label()}", ActionIcon.Trash, () => DeleteMemo(note.Id));
+        memoActions.Size = new Size(size, top);
+        memoActionsAnchor = row;
+        row.LocationChanged += RepositionMemoActions;
+        RepositionMemoActions(row, EventArgs.Empty);
+
+        void AddAction(string label, ActionIcon icon, Action invoke, bool selected = false)
+        {
+            var button = MakeButton(label, icon, invoke, primary: selected, iconOnly: true);
+            button.SetBounds(0, top, size, size);
+            memoActions.Controls.Add(button);
+            top = button.Bottom;
+        }
+
+    }
+
+    private void RepositionMemoActions(object? sender, EventArgs e)
+    {
+        if (memoActionsAnchor is not Control row)
+            return;
+        int anchor = body.Top + row.Top + (row.Height - D(MemoActionSize)) / 2;
+        int maxTop = Math.Max(workArea.Top, workArea.Bottom - memoActions.Height);
+        memoActions.Location = new Point(body.Right + D(MemoActionGap), Math.Clamp(anchor, workArea.Top, maxTop));
+        memoActions.Visible = body.ClientRectangle.IntersectsWith(row.Bounds);
+    }
+
+    private void ClearMemoActions()
+    {
+        if (memoActionsAnchor is not null)
+            memoActionsAnchor.LocationChanged -= RepositionMemoActions;
+        memoActionsAnchor = null;
+        memoActions.Hide();
+        ClearControls(memoActions);
+    }
+
+    private void ToggleMemoActions(Guid id) => UpdateMemoActions(expandedMemoId == id ? null : id, id);
+
+    private void DeleteMemo(Guid id)
+    {
+        int index = Array.FindIndex(notes, note => note.Id == id);
+        if (index < 0)
+            return;
+        if (!TrySave(notes.Where(note => note.Id != id).ToArray()))
+            return;
+        expandedMemoId = null;
+        openId = null;
+        view = View.Notes;
+        string query = search.Text.Trim();
+        Memo? next = notes.Skip(index).FirstOrDefault(note => note.Matches(query))
+            ?? notes.Take(index).LastOrDefault(note => note.Matches(query));
+        Render(preserveScroll: true, revealId: next?.Id);
+        if (next is not null)
+            FocusMemo(next.Id);
+        else if (searchExpanded)
+            search.Focus();
+        else
+            primaryAction?.Focus();
+        SetStatus("已删除。", transient: true);
+    }
+
+    private void UpdateMemoActions(Guid? expanded, Guid focusId)
+    {
+        if (expandedMemoId is Guid previous)
+            SetMemoActionLabel(previous, "更多条目操作");
+        expandedMemoId = expanded;
+        ClearMemoActions();
+        BuildMemoActions();
+        if (expandedMemoId is Guid opened)
+            SetMemoActionLabel(opened, "收起条目操作");
+        if (expanded.HasValue && memoActions.Controls.Count > 0 && memoActions.Controls[0].Focus())
+            return;
+        if (MemoActionTrigger(focusId)?.Focus() == true)
+            return;
+        FocusMemo(focusId);
+    }
+
+    private ActionButton? MemoActionTrigger(Guid id) =>
+        rows.TryGetValue(id, out Control? row)
+            ? row.Controls.OfType<ActionButton>().FirstOrDefault(button => button.Icon == ActionIcon.More)
+            : null;
+
+    private void SetMemoActionLabel(Guid id, string label)
+    {
+        if (MemoActionTrigger(id) is not ActionButton button)
+            return;
+        button.Text = label;
+        button.AccessibleName = label;
+        iconTips.SetToolTip(button, label);
     }
 
     private void MoveNote(int from, int to, ActionIcon direction)
@@ -136,18 +273,21 @@ internal sealed partial class DesktopPanel
         }
     }
 
-    private void Copy(Memo note)
+    private void ActivateEntry(Memo entry)
     {
-        try
-        {
-            writeClipboard(note.Text);
-            ShowCopyResult(note.Id, true);
-        }
-        catch (ExternalException)
-        {
-            ShowCopyResult(note.Id, false);
-        }
+        EntryActionResult result = EntryActions.Activate(entry, writeClipboard, openTarget, ToggleTodo);
+        ShowRowFeedback(entry.Id, result);
+        if (result.Success && entry.Kind == MemoKind.Todo)
+            FocusMemo(entry.Id);
     }
+
+    private void ToggleTodo(Guid id)
+    {
+        notes = save(Memo.ToggleTodo(notes, id));
+        Render(preserveScroll: true, revealId: id);
+    }
+
+    private void Copy(Memo note) => ShowRowFeedback(note.Id, EntryActions.Copy(note.Text, writeClipboard));
 
     internal static void WriteClipboard(string text)
     {
@@ -156,24 +296,31 @@ internal sealed partial class DesktopPanel
         Clipboard.SetDataObject(data, copy: true, retryTimes: 4, retryDelay: 40);
     }
 
-    private void ShowCopyResult(Guid id, bool success)
+    private void ShowRowFeedback(Guid id, EntryActionResult result)
     {
-        if (copiedId is Guid previous && copyLabels.TryGetValue(previous, out Label? priorLabel))
-            priorLabel.Text = string.Empty;
-        copiedId = id;
-        copySucceeded = success;
-        if (copyLabels.TryGetValue(id, out Label? label))
-            SetCopyLabel(label);
+        if (feedbackId is Guid previous && previous != id && rowMetadata.TryGetValue(previous, out var priorLabels))
+            LayoutRowMetadata(priorLabels);
+        feedbackId = id;
+        rowFeedback = result;
+        if (rowMetadata.TryGetValue(id, out var labels))
+            LayoutRowMetadata(labels, result);
         else
-            SetStatus(success ? "已复制" : "剪贴板暂时不可用。", transient: success);
-        copyTimer.Stop();
-        copyTimer.Start();
+            SetStatus(result.DisplayText, transient: result.Success, accessibleName: result.Copied ? result.Message : null);
+        rowFeedbackTimer.Stop();
+        rowFeedbackTimer.Start();
     }
 
-    private void SetCopyLabel(Label label)
+    private static void LayoutRowMetadata((Label Type, Label Feedback, int ContentHeight) labels, EntryActionResult? result = null)
     {
-        label.ForeColor = copySucceeded ? Success : Warning;
-        label.Text = copySucceeded ? "已复制" : "复制失败";
+        bool copied = result?.Copied == true;
+        int stackHeight = labels.Type.Height + (result.HasValue && !copied ? labels.Feedback.Height : 0);
+        labels.Type.Top = (labels.ContentHeight - stackHeight) / 2;
+        labels.Type.Visible = !copied;
+        labels.Feedback.Top = copied ? (labels.ContentHeight - labels.Feedback.Height) / 2 : labels.Type.Bottom;
+        labels.Feedback.ForeColor = result?.Success == true ? Success : Warning;
+        labels.Feedback.AccessibleName = copied ? result?.Message : null;
+        labels.Feedback.Text = result?.DisplayText ?? string.Empty;
+        labels.Feedback.Visible = result.HasValue;
     }
 
     private void ToggleFavorite(Guid id)
@@ -187,11 +334,12 @@ internal sealed partial class DesktopPanel
         {
             savePreferences(updated);
             preferences = updated;
-            Render(preserveScroll: true, revealId: id);
+            reference.ShowMemos(notes, preferences.Favorites);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            SetStatus("无法保存常用备忘设置。");
+            SetStatus("无法保存常用条目设置。");
         }
+        UpdateMemoActions(null, id);
     }
 }

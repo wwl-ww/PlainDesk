@@ -1,10 +1,8 @@
-using System.Runtime.InteropServices;
-
 namespace PlainDesk;
 
 internal sealed class ReferenceRegion : UserControl
 {
-    private readonly Action<string> copy;
+    private readonly Func<Memo, EntryActionResult> activate;
     private readonly ListBox items = new();
     private readonly Label title = new();
     private readonly Label status = new();
@@ -13,17 +11,17 @@ internal sealed class ReferenceRegion : UserControl
     private ExtensionManifest[] extensions = [];
     private sealed record Entry(Memo Memo)
     {
-        public override string ToString() => Memo.Text.Split(['\r', '\n'], 2)[0];
+        public override string ToString() => Memo.ListLabel();
     }
 
-    public ReferenceRegion(Action<string> copy)
+    public ReferenceRegion(Action<string> copy, Action<Guid>? toggleTodo = null, Action<LauncherTarget>? open = null)
     {
-        this.copy = copy;
+        activate = entry => EntryActions.Activate(entry, copy, open ?? LauncherTarget.Open, toggleTodo);
         BackColor = DesktopTheme.Surface;
         ForeColor = DesktopTheme.Text;
         Padding = new Padding(12);
-        AccessibleName = "常用备忘区域";
-        title.Text = "常用备忘";
+        AccessibleName = "常用条目区域";
+        title.Text = "常用条目";
         title.Dock = DockStyle.Top;
         title.Height = 32;
         title.TextAlign = ContentAlignment.MiddleLeft;
@@ -35,18 +33,18 @@ internal sealed class ReferenceRegion : UserControl
         items.BorderStyle = BorderStyle.None;
         items.BackColor = BackColor;
         items.ForeColor = ForeColor;
-        items.AccessibleName = "常用备忘";
+        items.AccessibleName = "常用条目";
         items.MouseClick += (_, e) =>
         {
             if (e.Button == MouseButtons.Left && items.IndexFromPoint(e.Location) != ListBox.NoMatches)
-                CopySelected();
+                ActivateSelected();
         };
         items.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                CopySelected();
+                ActivateSelected();
             }
         };
         feedback.Tick += (_, _) =>
@@ -118,24 +116,18 @@ internal sealed class ReferenceRegion : UserControl
     private void ResetFeedback()
     {
         status.ForeColor = DesktopTheme.Muted;
-        status.Text = items.Items.Count == 0 ? "右击备忘，将它加入常用。" : string.Empty;
+        status.AccessibleName = null;
+        status.Text = items.Items.Count == 0 ? "右击条目，将它加入常用。" : string.Empty;
     }
 
-    private void CopySelected()
+    private void ActivateSelected()
     {
         if (items.SelectedItem is not Entry item)
             return;
-        try
-        {
-            copy(item.Memo.Text);
-            status.ForeColor = DesktopTheme.Success;
-            status.Text = "已复制";
-        }
-        catch (ExternalException)
-        {
-            status.ForeColor = DesktopTheme.Warning;
-            status.Text = "复制失败";
-        }
+        EntryActionResult result = activate(item.Memo);
+        status.ForeColor = result.Success ? DesktopTheme.Success : DesktopTheme.Warning;
+        status.AccessibleName = result.Copied ? result.Message : null;
+        status.Text = result.DisplayText;
         feedback.Stop();
         feedback.Start();
     }

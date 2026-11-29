@@ -1,3 +1,4 @@
+using System.Drawing.Drawing2D;
 using System.Windows.Forms.Automation;
 using static PlainDesk.DesktopTheme;
 
@@ -12,6 +13,8 @@ internal sealed partial class DesktopPanel : Form
     private const int HeaderActionGap = 8;
     private const int HeaderActionsWidth = PrimaryActionWidth + SecondaryActionWidth + HeaderActionGap;
     private const int HeaderStatusWidth = 135;
+    private const int HeaderIconSize = 38;
+    private const int HeaderIconGap = 4;
 
     private readonly Font headingFont = CreateMonoFont(14f, FontStyle.Bold);
     private readonly Font interfaceFont = new("Microsoft YaHei UI", 10f);
@@ -19,46 +22,55 @@ internal sealed partial class DesktopPanel : Form
     private Font readingFont;
     private readonly Panel header = new();
     private readonly Panel body = new();
+    private readonly Panel memoActions = new() { AccessibleName = "条目操作", AccessibleRole = AccessibleRole.Grouping, Visible = false };
     private readonly Label rule = new();
     private readonly Label status = new();
     private readonly System.Windows.Forms.Timer statusTimer = new() { Interval = 1500 };
     private readonly System.Windows.Forms.Timer draftTimer = new() { Interval = 300 };
-    private readonly System.Windows.Forms.Timer copyTimer = new() { Interval = 1600 };
+    private readonly System.Windows.Forms.Timer rowFeedbackTimer = new() { Interval = 1600 };
     private readonly Panel toolbar = new();
-    private readonly Label searchLabel = new();
+    private readonly Panel searchField = new();
     private readonly TextBox search = new();
+    private readonly ToolTip iconTips = new() { InitialDelay = 400 };
     private readonly ReferenceRegion reference;
     private readonly Dictionary<Guid, Control> rows = new();
-    private readonly Dictionary<Guid, Label> copyLabels = new();
+    private readonly Dictionary<Guid, (Label Type, Label Feedback, int ContentHeight)> rowMetadata = new();
     private readonly Func<Memo[], Memo[]> save;
     private readonly Action<MemoDraft?> saveDraft;
     private readonly Action<DesktopPreferences> savePreferences;
     private readonly Action<string> writeClipboard;
+    private readonly Action<LauncherTarget> openTarget;
     private Memo[] notes;
     private DesktopPreferences preferences;
     private MemoDraft? draft;
     private bool draftDirty;
-    private (Memo Note, int Index)? deleted;
-    private Guid? copiedId;
-    private bool copySucceeded;
+    private Guid? feedbackId;
+    private EntryActionResult rowFeedback;
     private View view;
     private Guid? openId;
-    private MemoEditor? editor;
+    private TextBoxBase? editor;
+    private TextBox? titleInput;
     private ActionButton? primaryAction;
+    private ActionButton? searchButton;
+    private bool searchExpanded;
+    private Guid? expandedMemoId;
+    private Control? memoActionsAnchor;
     private Rectangle workArea;
     private bool referenceOnOtherDisplay;
     private ExtensionManifest[] extensions = [];
     private int dpi = 96;
 
     public DesktopPanel(Memo[] notes, Func<Memo[], Memo[]> save, MemoDraft? recoveredDraft, Action<MemoDraft?> saveDraft,
-        DesktopPreferences preferences, Action<DesktopPreferences> savePreferences, Action<string>? writeClipboard = null)
+        DesktopPreferences preferences, Action<DesktopPreferences> savePreferences, Action<string>? writeClipboard = null,
+        Action<LauncherTarget>? openTarget = null)
     {
         this.notes = notes;
         this.save = save;
         this.saveDraft = saveDraft;
         this.savePreferences = savePreferences;
         this.writeClipboard = writeClipboard ?? WriteClipboard;
-        reference = new ReferenceRegion(this.writeClipboard) { Visible = false };
+        this.openTarget = openTarget ?? LauncherTarget.Open;
+        reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget) { Visible = false };
         this.preferences = preferences;
         memoFont = CreateMonoFont(preferences.TextSize / 10f);
         readingFont = new Font("Microsoft YaHei UI", preferences.TextSize / 10f);
@@ -66,7 +78,9 @@ internal sealed partial class DesktopPanel : Form
         if (recoveredDraft is { Text: not null })
         {
             Memo? saved = notes.FirstOrDefault(note => note.Id == (recoveredDraft.MemoId ?? recoveredDraft.NewMemoId));
-            if (saved is not null && Normalize(saved.Text) == Normalize(recoveredDraft.Text))
+            if (saved is not null && Normalize(saved.Text) == Normalize(recoveredDraft.Text)
+                && (recoveredDraft.Kind is null || recoveredDraft.Kind == saved.Kind)
+                && (recoveredDraft.Title is null || recoveredDraft.Title.Trim() == (saved.Title ?? string.Empty)))
             {
                 draftDirty = true;
             }
@@ -96,20 +110,37 @@ internal sealed partial class DesktopPanel : Form
         status.AccessibleRole = AccessibleRole.StatusBar;
         status.LiveSetting = AutomationLiveSetting.Polite;
         rule.BackColor = Divider;
-        search.PlaceholderText = "搜索完整备忘";
+        search.PlaceholderText = "搜索标题、内容或类型";
         search.AccessibleName = "全文搜索";
         search.BackColor = Surface;
         search.ForeColor = DesktopTheme.Text;
-        search.BorderStyle = BorderStyle.FixedSingle;
-        search.TextChanged += (_, _) => Render();
-        searchLabel.Text = "搜索";
-        searchLabel.ForeColor = Muted;
-        searchLabel.TextAlign = ContentAlignment.MiddleLeft;
-        Controls.AddRange([header, rule, searchLabel, search, toolbar, body, status, reference]);
+        search.BorderStyle = BorderStyle.None;
+        search.TextChanged += (_, _) =>
+        {
+            expandedMemoId = null;
+            Render();
+        };
+        search.GotFocus += (_, _) => searchField.Invalidate();
+        search.LostFocus += (_, _) => searchField.Invalidate();
+        searchField.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var outline = RoundedRectangle(searchField.ClientRectangle, D(9));
+            using var brush = new SolidBrush(Surface);
+            e.Graphics.FillPath(brush, outline);
+            if (search.Focused)
+            {
+                using var indicator = new SolidBrush(Accent);
+                e.Graphics.FillRectangle(indicator, D(5), (searchField.Height - D(16)) / 2, D(2), D(16));
+            }
+        };
+        searchField.Controls.Add(search);
+        Controls.AddRange([header, rule, searchField, toolbar, body, memoActions, status, reference]);
         body.Paint += PaintEditorSurface;
         statusTimer.Tick += (_, _) =>
         {
             statusTimer.Stop();
+            status.AccessibleName = null;
             status.Text = string.Empty;
         };
         draftTimer.Tick += (_, _) =>
@@ -117,12 +148,12 @@ internal sealed partial class DesktopPanel : Form
             draftTimer.Stop();
             FlushDraft();
         };
-        copyTimer.Tick += (_, _) =>
+        rowFeedbackTimer.Tick += (_, _) =>
         {
-            copyTimer.Stop();
-            if (copiedId is Guid id && copyLabels.TryGetValue(id, out Label? label))
-                label.Text = string.Empty;
-            copiedId = null;
+            rowFeedbackTimer.Stop();
+            if (feedbackId is Guid id && rowMetadata.TryGetValue(id, out var labels))
+                LayoutRowMetadata(labels);
+            feedbackId = null;
         };
         if (draftDirty)
             draftTimer.Start();
@@ -169,7 +200,16 @@ internal sealed partial class DesktopPanel : Form
 
     public void ApplyPreferences(DesktopPreferences updated)
     {
+        var previous = preferences;
         preferences = updated;
+        if ((previous with { Wrap = updated.Wrap, TabWidth = updated.TabWidth }) == updated)
+        {
+            if (previous.Wrap != updated.Wrap || previous.TabWidth != updated.TabWidth)
+                (editor as MemoEditor ?? body.Controls.OfType<MemoEditor>().FirstOrDefault())
+                    ?.ApplyDisplayOptions(updated.Wrap, updated.TabWidth);
+            return;
+        }
+
         if (Math.Abs(memoFont.Size - updated.TextSize / 10f) < 0.001f)
         {
             Render(preserveScroll: true);
@@ -184,20 +224,24 @@ internal sealed partial class DesktopPanel : Form
 
     private void Render(bool preserveScroll = false, Guid? revealId = null)
     {
-        bool editorFocused = editor?.Focused == true;
-        int caret = editor?.SelectionStart ?? 0;
-        int selectionLength = editor?.SelectionLength ?? 0;
+        bool titleFocused = titleInput?.Focused == true;
+        TextBoxBase? focusedInput = titleFocused ? titleInput : editor?.Focused == true ? editor : null;
+        int caret = focusedInput?.SelectionStart ?? 0;
+        int selectionLength = focusedInput?.SelectionLength ?? 0;
         int scroll = preserveScroll ? -body.AutoScrollPosition.Y : 0;
         editor = null;
+        titleInput = null;
         primaryAction = null;
+        searchButton = null;
 
         SuspendLayout();
+        ClearMemoActions();
         body.SuspendLayout();
         ClearControls(header);
         ClearControls(toolbar);
         ClearControls(body);
         rows.Clear();
-        copyLabels.Clear();
+        rowMetadata.Clear();
         body.AutoScroll = false;
         body.AutoScrollMinSize = Size.Empty;
         body.Padding = Padding.Empty;
@@ -205,7 +249,8 @@ internal sealed partial class DesktopPanel : Form
         var placement = referenceOnOtherDisplay ? ReferencePlacement.Hidden
             : (preferences.ReferenceDisplayId is not null || extensions.Length != 0) && preferences.Reference == ReferencePlacement.Hidden
                 ? ReferencePlacement.Right : preferences.Reference;
-        WorkspaceLayout arrangement = WorkspaceLayout.Arrange(workArea, dpi, preferences with { Reference = placement });
+        WorkspaceLayout arrangement = WorkspaceLayout.Arrange(workArea, dpi, preferences with { Reference = placement },
+            D(MemoActionSize) + D(MemoActionGap) + D(4));
         reference.Visible = !arrangement.Reference.IsEmpty;
         if (!arrangement.Reference.IsEmpty)
         {
@@ -218,36 +263,38 @@ internal sealed partial class DesktopPanel : Form
         int headerTop = arrangement.Notes.Top;
         int headerHeight = D(48);
         int bodyTop = headerTop + headerHeight + D(14);
-        search.Visible = view == View.Notes;
-        searchLabel.Visible = view == View.Notes;
-        toolbar.Visible = view is View.Editor or View.Notes;
-        if (view == View.Notes)
+        searchField.Visible = view == View.Notes && searchExpanded;
+        toolbar.Visible = view == View.Editor;
+        if (view == View.Notes && searchExpanded)
         {
-            searchLabel.SetBounds(left + D(3), bodyTop + D(4), D(47), search.PreferredHeight);
-            search.SetBounds(left + D(50), bodyTop + D(4), width - D(deleted.HasValue ? 148 : 50), search.PreferredHeight);
-            if (deleted.HasValue)
-            {
-                toolbar.SetBounds(left + width - D(90), bodyTop, D(90), D(34));
-                AddToolbarButton("撤销删除", ActionIcon.Undo, 0, 90, UndoDelete);
-            }
-            bodyTop += D(43);
+            int fieldWidth = Math.Min(D(520), width);
+            int fieldHeight = Math.Max(D(36), search.PreferredHeight + D(10));
+            searchField.SetBounds(left + width - fieldWidth, bodyTop, fieldWidth, fieldHeight);
+            search.SetBounds(D(12), (fieldHeight - search.PreferredHeight) / 2,
+                Math.Max(1, fieldWidth - D(24)), search.PreferredHeight);
+            bodyTop += fieldHeight + D(8);
         }
         else if (view == View.Editor)
         {
-            toolbar.SetBounds(left, bodyTop - D(2), width, D(68));
-            BuildEditorToolbar(width);
-            bodyTop += D(69);
+            int height = BuildEditorToolbar(width);
+            toolbar.SetBounds(left, bodyTop - D(2), width, height);
+            bodyTop += height + D(1);
         }
         int bodyLimit = Math.Max(D(38), arrangement.Notes.Bottom - bodyTop - D(29));
         bool statusInHeader = view != View.Editor && width >= D(650);
-        int statusLeft = width - D(HeaderActionsWidth + HeaderStatusWidth + 12);
+        int noteActionCount = notes.Length > 1 ? 3 : 2;
+        int actionWidth = view == View.Notes
+            ? noteActionCount * D(HeaderIconSize) + (noteActionCount - 1) * D(HeaderIconGap)
+            : D(HeaderActionsWidth);
+        int actionsLeft = Math.Max(0, width - actionWidth);
+        int statusLeft = actionsLeft - D(HeaderStatusWidth + 12);
 
         header.SetBounds(left, headerTop, width, headerHeight);
         rule.SetBounds(left, header.Bottom + D(2), width, 1);
-        BuildHeader(statusInHeader ? statusLeft - D(8) : width - D(HeaderActionsWidth + 12));
+        BuildHeader(statusInHeader ? statusLeft - D(8) : actionsLeft - D(12), actionsLeft);
 
         int bodyHeight = view == View.Editor
-            ? BuildEditor(bodyLimit)
+            ? BuildEditor(width, bodyLimit)
             : view == View.Reader ? BuildReader(bodyLimit) : BuildNotes(width, bodyLimit);
         body.SetBounds(left, bodyTop, width, bodyHeight);
         status.TextAlign = statusInHeader ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
@@ -270,32 +317,32 @@ internal sealed partial class DesktopPanel : Form
             if (revealId is Guid id && rows.TryGetValue(id, out Control? row))
                 body.ScrollControlIntoView(row);
         }
-        if (editorFocused && editor is not null)
+        BuildMemoActions();
+        TextBoxBase? newInput = titleFocused ? titleInput : focusedInput is not null ? editor : null;
+        if (newInput is not null)
         {
-            editor.Select(caret, selectionLength);
-            editor.Focus();
+            newInput.Select(caret, selectionLength);
+            newInput.Focus();
         }
     }
 
-    private void BuildHeader(int captionWidth)
+    private void BuildHeader(int captionWidth, int actionsLeft)
     {
         string mode = view switch
         {
             View.Order => "调整顺序",
-            View.Editor => openId.HasValue ? "编辑备忘" : "新增备忘",
+            View.Editor => openId.HasValue ? "编辑条目" : "新增条目",
             View.Reader => "查看全文",
             _ => string.Empty
         };
         var title = new PromptCaption(mode, headingFont, interfaceFont, D(12));
-        title.SetBounds(0, 0, captionWidth, header.Height);
+        title.SetBounds(0, 0, Math.Max(0, captionWidth), header.Height);
         header.Controls.Add(title);
 
         switch (view)
         {
             case View.Notes:
-                if (notes.Length > 1)
-                    AddHeaderButton("排序", ActionIcon.Sort, () => ChangeView(View.Order));
-                AddHeaderButton("新增", ActionIcon.Add, () => OpenEditor(null), primary: true);
+                BuildNotesHeader(actionsLeft);
                 break;
             case View.Order:
                 AddHeaderButton("完成", ActionIcon.Check, () => ChangeView(View.Notes), primary: true);
@@ -311,6 +358,25 @@ internal sealed partial class DesktopPanel : Form
         }
     }
 
+    private void BuildNotesHeader(int left)
+    {
+        searchButton = AddIcon(searchExpanded ? "关闭搜索" : "全文搜索",
+            searchExpanded ? ActionIcon.Cancel : ActionIcon.Search, ToggleSearch);
+        if (notes.Length > 1)
+            AddIcon("排序", ActionIcon.Sort, () => ChangeView(View.Order));
+        primaryAction = AddIcon("新增", ActionIcon.Add, () => OpenEditor(null), primary: true);
+
+        ActionButton AddIcon(string label, ActionIcon icon, Action invoke, bool primary = false)
+        {
+            var button = MakeButton(label, icon, invoke, primary, iconOnly: true);
+            int size = D(HeaderIconSize);
+            button.SetBounds(left, (header.Height - size) / 2, size, size);
+            header.Controls.Add(button);
+            left = button.Right + D(HeaderIconGap);
+            return button;
+        }
+    }
+
     private void AddHeaderButton(string text, ActionIcon icon, Action action, bool primary = false)
     {
         var button = MakeButton(text, icon, action, primary);
@@ -322,24 +388,61 @@ internal sealed partial class DesktopPanel : Form
             primaryAction = button;
     }
 
-    private void AddToolbarButton(string text, ActionIcon icon, int left, int width, Action action, int top = 0)
+    private ActionButton MakeButton(string text, ActionIcon icon, Action? action = null, bool primary = false, bool iconOnly = false)
     {
-        var button = MakeButton(text, icon, action);
-        button.SetBounds(D(left), D(top), D(width), D(32));
-        toolbar.Controls.Add(button);
+        var button = new ActionButton(text, icon, primary, D(12), D(2), D(16), D(7), iconOnly);
+        if (action is not null)
+            button.Click += (_, _) => action();
+        if (iconOnly)
+        {
+            button.AccessibleName = text;
+            iconTips.SetToolTip(button, text);
+            button.Disposed += (_, _) => iconTips.SetToolTip(button, null);
+        }
+        return button;
     }
 
-    private ActionButton MakeButton(string text, ActionIcon icon, Action action, bool primary = false)
+    private void ToggleSearch()
     {
-        var button = new ActionButton(text, icon, primary, D(12), D(2), D(16), D(7));
-        button.Click += (_, _) => action();
-        return button;
+        expandedMemoId = null;
+        searchExpanded = !searchExpanded;
+        if (!searchExpanded && search.TextLength != 0)
+            search.Clear();
+        else
+            Render();
+
+        if (searchExpanded)
+            search.Focus();
+        else
+            searchButton?.Focus();
+    }
+
+    protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+    {
+        if (keyData == Keys.Escape && expandedMemoId is Guid id)
+        {
+            UpdateMemoActions(null, id);
+            return true;
+        }
+        if (view == View.Notes && searchExpanded && keyData == Keys.Escape)
+        {
+            ToggleSearch();
+            return true;
+        }
+        if ((keyData == Keys.Apps || keyData == (Keys.Shift | Keys.F10)) &&
+            (view is View.Notes or View.Order) && ActiveControl?.Tag is Memo note)
+        {
+            ToggleMemoActions(note.Id);
+            return true;
+        }
+        return base.ProcessCmdKey(ref message, keyData);
     }
 
     private void ChangeView(View next)
     {
         bool preserveScroll = view is View.Notes or View.Order && next is View.Notes or View.Order;
         Guid? editedNote = next == View.Notes ? openId : null;
+        expandedMemoId = null;
         view = next;
         SetStatus(string.Empty);
         Render(preserveScroll, editedNote);
@@ -369,10 +472,11 @@ internal sealed partial class DesktopPanel : Form
         }
     }
 
-    private void SetStatus(string message, bool transient = false)
+    private void SetStatus(string message, bool transient = false, string? accessibleName = null)
     {
         statusTimer.Stop();
         status.ForeColor = transient ? Success : Warning;
+        status.AccessibleName = accessibleName;
         if (message.Length > 0 && status.Text == message)
             status.AccessibilityObject.RaiseLiveRegionChanged();
         else
@@ -398,7 +502,8 @@ internal sealed partial class DesktopPanel : Form
         {
             statusTimer.Dispose();
             draftTimer.Dispose();
-            copyTimer.Dispose();
+            rowFeedbackTimer.Dispose();
+            iconTips.Dispose();
             headingFont.Dispose();
             interfaceFont.Dispose();
             memoFont.Dispose();

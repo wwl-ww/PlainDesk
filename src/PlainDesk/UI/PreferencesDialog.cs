@@ -15,17 +15,17 @@ internal sealed class PreferencesDialog : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(460, 319);
+        ClientSize = new Size(460, 393);
         BackColor = DesktopTheme.Background;
         ForeColor = DesktopTheme.Text;
 
         var form = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 7
+            Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 9
         };
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 122));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < form.RowCount - 1; i++)
             form.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
         Controls.Add(form);
 
@@ -54,20 +54,30 @@ internal sealed class PreferencesDialog : Form
             referenceMonitor.Items.Add(new DisplayChoice(disconnectedReference, "上次选择的资料屏（未连接）"));
         referenceMonitor.SelectedItem = referenceMonitor.Items.Cast<DisplayChoice>().First(choice =>
             string.Equals(choice.Id, preferences.ReferenceDisplayId, StringComparison.OrdinalIgnoreCase));
+        var wrap = new CheckBox { Text = "启用", Checked = preferences.Wrap, AutoSize = true, Anchor = AnchorStyles.Left };
+        var tabWidth = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Anchor = AnchorStyles.Left,
+            Width = 110, BackColor = DesktopTheme.Surface, ForeColor = DesktopTheme.Text
+        };
+        tabWidth.Items.AddRange(Enumerable.Range(2, 7).Select(width => $"{width} 格").ToArray());
+        tabWidth.SelectedIndex = Math.Clamp(preferences.TabWidth, 2, 8) - 2;
 
         AddRow("显示器", monitor, 0);
         AddRow("正文字号（pt）", size, 1);
         AddRow("列表宽度（逻辑像素）", width, 2);
-        AddRow("常用备忘区域", placement, 3);
+        AddRow("常用条目区域", placement, 3);
         AddRow("常用区域宽度", referenceWidth, 4);
         AddRow("资料屏", referenceMonitor, 5);
+        AddRow("自动折行", wrap, 6);
+        AddRow("Tab 显示宽度", tabWidth, 7);
 
         var apply = new Button { Text = "应用", AutoSize = true, ForeColor = DesktopTheme.AccentInk,
             BackColor = DesktopTheme.Accent, FlatStyle = FlatStyle.Flat };
         var close = new Button { Text = "关闭", AutoSize = true, DialogResult = DialogResult.Cancel };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
         actions.Controls.AddRange([apply, close]);
-        form.Controls.Add(actions, 0, 6);
+        form.Controls.Add(actions, 0, form.RowCount - 1);
         form.SetColumnSpan(actions, 2);
         AcceptButton = apply;
         CancelButton = close;
@@ -80,7 +90,8 @@ internal sealed class PreferencesDialog : Form
                 {
                     DisplayId = selected.Id, TextSize = (int)(size.Value * 10), ListWidth = (int)width.Value,
                     Reference = (ReferencePlacement)placement.SelectedIndex, ReferenceWidth = (int)referenceWidth.Value,
-                    ReferenceDisplayId = ((DisplayChoice)referenceMonitor.SelectedItem!).Id
+                    ReferenceDisplayId = ((DisplayChoice)referenceMonitor.SelectedItem!).Id,
+                    Wrap = wrap.Checked, TabWidth = tabWidth.SelectedIndex + 2
                 });
                 Close();
             }

@@ -2,12 +2,13 @@ namespace PlainDesk;
 
 internal sealed class ReferenceDesktop : Form
 {
-    private readonly ReferenceRegion region = new(DesktopPanel.WriteClipboard);
+    private readonly ReferenceRegion region;
     private readonly Font font = new("Microsoft YaHei UI", 11.5f);
     private Rectangle placement;
 
-    public ReferenceDesktop()
+    public ReferenceDesktop(Action<Guid> toggleTodo)
     {
+        region = new ReferenceRegion(DesktopPanel.WriteClipboard, toggleTodo);
         Text = "PlainDesk 资料屏";
         AccessibleName = Text;
         ShowInTaskbar = false;

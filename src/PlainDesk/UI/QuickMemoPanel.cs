@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 namespace PlainDesk;
 
 internal sealed class QuickMemoPanel : Form
@@ -12,6 +10,7 @@ internal sealed class QuickMemoPanel : Form
     private readonly Button accept;
     private readonly Button mode = new();
     private readonly Action<LauncherTarget> launch;
+    private readonly Action<Guid>? toggleTodo;
     private Memo[] memos = [];
     private LauncherTarget[] targets = [];
     private bool launching;
@@ -19,19 +18,16 @@ internal sealed class QuickMemoPanel : Form
 
     private sealed record Result(Memo Memo)
     {
-        public override string ToString()
-        {
-            string first = Memo.Text.Split(['\r', '\n'], 2)[0];
-            return first.Length == 0 ? "（首行空白）" : first;
-        }
+        public override string ToString() => Memo.ListLabel();
     }
 
     public QuickMemoPanel(Action<string> copy, Action<nint>? restoreFocus = null,
-        Action<LauncherTarget>? launch = null, Action<QuickMemoPanel>? configure = null)
+        Action<LauncherTarget>? launch = null, Action<QuickMemoPanel>? configure = null, Action<Guid>? toggleTodo = null)
     {
         this.copy = copy;
         this.restoreFocus = restoreFocus ?? WindowFocus.Restore;
         this.launch = launch ?? LauncherTarget.Open;
+        this.toggleTodo = toggleTodo;
         Text = "PlainDesk 浮动面板";
         AccessibleName = Text;
         ClientSize = new Size(580, 360);
@@ -44,8 +40,8 @@ internal sealed class QuickMemoPanel : Form
         Padding = new Padding(14);
 
         search.Dock = DockStyle.Top;
-        search.PlaceholderText = "搜索完整备忘";
-        search.AccessibleName = "搜索备忘";
+        search.PlaceholderText = "搜索标题、内容或类型";
+        search.AccessibleName = "搜索条目";
         search.BackColor = DesktopTheme.Surface;
         search.ForeColor = DesktopTheme.Text;
         search.TextChanged += (_, _) => UpdateResults();
@@ -55,12 +51,13 @@ internal sealed class QuickMemoPanel : Form
         results.BorderStyle = BorderStyle.None;
         results.BackColor = DesktopTheme.Surface;
         results.ForeColor = DesktopTheme.Text;
-        results.AccessibleName = "匹配的备忘";
+        results.AccessibleName = "匹配的条目";
         results.DoubleClick += (_, _) => AcceptSelection();
 
         accept = new Button { Text = "复制并收起", AutoSize = true, Dock = DockStyle.Right,
             BackColor = DesktopTheme.Accent, ForeColor = DesktopTheme.AccentInk, FlatStyle = FlatStyle.Flat };
         accept.Click += (_, _) => AcceptSelection();
+        results.SelectedIndexChanged += (_, _) => UpdateAccept();
         var footer = new Panel { Dock = DockStyle.Bottom, Height = 38 };
         feedback.Dock = DockStyle.Fill;
         feedback.TextAlign = ContentAlignment.MiddleLeft;
@@ -110,11 +107,10 @@ internal sealed class QuickMemoPanel : Form
     internal void SetLauncherMode(bool enabled)
     {
         launching = enabled;
-        search.PlaceholderText = enabled ? "搜索应用、文件夹和网址" : "搜索完整备忘";
-        search.AccessibleName = enabled ? "搜索启动项" : "搜索备忘";
-        accept.Text = enabled ? "打开" : "复制并收起";
-        mode.Text = enabled ? "切到备忘（F2）" : "切到启动器（F2）";
-        results.AccessibleName = enabled ? "匹配的启动项" : "匹配的备忘";
+        search.PlaceholderText = enabled ? "搜索应用、文件夹和网址" : "搜索标题、内容或类型";
+        search.AccessibleName = enabled ? "搜索启动项" : "搜索条目";
+        mode.Text = enabled ? "切到条目（F2）" : "切到启动器（F2）";
+        results.AccessibleName = enabled ? "匹配的启动项" : "匹配的条目";
         UpdateResults();
         search.Focus();
     }
@@ -128,7 +124,7 @@ internal sealed class QuickMemoPanel : Form
     internal static IEnumerable<Memo> FindMatches(Memo[] notes, string text)
     {
         string query = text.Trim();
-        return notes.Where(note => query.Length == 0 || note.Text.Contains(query, StringComparison.OrdinalIgnoreCase));
+        return notes.Where(note => note.Matches(query));
     }
 
     private void UpdateResults()
@@ -146,7 +142,14 @@ internal sealed class QuickMemoPanel : Form
         results.EndUpdate();
         feedback.Text = matches.Length > 0 ? string.Empty : launching
             ? (targets.Length == 0 ? "通过「管理启动项」添加目标。" : "没有匹配的启动项。")
-            : "没有匹配的备忘";
+            : "没有匹配的条目";
+        UpdateAccept();
+    }
+
+    private void UpdateAccept()
+    {
+        accept.Enabled = results.SelectedItem is not null;
+        accept.Text = results.SelectedItem is Result selection ? selection.Memo.ActionLabel() : launching ? "打开" : "选择条目";
     }
 
     internal void AcceptSelection()
@@ -167,15 +170,13 @@ internal sealed class QuickMemoPanel : Form
         }
         if (results.SelectedItem is not Result selection)
             return;
-        try
-        {
-            copy(selection.Memo.Text);
+        EntryActionResult result = EntryActions.Activate(selection.Memo, copy, launch, toggleTodo);
+        if (!result.Success)
+            feedback.Text = result.Message;
+        else if (selection.Memo.GetLauncherTarget() is not null)
+            Hide();
+        else
             Dismiss();
-        }
-        catch (ExternalException)
-        {
-            feedback.Text = "剪贴板暂时不可用，请重试。";
-        }
     }
 
     protected override bool ProcessCmdKey(ref Message message, Keys keyData)

@@ -7,7 +7,7 @@ namespace PlainDesk;
 
 internal sealed class MemoPreview : Button
 {
-    private const int MaxLines = 3;
+    private const int MaxLines = 1;
     private readonly int inset;
     private readonly ContentLayout layout;
 
@@ -19,7 +19,7 @@ internal sealed class MemoPreview : Button
     public readonly record struct PreviewLine(PreviewRun[] Runs, float Width);
     public readonly record struct PreviewRun(string Text, Font Font, float Left);
 
-    public MemoPreview(string content, ContentLayout layout, int inset)
+    public MemoPreview(string content, ContentLayout layout, int inset, string action)
     {
         Text = content;
         this.layout = layout;
@@ -28,7 +28,7 @@ internal sealed class MemoPreview : Button
         var textElements = new StringInfo(firstLine);
         if (textElements.LengthInTextElements > 48)
             firstLine = textElements.SubstringByTextElements(0, 48) + "…";
-        AccessibleName = firstLine.Length > 0 ? $"复制备忘，{firstLine}" : "复制备忘";
+        AccessibleName = firstLine.Length > 0 ? $"{action}，{firstLine}" : action;
         UseMnemonic = false;
         FlatStyle = FlatStyle.Flat;
         Cursor = Cursors.Hand;
