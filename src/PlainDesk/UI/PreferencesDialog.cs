@@ -15,17 +15,17 @@ internal sealed class PreferencesDialog : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(426, 204);
+        ClientSize = new Size(460, 282);
         BackColor = DesktopTheme.Background;
         ForeColor = DesktopTheme.Text;
 
         var form = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 4
+            Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 6
         };
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 122));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 5; i++)
             form.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
         Controls.Add(form);
 
@@ -41,17 +41,24 @@ internal sealed class PreferencesDialog : Form
             Value = preferences.TextSize / 10m, Width = 96 };
         var width = new NumericUpDown { Minimum = 420, Maximum = 1200, Increment = 20,
             Value = preferences.ListWidth, Width = 96 };
+        var placement = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+        placement.Items.AddRange(["隐藏", "放在列表左侧", "放在列表右侧"]);
+        placement.SelectedIndex = (int)preferences.Reference;
+        var referenceWidth = new NumericUpDown { Minimum = 220, Maximum = 520, Increment = 20,
+            Value = preferences.ReferenceWidth, Width = 96 };
 
         AddRow("显示器", monitor, 0);
         AddRow("正文字号（pt）", size, 1);
         AddRow("列表宽度（逻辑像素）", width, 2);
+        AddRow("常用备忘区域", placement, 3);
+        AddRow("常用区域宽度", referenceWidth, 4);
 
         var apply = new Button { Text = "应用", AutoSize = true, ForeColor = DesktopTheme.AccentInk,
             BackColor = DesktopTheme.Accent, FlatStyle = FlatStyle.Flat };
         var close = new Button { Text = "关闭", AutoSize = true, DialogResult = DialogResult.Cancel };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
         actions.Controls.AddRange([apply, close]);
-        form.Controls.Add(actions, 0, 3);
+        form.Controls.Add(actions, 0, 5);
         form.SetColumnSpan(actions, 2);
         AcceptButton = apply;
         CancelButton = close;
@@ -60,7 +67,11 @@ internal sealed class PreferencesDialog : Form
             try
             {
                 var selected = (DisplayChoice)monitor.SelectedItem!;
-                save(preferences with { DisplayId = selected.Id, TextSize = (int)(size.Value * 10), ListWidth = (int)width.Value });
+                save(preferences with
+                {
+                    DisplayId = selected.Id, TextSize = (int)(size.Value * 10), ListWidth = (int)width.Value,
+                    Reference = (ReferencePlacement)placement.SelectedIndex, ReferenceWidth = (int)referenceWidth.Value
+                });
                 Close();
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
