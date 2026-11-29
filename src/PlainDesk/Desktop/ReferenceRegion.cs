@@ -6,10 +6,13 @@ internal sealed class ReferenceRegion : UserControl
     private readonly ListBox items = new();
     private readonly Label title = new();
     private readonly Label status = new();
+    private readonly Panel tipPanel = new() { Dock = DockStyle.Fill, Visible = false };
+    private MemoEditor? tipText;
     private readonly FlowLayoutPanel extensionArea = new();
     private readonly System.Windows.Forms.Timer feedback = new() { Interval = 1600 };
     private int activation;
     private Guid? scriptFeedbackId;
+    private Memo? readingTip;
     private ExtensionManifest[] extensions = [];
     private sealed record Entry(Memo Memo)
     {
@@ -30,6 +33,8 @@ internal sealed class ReferenceRegion : UserControl
         title.Dock = DockStyle.Top;
         title.Height = 32;
         title.TextAlign = ContentAlignment.MiddleLeft;
+        title.AutoEllipsis = true;
+        title.UseMnemonic = false;
         status.TextAlign = ContentAlignment.MiddleLeft;
         status.Dock = DockStyle.Bottom;
         status.Height = 30;
@@ -52,6 +57,10 @@ internal sealed class ReferenceRegion : UserControl
                 ActivateSelected();
             }
         };
+        var closeTip = new ActionButton("返回常用条目", ActionIcon.Cancel, primary: false, radius: 7,
+            focusStroke: 1, iconSize: 14, iconGap: 6) { Dock = DockStyle.Bottom, Height = 36 };
+        closeTip.Click += (_, _) => CloseTip(restoreFocus: true);
+        tipPanel.Controls.Add(closeTip);
         feedback.Tick += (_, _) =>
         {
             feedback.Stop();
@@ -64,7 +73,7 @@ internal sealed class ReferenceRegion : UserControl
         extensionArea.Visible = false;
         extensionArea.AccessibleName = "扩展文字区域";
         Resize += (_, _) => ArrangeExtensions();
-        Controls.AddRange([items, extensionArea, status, title]);
+        Controls.AddRange([items, tipPanel, extensionArea, status, title]);
     }
 
     protected override CreateParams CreateParams
@@ -125,6 +134,14 @@ internal sealed class ReferenceRegion : UserControl
         items.Items.AddRange(updated.Select(note => new Entry(note)).ToArray());
         items.SelectedIndex = Array.FindIndex(updated, note => note.Id == focused);
         items.EndUpdate();
+        if (readingTip is Memo current)
+        {
+            Memo? updatedTip = updated.FirstOrDefault(note => note.Id == current.Id && note.Kind == MemoKind.Tip);
+            if (updatedTip is null)
+                CloseTip(restoreFocus: tipPanel.ContainsFocus);
+            else if (updatedTip != current)
+                ShowTip(updatedTip);
+        }
         if (scriptFeedbackId is Guid id && !updated.Any(note => note.Id == id && note.Kind == MemoKind.Script))
         {
             scriptFeedbackId = null;
@@ -147,12 +164,58 @@ internal sealed class ReferenceRegion : UserControl
             return;
         int current = ++activation;
         scriptFeedbackId = item.Memo.Kind == MemoKind.Script ? item.Memo.Id : null;
+        if (item.Memo.Kind == MemoKind.Tip)
+        {
+            feedback.Stop();
+            ResetFeedback();
+            ShowTip(item.Memo);
+            tipText?.Focus();
+            return;
+        }
         EntryActionResult result = activate(item.Memo, EntryActions.PostScriptFeedback(this, finished =>
         {
             if (activation == current)
                 SetFeedback(finished);
         }));
         SetFeedback(result);
+    }
+
+    private void ShowTip(Memo tip)
+    {
+        if (tipText is null)
+        {
+            tipText = new MemoEditor { ReadOnly = true, AcceptsTab = false, AccessibleName = "贴士正文" };
+            tipPanel.Controls.Add(tipText);
+            tipText.BringToFront();
+        }
+        readingTip = tip;
+        title.Text = string.IsNullOrWhiteSpace(tip.Title) ? "生活贴士" : tip.Title;
+        tipText.Text = tip.Text;
+        tipText.SelectionStart = 0;
+        items.Hide();
+        tipPanel.Show();
+    }
+
+    private void CloseTip(bool restoreFocus)
+    {
+        readingTip = null;
+        title.Text = "常用条目";
+        tipPanel.Hide();
+        tipText?.Dispose();
+        tipText = null;
+        items.Show();
+        if (restoreFocus)
+            items.Focus();
+    }
+
+    protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+    {
+        if (keyData == Keys.Escape && readingTip is not null)
+        {
+            CloseTip(restoreFocus: true);
+            return true;
+        }
+        return base.ProcessCmdKey(ref message, keyData);
     }
 
     private void SetFeedback(EntryActionResult result)

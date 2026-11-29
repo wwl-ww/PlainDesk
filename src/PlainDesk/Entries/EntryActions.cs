@@ -77,7 +77,7 @@ internal static class EntryActions
             }
         }
 
-        return Copy(entry.Text, copy);
+        return entry.Kind == MemoKind.Memo ? Copy(entry.Text, copy) : new("无法打开条目", false);
     }
 
     private static async Task ReportScriptResult(Task<int?> completion, Action<EntryActionResult>? scriptFinished)

@@ -28,7 +28,7 @@ internal sealed partial class DesktopPanel
         }
 
         Memo note = row.Entry;
-        const int buttonCount = 7;
+        int buttonCount = !choosingMemoColor && note.Kind == MemoKind.Tip ? 6 : 7;
         int gaps = buttonCount - 1;
         int spacing = Math.Clamp((workArea.Height - buttonCount * D(24)) / gaps, 0, D(2));
         int size = Math.Clamp((workArea.Height - gaps * spacing) / buttonCount, 1, D(MemoActionSize));
@@ -45,11 +45,12 @@ internal sealed partial class DesktopPanel
             bool favorite = preferences.Favorites?.Contains(note.Id) == true;
             AddAction("只读查看全文", ActionIcon.Read, Accent, () => OpenReader(id));
             AddAction($"编辑{note.Kind.Label()}", ActionIcon.Edit, Lavender, () => OpenEditor(id));
-            AddAction($"复制整条{note.Kind.Label()}", ActionIcon.Copy, Success, () =>
-            {
-                UpdateMemoActions(null, id);
-                Copy(note);
-            });
+            if (note.Kind != MemoKind.Tip)
+                AddAction($"复制整条{note.Kind.Label()}", ActionIcon.Copy, Success, () =>
+                {
+                    UpdateMemoActions(null, id);
+                    Copy(note);
+                });
             AddAction("上色", ActionIcon.Palette, note.Color == MemoColor.Default ? Lavender : MemoInk(note.Color),
                 () => UpdateMemoActions(id, id, chooseColor: true), note.Color != MemoColor.Default);
             AddAction(note.Emphasized ? "取消强调" : "强调", ActionIcon.Bold, Warning,

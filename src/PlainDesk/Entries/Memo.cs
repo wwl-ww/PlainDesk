@@ -45,6 +45,7 @@ internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo,
         MemoKind.Software => "打开软件",
         MemoKind.File => "打开文件夹",
         MemoKind.Todo => Completed ? "恢复待办" : "完成待办",
+        MemoKind.Tip => "阅读生活贴士",
         _ => $"复制{Kind.Label()}"
     };
 

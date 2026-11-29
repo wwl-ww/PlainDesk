@@ -462,9 +462,13 @@ internal static partial class Program
                     "a completed task is saved and marked in the list");
                 RunEntry(3);
                 Require(!saved[3].Completed, "the task can be reopened");
-                Add(MemoKind.Tip, "检查路径时先复制原文");
-                RunEntry(4);
-                Require(saved[4].Kind == MemoKind.Tip && copied == saved[4].Text, "tip action copies its text");
+                Add(MemoKind.Tip, "今天也可以只完成一件小事。");
+                string? clipboardBeforeTip = copied;
+                Descendants(panel).OfType<MemoPreview>().ElementAt(4).PerformClick();
+                Require(saved[4].Kind == MemoKind.Tip && copied == clipboardBeforeTip
+                    && Descendants(panel).OfType<MemoEditor>().Single().Text == saved[4].Text,
+                    "a tip opens for reading without changing the clipboard");
+                Click(panel, "返回");
                 string path = Directory.CreateDirectory(Path.Combine(directory, "会议资料 example")).FullName;
                 Add(MemoKind.File, path);
                 RunEntry(5);
@@ -637,9 +641,12 @@ internal static partial class Program
         trigger.PerformClick();
         var actions = Descendants(root).OfType<Panel>().Single(panel => panel.AccessibleName == "条目操作");
         var options = actions.Controls.OfType<ActionButton>().ToArray();
+        ActionIcon[] expected = [ActionIcon.Read, ActionIcon.Edit, ActionIcon.Copy, ActionIcon.Palette,
+            ActionIcon.Bold, ActionIcon.Star, ActionIcon.Trash];
+        if (trigger.Tag is Memo { Kind: MemoKind.Tip })
+            expected = expected.Where(icon => icon != ActionIcon.Copy).ToArray();
         Require(trigger.Text == "收起条目操作" && actions.Visible &&
-            options.Select(button => button.Icon).SequenceEqual([ActionIcon.Read, ActionIcon.Edit, ActionIcon.Copy,
-                ActionIcon.Palette, ActionIcon.Bold, ActionIcon.Star, ActionIcon.Trash]), "the selected row expands its seven actions");
+            options.Select(button => button.Icon).SequenceEqual(expected), "the selected row expands its available actions");
         Require(options.All(button => button.AccessibleName == button.Text && button.Left == options[0].Left) &&
             options.Zip(options.Skip(1)).All(pair => pair.First.Bottom <= pair.Second.Top),
             "row actions have accessible names and stack vertically");

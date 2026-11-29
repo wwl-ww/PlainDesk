@@ -79,7 +79,7 @@ internal sealed partial class DesktopPanel
         MemoKind.File => "文件夹路径",
         MemoKind.Script => $"{EditorShell().Label()} 命令",
         MemoKind.Todo => "待办事项",
-        MemoKind.Tip => "贴士内容",
+        MemoKind.Tip => "生活贴士",
         _ => "备忘正文"
     };
 
@@ -262,12 +262,24 @@ internal sealed partial class DesktopPanel
 
     private int BuildReader(int limit)
     {
-        string text = CurrentMemo()?.Text ?? string.Empty;
+        Memo? entry = CurrentMemo();
+        bool tip = entry?.Kind == MemoKind.Tip;
+        string text = entry?.Text ?? string.Empty;
         body.Padding = new Padding(D(18), D(15), D(15), D(15));
-        var reader = new MemoEditor { Font = NoteFont(text), ReadOnly = true, AccessibleName = "条目全文" };
+        var reader = new MemoEditor
+        {
+            Font = NoteFont(text), ReadOnly = true, AcceptsTab = !tip,
+            AccessibleName = tip ? "贴士正文" : "条目全文"
+        };
         body.Controls.Add(reader);
+        if (tip && !string.IsNullOrWhiteSpace(entry?.Title))
+            body.Controls.Add(new Label
+            {
+                Text = entry.Title, AutoEllipsis = true, Dock = DockStyle.Top, Height = D(36),
+                ForeColor = Accent, UseMnemonic = false
+            });
         reader.Text = text;
-        reader.ApplyDisplayOptions(preferences.Wrap, preferences.TabWidth);
+        reader.ApplyDisplayOptions(tip || preferences.Wrap, preferences.TabWidth);
         return Math.Min(D(490), limit);
     }
 
@@ -298,10 +310,13 @@ internal sealed partial class DesktopPanel
 
     private void OpenReader(Guid id)
     {
+        readerReturnView = view == View.Order ? View.Order : View.Notes;
         openId = id;
         ChangeView(View.Reader);
         body.Controls[0].Focus();
     }
+
+    private void CloseReader() => ChangeView(readerReturnView);
 
     private void ReturnToNotes() => ChangeView(View.Notes);
 

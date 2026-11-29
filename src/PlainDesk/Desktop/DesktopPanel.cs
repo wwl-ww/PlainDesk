@@ -7,6 +7,7 @@ namespace PlainDesk;
 internal sealed partial class DesktopPanel : DesktopSurfaceForm
 {
     private enum View { Notes, Editor, Reader, Order }
+    private View readerReturnView;
 
     private const int PrimaryActionWidth = 88;
     private const int SecondaryActionWidth = 76;
@@ -319,7 +320,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         int noteActionCount = notes.Length > 1 ? 3 : 2;
         int actionWidth = view == View.Notes
             ? noteActionCount * D(HeaderIconSize) + (noteActionCount - 1) * D(HeaderIconGap)
-            : D(HeaderActionsWidth);
+            : D(view == View.Reader && CurrentMemo()?.Kind == MemoKind.Tip ? PrimaryActionWidth : HeaderActionsWidth);
         int actionsLeft = Math.Max(0, width - actionWidth);
         int statusLeft = actionsLeft - D(HeaderStatusWidth + 12);
 
@@ -376,11 +377,12 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
 
     private void BuildHeader(int captionWidth, int actionsLeft)
     {
+        bool readingTip = view == View.Reader && CurrentMemo()?.Kind == MemoKind.Tip;
         string mode = view switch
         {
             View.Order => "调整顺序",
             View.Editor => openId.HasValue ? "编辑条目" : "新增条目",
-            View.Reader => "查看全文",
+            View.Reader => readingTip ? "生活贴士" : "查看全文",
             _ => string.Empty
         };
         var title = new PromptCaption(mode, headingFont, interfaceFont, D(12));
@@ -400,8 +402,9 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
                 AddHeaderButton("保存", ActionIcon.Check, SaveEditor, primary: true);
                 break;
             case View.Reader:
-                AddHeaderButton("复制", ActionIcon.Copy, CopySelection);
-                AddHeaderButton("返回", ActionIcon.Cancel, ReturnToNotes, primary: true);
+                if (!readingTip)
+                    AddHeaderButton("复制", ActionIcon.Copy, CopySelection);
+                AddHeaderButton("返回", ActionIcon.Cancel, CloseReader, primary: true);
                 break;
         }
     }
@@ -475,7 +478,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         }
         if (keyData == Keys.Escape && view == View.Reader)
         {
-            ReturnToNotes();
+            CloseReader();
             return true;
         }
         if (view == View.Notes && searchExpanded && keyData == Keys.Escape)
@@ -508,7 +511,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private void ChangeView(View next)
     {
         bool preserveScroll = view is View.Notes or View.Order && next is View.Notes or View.Order;
-        Guid? editedNote = next == View.Notes ? openId : null;
+        Guid? editedNote = next == View.Notes || (view == View.Reader && next == View.Order) ? openId : null;
         expandedMemoId = null;
         view = next;
         SetStatus(string.Empty);

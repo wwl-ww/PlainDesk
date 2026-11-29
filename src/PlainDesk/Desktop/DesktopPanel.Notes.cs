@@ -107,8 +107,7 @@ internal sealed partial class DesktopPanel
                 else
                 {
                     row.Location = location;
-                    row.Preview.UpdateContent(content, cached.Layout, view == View.Order
-                        ? $"复制{note.Kind.Label()}" : note.ActionLabel());
+                    row.Preview.UpdateContent(content, cached.Layout, PreviewAction(note, view == View.Order));
                 }
                 row.TabIndex = i;
                 if (view == View.Order)
@@ -247,7 +246,7 @@ internal sealed partial class DesktopPanel
     {
         bool ordering = view == View.Order;
         var typeLabel = new EntryTypeLabel(note, D(16), D(5));
-        var preview = new MemoPreview(content, layout, D(12), ordering ? $"复制{note.Kind.Label()}" : note.ActionLabel());
+        var preview = new MemoPreview(content, layout, D(12), PreviewAction(note, ordering));
         var row = new EntryRow(note, preview, typeLabel) { Size = new Size(width, contentHeight), BackColor = Background, Tag = note };
         var separator = new Label { BackColor = Divider, TabStop = false };
         separator.SetBounds(0, contentHeight - 1, width, 1);
@@ -263,7 +262,7 @@ internal sealed partial class DesktopPanel
         preview.SetBounds(0, 0, contentWidth, contentHeight - 1);
         preview.Click += (_, _) =>
         {
-            if (ordering)
+            if (ordering && row.Entry.Kind != MemoKind.Tip)
                 Copy(row.Entry);
             else
                 ActivateEntry(row.Entry);
@@ -394,8 +393,17 @@ internal sealed partial class DesktopPanel
         }
     }
 
+    private static string PreviewAction(Memo entry, bool ordering) =>
+        ordering && entry.Kind != MemoKind.Tip ? $"复制{entry.Kind.Label()}" : entry.ActionLabel();
+
     private void ActivateEntry(Memo entry)
     {
+        if (entry.Kind == MemoKind.Tip)
+        {
+            OpenReader(entry.Id);
+            return;
+        }
+
         object? runToken = entry.Kind == MemoKind.Script ? new object() : null;
         EntryActionResult result = EntryActions.Activate(entry, writeClipboard, openTarget, ToggleTodo, runScript,
             readScript, ReviewScript, runToken is null ? null : EntryActions.PostScriptFeedback(this,
