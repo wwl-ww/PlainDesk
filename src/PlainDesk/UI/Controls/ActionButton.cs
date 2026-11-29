@@ -97,9 +97,10 @@ internal sealed class ActionButton : Button
             : highlighted ? DesktopTheme.Text : Muted;
         int labelWidth = iconOnly ? 0 : TextRenderer.MeasureText(Text, Font, Size.Empty, LabelFlags).Width;
         int gap = iconOnly ? 0 : iconGap;
-        int left = face.Left + (face.Width - iconSize - gap - labelWidth) / 2;
-        int top = face.Top + (face.Height - iconSize) / 2;
-        DrawIcon(graphics, Icon, new Point(left, top), iconSize, ink);
+        int glyphSize = iconOnly ? Math.Min(iconSize, Math.Min(face.Width, face.Height)) : iconSize;
+        int left = face.Left + (face.Width - glyphSize - gap - labelWidth) / 2;
+        int top = face.Top + (face.Height - glyphSize) / 2;
+        DrawIcon(graphics, Icon, new Point(left, top), glyphSize, ink);
         if (!iconOnly)
         {
             var label = new Rectangle(left + iconSize + gap, face.Top, labelWidth, face.Height);

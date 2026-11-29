@@ -16,18 +16,19 @@ internal sealed class PreferencesDialog : Form
         MaximizeBox = false;
         MinimizeBox = false;
         ClientSize = new Size(460, 393);
+        Padding = new Padding(18);
         BackColor = DesktopTheme.Background;
         ForeColor = DesktopTheme.Text;
 
         var form = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 9
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2, RowCount = 8
         };
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 122));
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < form.RowCount - 1; i++)
-            form.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
-        Controls.Add(form);
+        var fields = new Panel { Dock = DockStyle.Fill, AutoScroll = true, TabIndex = 0 };
+        fields.Controls.Add(form);
 
         var monitor = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
         monitor.Items.Add(new DisplayChoice(null, "跟随主屏"));
@@ -64,21 +65,21 @@ internal sealed class PreferencesDialog : Form
         tabWidth.SelectedIndex = Math.Clamp(preferences.TabWidth, 2, 8) - 2;
 
         AddRow("显示器", monitor, 0);
-        AddRow("正文字号（pt）", size, 1);
-        AddRow("列表宽度（逻辑像素）", width, 2);
+        AddRow("正文字号", size, 1, "pt");
+        AddRow("列表宽度", width, 2, "逻辑像素");
         AddRow("常用条目区域", placement, 3);
-        AddRow("常用区域宽度", referenceWidth, 4);
+        AddRow("常用区域宽度", referenceWidth, 4, "逻辑像素");
         AddRow("资料屏", referenceMonitor, 5);
         AddRow("自动折行", wrap, 6);
-        AddRow("Tab 显示宽度", tabWidth, 7);
+        AddRow("Tab 宽度", tabWidth, 7);
 
         var apply = new Button { Text = "应用", AutoSize = true, ForeColor = DesktopTheme.AccentInk,
             BackColor = DesktopTheme.Accent, FlatStyle = FlatStyle.Flat };
         var close = new Button { Text = "关闭", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, WrapContents = false,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.RightToLeft, TabIndex = 1 };
         actions.Controls.AddRange([apply, close]);
-        form.Controls.Add(actions, 0, form.RowCount - 1);
-        form.SetColumnSpan(actions, 2);
+        Controls.AddRange([fields, actions]);
         AcceptButton = apply;
         CancelButton = close;
         apply.Click += (_, _) =>
@@ -102,11 +103,27 @@ internal sealed class PreferencesDialog : Form
             }
         };
 
-        void AddRow(string label, Control control, int index)
+        void AddRow(string label, Control control, int index, string? unit = null)
         {
-            form.Controls.Add(new Label { Text = label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, index);
-            control.AccessibleName = label;
-            form.Controls.Add(control, 1, index);
+            form.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            form.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left,
+                Margin = new Padding(3, 4, 12, 4) }, 0, index);
+            control.AccessibleName = unit is null ? label : $"{label}（{unit}）";
+            control.TabIndex = index;
+            if (unit is null)
+            {
+                control.Margin = new Padding(3, 4, 3, 4);
+                form.Controls.Add(control, 1, index);
+                return;
+            }
+
+            var input = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = false, Anchor = AnchorStyles.Left, TabIndex = index, Margin = new Padding(3, 4, 3, 4) };
+            control.Anchor = AnchorStyles.Left;
+            control.Margin = Padding.Empty;
+            input.Controls.AddRange([control, new Label { Text = unit, AutoSize = true, Anchor = AnchorStyles.Left,
+                Margin = new Padding(8, 0, 0, 0) }]);
+            form.Controls.Add(input, 1, index);
         }
     }
 }

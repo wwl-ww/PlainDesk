@@ -193,8 +193,27 @@ internal sealed partial class DesktopPanel : Form
 
     public void RefreshMemos(Memo[] updated)
     {
+        var focused = ActiveControl is { Focused: true } active ? active : null;
+        bool actionFocused = focused?.Parent == memoActions;
+        Guid? focusedId = actionFocused ? expandedMemoId : (focused?.Parent?.Tag as Memo)?.Id;
+        ActionIcon? focusedIcon = (focused as ActionButton)?.Icon;
         notes = updated;
-        Render(preserveScroll: true);
+        Render(preserveScroll: true, revealId: focusedId);
+        if (focusedId is not Guid id)
+            return;
+        if (!rows.TryGetValue(id, out Control? row))
+        {
+            if (search.Visible)
+                search.Focus();
+            else
+                primaryAction?.Focus();
+            return;
+        }
+
+        Control group = actionFocused ? memoActions : row;
+        if (focusedIcon is not ActionIcon icon ||
+            group.Controls.OfType<ActionButton>().FirstOrDefault(button => button.Icon == icon)?.Focus() != true)
+            FocusMemo(id);
     }
 
     public void Fit(Size displaySize, Rectangle workspace, int deviceDpi)

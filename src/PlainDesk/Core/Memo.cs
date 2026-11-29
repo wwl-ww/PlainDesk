@@ -47,7 +47,15 @@ internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo,
         _ => $"复制{Kind.Label()}"
     };
 
-    public string PreviewText() => string.IsNullOrWhiteSpace(Title) ? Text : Title;
+    public string PreviewText()
+    {
+        string preview = string.IsNullOrWhiteSpace(Title) ? Text : Title;
+        ReadOnlySpan<char> remaining = preview;
+        int lineEnd;
+        while ((lineEnd = remaining.IndexOfAny('\r', '\n')) >= 0 && remaining[..lineEnd].IsWhiteSpace())
+            remaining = remaining[(lineEnd + 1)..];
+        return remaining.Length == preview.Length ? preview : remaining.ToString();
+    }
 
     public string ListLabel()
     {

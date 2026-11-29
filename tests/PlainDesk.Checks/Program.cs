@@ -17,6 +17,7 @@ internal static class Program
         CheckTypedStorage(Path.Combine(textStorage.Path, "typed"));
         CheckDesktop();
         CheckArrangement();
+        CheckPreferences();
         CheckQuickPanel();
         CheckLauncher(storage.Path);
         CheckExtensions(storage.Path);
@@ -147,6 +148,36 @@ internal static class Program
             }
         }
         Console.WriteLine("PASS composable layout and right-side action clearance at 100%, 150% and 200% scaling");
+    }
+
+    private static void CheckPreferences()
+    {
+        DesktopPreferences? saved = null;
+        using var settings = new PreferencesDialog(new DesktopPreferences(), DisplayTarget.List(), updated => saved = updated)
+        {
+            StartPosition = FormStartPosition.Manual,
+            Location = new Point(Screen.AllScreens.Max(screen => screen.Bounds.Right) + 120, 60)
+        };
+        settings.Show();
+        using var largeFont = new Font(settings.Font.FontFamily, settings.Font.SizeInPoints * 1.5f);
+        CheckLabels();
+        settings.Font = largeFont;
+        settings.ClientSize = new Size(settings.ClientSize.Width, 290);
+        CheckLabels();
+
+        void CheckLabels()
+        {
+            var table = Descendants(settings).OfType<TableLayoutPanel>().Single();
+            var labels = table.Controls.OfType<Label>().ToArray();
+            Require(labels.Length == 8 && labels.All(label => label.Height >= label.GetPreferredSize(Size.Empty).Height &&
+                label.Right < table.Width && label.Bottom <= table.Height) &&
+                labels.Zip(labels.Skip(1)).All(pair => pair.First.Bottom <= pair.Second.Top),
+                "all setting labels fit without overlapping at the current font size");
+            var footer = Descendants(settings).OfType<Button>().Single(button => button.Text == "应用").Parent!;
+            Require(settings.ClientRectangle.Contains(footer.Bounds) && table.Parent!.Bottom <= footer.Top && saved is null,
+                "settings actions stay visible below the scrollable fields without committing anything");
+        }
+        Console.WriteLine("PASS settings labels, larger fonts and a fixed footer in short windows");
     }
 
     private static void CheckTextStore(string root)
@@ -330,6 +361,51 @@ internal static class Program
 
         using (var panel = Open())
         {
+            foreach (int dpi in new[] { 96, 144, 192 })
+            {
+                var work = new Rectangle(0, 0, 900, dpi == 192 ? 290 : 560);
+                panel.Fit(work.Size, work, dpi);
+                ActionButton[] options = OpenRowActions(panel, 0);
+                var column = options[0].Parent!;
+                Require(work.Contains(column.Bounds) && options.All(button => column.ClientRectangle.Contains(button.Bounds)),
+                    $"the entire action column fits the work area at {dpi} DPI");
+                Require(options[0].Focus() && PressKey(options[0], Keys.Escape) && !column.Visible &&
+                    Descendants(panel).OfType<ActionButton>().First(button => button.Icon == ActionIcon.More).Focused,
+                    "Escape closes the action column and returns focus to its trigger");
+            }
+        }
+
+        using (var panel = Open())
+        {
+            Memo preproduction = Memo.Create("上线检查 Release checklist\r\n共同关键词：预发布");
+            Memo production = Memo.Create("上线检查 Release checklist\r\n" + new string('中', 80) + "共同关键词：生产");
+            Memo blankHeading = Memo.Create("\r\n\t\r\n只有这一行有内容");
+            panel.RefreshMemos([preproduction, production, blankHeading]);
+            Require(Descendants(panel).OfType<MemoPreview>().Last().Text == "只有这一行有内容",
+                "an entry with leading blank lines shows its first meaningful content");
+            Click(panel, "全文搜索");
+            var input = Descendants(panel).OfType<TextBox>().Single();
+            input.Text = "共同关键词";
+            MemoPreview[] matches = Descendants(panel).OfType<MemoPreview>().ToArray();
+            Require(matches.Length == 2 && matches[0].Text.StartsWith("共同关键词：预发布") &&
+                matches[1].Text.StartsWith("…") && matches[1].Text.Contains("共同关键词：生产") &&
+                matches.All(result => result.Text.EndsWith("上线检查 Release checklist")),
+                "matching lines distinguish identical headings and bring a late match into view");
+            matches[1].PerformClick();
+            Require(copied == production.Text, "search excerpts preserve the original clipboard payload");
+
+            Require(matches[1].Focus(), "focus the production entry before an external refresh");
+            Memo edited = production with { Text = "上线检查 Release checklist\r\n共同关键词：生产更新" };
+            panel.RefreshMemos([edited, preproduction]);
+            var selected = Descendants(panel).OfType<MemoPreview>().First();
+            Require(selected.Focused && selected.Text.StartsWith("共同关键词：生产更新"),
+                "an external refresh preserves focus on the same result even when it moves");
+            panel.RefreshMemos([preproduction]);
+            Require(input.Focused && input.Text == "共同关键词", "a vanishing result returns focus to the current query");
+        }
+
+        using (var panel = Open())
+        {
             var search = Descendants(panel).OfType<TextBox>().Single();
             var searchToggle = Descendants(panel).OfType<ActionButton>().Single(button => button.Icon == ActionIcon.Search);
             var actions = searchToggle.Parent!.Controls.OfType<ActionButton>().ToArray();
@@ -341,7 +417,7 @@ internal static class Program
             searchToggle.PerformClick();
             Require(search.Visible, "search icon reveals the input");
             search.Text = "隐藏关键词";
-            Require(Descendants(panel).OfType<MemoPreview>().Select(row => row.Text).SequenceEqual([text]), "search beyond preview");
+            Require(Descendants(panel).OfType<MemoPreview>().Single().Text.StartsWith("隐藏关键词"), "show the matching line beyond the preview");
             ClickRowAction(panel, "只读查看全文");
             var reader = Descendants(panel).OfType<RichTextBox>().Single();
             Require(reader.ReadOnly && Normalize(reader.Text) == Normalize(text), "read-only full text includes hidden line");
@@ -518,7 +594,9 @@ internal static class Program
             search.Text = "项目资料";
             Require(Descendants(panel).OfType<MemoPreview>().Single().Text == saved[0].Title, "desktop search includes the title");
             search.Text = "next line";
-            Require(Descendants(panel).OfType<MemoPreview>().Single().Text == saved[1].Title, "desktop search includes undisplayed content");
+            string matchingLine = Descendants(panel).OfType<MemoPreview>().Single().Text;
+            Require(matchingLine.StartsWith("# next line") && matchingLine.EndsWith(saved[1].Title!),
+                "desktop search shows the matching content alongside its title");
             Click(panel, "关闭搜索");
             ClickRowAction(panel, "编辑脚本", 1);
             Click(panel, "CMD");
@@ -651,6 +729,12 @@ internal static class Program
     }
 
     private static string Normalize(string value) => value.Replace("\r\n", "\n");
+
+    private static bool PressKey(Control control, Keys key)
+    {
+        var message = Message.Create(control.Handle, 0x0100, (nint)key, 0); // WM_KEYDOWN
+        return control.PreProcessMessage(ref message);
+    }
 
     private static void Require(bool condition, string label)
     {

@@ -17,8 +17,8 @@ internal sealed partial class DesktopPanel
 
     private int BuildNotes(int width, int limit)
     {
-        string query = search.Text.Trim();
-        Memo[] visible = view == View.Order || query.Length == 0
+        string query = view == View.Order ? string.Empty : search.Text.Trim();
+        Memo[] visible = query.Length == 0
             ? notes
             : notes.Where(note => note.Matches(query)).ToArray();
         if (visible.Length == 0)
@@ -39,12 +39,13 @@ internal sealed partial class DesktopPanel
 
         int toolsWidth = D(TypeLabelWidth) + D(view == View.Order ? 126 : 50);
         using Graphics graphics = CreateGraphics();
-        MemoPreview.ContentLayout[] layouts = MeasureRows(graphics, visible, width - toolsWidth);
+        string[] previews = visible.Select(note => SearchPreview(note, query)).ToArray();
+        MemoPreview.ContentLayout[] layouts = MeasureRows(width - toolsWidth);
         int total = layouts.Sum(RowHeight);
         if (total > limit)
         {
             width -= SystemInformation.VerticalScrollBarWidth;
-            layouts = MeasureRows(graphics, visible, width - toolsWidth);
+            layouts = MeasureRows(width - toolsWidth);
             total = layouts.Sum(RowHeight);
         }
 
@@ -52,7 +53,7 @@ internal sealed partial class DesktopPanel
         for (int i = 0; i < visible.Length; i++)
         {
             int height = RowHeight(layouts[i]);
-            Control row = BuildRow(visible[i], i, width, toolsWidth, height, layouts[i]);
+            Control row = BuildRow(visible[i], previews[i], i, width, toolsWidth, height, layouts[i]);
             row.Location = new Point(0, top);
             body.Controls.Add(row);
             rows.Add(visible[i].Id, row);
@@ -67,22 +68,46 @@ internal sealed partial class DesktopPanel
         }
 
         return visibleHeight;
+
+        MemoPreview.ContentLayout[] MeasureRows(int memoWidth) =>
+            visible.Select((note, index) => MeasureMemo(graphics, note, previews[index], memoWidth)).ToArray();
     }
 
-    private MemoPreview.ContentLayout[] MeasureRows(Graphics graphics, Memo[] visible, int memoWidth)
+    private static string SearchPreview(Memo note, string query)
     {
-        return visible.Select(note => MeasureMemo(graphics, note, memoWidth)).ToArray();
+        string preview = note.PreviewText();
+        if (query.Length == 0)
+            return preview;
+
+        string heading = preview.Split(['\r', '\n'], 2)[0].Trim();
+        using var lines = new StringReader(note.Text);
+        while (lines.ReadLine() is string line)
+        {
+            line = line.Trim();
+            int match = line.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+            if (match < 0)
+                continue;
+
+            int start = Math.Max(0, match - 12);
+            if (start > 0 && char.IsLowSurrogate(line[start]))
+                start--;
+            string excerpt = start == 0 ? line : "…" + line[start..];
+            if (line != heading)
+                return heading.Length == 0 ? excerpt : $"{excerpt}  ·  {heading}";
+            preview = excerpt;
+        }
+        return preview;
     }
 
-    private MemoPreview.ContentLayout MeasureMemo(Graphics graphics, Memo note, int memoWidth) =>
-        MemoPreview.Measure(graphics, note.PreviewText(), Math.Max(1, memoWidth - 2 * D(12)), D(3),
+    private MemoPreview.ContentLayout MeasureMemo(Graphics graphics, Memo note, string content, int memoWidth) =>
+        MemoPreview.Measure(graphics, content, Math.Max(1, memoWidth - 2 * D(12)), D(3),
             note.Emphasized ? boldMemoFont : memoFont, note.Emphasized ? boldReadingFont : readingFont);
 
     private int RowHeight(MemoPreview.ContentLayout layout) => Math.Max(D(46), layout.Height + D(20));
 
     private Font NoteFont(string text) => HasCjkText(text) ? readingFont : memoFont;
 
-    private Control BuildRow(Memo note, int index, int width, int toolsWidth, int contentHeight,
+    private Control BuildRow(Memo note, string content, int index, int width, int toolsWidth, int contentHeight,
         MemoPreview.ContentLayout layout)
     {
         var row = new Panel { Size = new Size(width, contentHeight), BackColor = Background, Tag = note };
@@ -98,7 +123,7 @@ internal sealed partial class DesktopPanel
             typeLabel.Cursor = Cursors.Hand;
             typeLabel.Click += (_, _) => ActivateEntry(note);
         }
-        var preview = new MemoPreview(note.PreviewText(), layout, D(12), ordering ? $"复制{note.Kind.Label()}" : note.ActionLabel());
+        var preview = new MemoPreview(content, layout, D(12), ordering ? $"复制{note.Kind.Label()}" : note.ActionLabel());
         preview.ApplyAppearance(note, layout);
         preview.SetBounds(0, 0, contentWidth, contentHeight - 1);
         preview.Click += (_, _) =>
@@ -166,9 +191,10 @@ internal sealed partial class DesktopPanel
             return;
         }
 
-        int spacing = D(2);
         const int buttonCount = 7;
-        int size = Math.Clamp((workArea.Height - (buttonCount - 1) * spacing) / buttonCount, D(24), D(MemoActionSize));
+        int gaps = buttonCount - 1;
+        int spacing = Math.Clamp((workArea.Height - buttonCount * D(24)) / gaps, 0, D(2));
+        int size = Math.Clamp((workArea.Height - gaps * spacing) / buttonCount, 1, D(MemoActionSize));
         int top = 0;
         if (choosingMemoColor)
         {
@@ -252,7 +278,7 @@ internal sealed partial class DesktopPanel
             row.Controls.OfType<MemoPreview>().FirstOrDefault() is MemoPreview preview)
         {
             using Graphics graphics = preview.CreateGraphics();
-            MemoPreview.ContentLayout layout = MeasureMemo(graphics, entry, preview.Width);
+            MemoPreview.ContentLayout layout = MeasureMemo(graphics, entry, preview.Text, preview.Width);
             if (RowHeight(layout) == row.Height)
             {
                 row.Tag = entry;
