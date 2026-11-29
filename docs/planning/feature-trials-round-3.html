@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>PlainDesk 第三轮试用方案</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #282c34;
+      --surface: #303641;
+      --text: #e4e8ef;
+      --muted: #b3bdcc;
+      --border: #4b5565;
+      --blue: #82c4f5;
+      --gold: #f3ae35;
+      --green: #8de1c5;
+      --rose: #f0a9b2;
+      --ink: #20252d;
+      font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+      line-height: 1.55;
+      background: var(--background);
+      color: var(--text);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; }
+    button, select, textarea { font: inherit; }
+    button { cursor: pointer; }
+    h1, h2, h3, p, dl, dd { margin: 0; }
+    a { color: var(--blue); text-underline-offset: .2em; }
+    :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+    [hidden] { display: none !important; }
+
+    .page {
+      max-width: 1200px;
+      margin: auto;
+      padding: clamp(24px, 5vw, 64px) clamp(16px, 4vw, 48px) 64px;
+    }
+
+    .prompt {
+      width: max-content;
+      display: flex;
+      margin-bottom: 18px;
+      color: var(--ink);
+      font-size: .875rem;
+      font-weight: 700;
+    }
+
+    .prompt-name {
+      z-index: 1;
+      padding: 5px 21px 5px 10px;
+      margin-right: -10px;
+      background: var(--blue);
+      clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%);
+      font-family: "Cascadia Mono", Consolas, monospace;
+    }
+
+    .prompt-mode {
+      padding: 5px 20px;
+      background: var(--gold);
+      clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%);
+    }
+
+    h1 { font-size: clamp(2rem, 5.8vw, 3.6rem); line-height: 1.15; }
+    h1 span { display: inline-block; }
+    .intro { max-width: 48ch; margin-top: 12px; color: var(--muted); }
+
+    .section-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 22px;
+      margin-top: 26px;
+      padding: 13px 0;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      font-size: .875rem;
+    }
+
+    .section-nav a { padding-block: 4px; text-decoration: none; }
+    .section-nav a:hover { text-decoration: underline; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(268px, 294px);
+      align-items: start;
+      gap: clamp(24px, 3vw, 40px);
+      margin-top: 30px;
+    }
+
+    .proposal-section + .proposal-section { margin-top: 33px; }
+    .proposal-section, .summary { scroll-margin-top: 16px; }
+    .section-title { margin-bottom: 8px; font-size: 1.25rem; }
+    .proposals { margin: 0; padding: 0; list-style: none; }
+
+    .proposal {
+      display: grid;
+      grid-template-columns: 2ch minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 12px;
+      padding: 15px 0;
+      border-top: 1px solid var(--border);
+    }
+
+    .proposal:last-child { border-bottom: 1px solid var(--border); }
+    .proposal-number {
+      align-self: start;
+      margin-top: 2px;
+      color: var(--muted);
+      font: .87rem/1.65 "Cascadia Mono", Consolas, monospace;
+    }
+
+    .proposal h3 { font-size: 1rem; }
+    .proposal-description { margin-top: 4px; color: var(--muted); font-size: .875rem; }
+    .trial-signal { margin-top: 5px; color: var(--blue); font-size: .8125rem; }
+
+    .decisions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      min-inline-size: 0;
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+
+    .choice { position: relative; }
+    .choice input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+    }
+
+    .choice span, .clear-choice {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 38px;
+      padding: 5px 8px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      font-size: .8125rem;
+      white-space: nowrap;
+    }
+
+    .choice span { cursor: pointer; color: var(--muted); }
+    .choice:hover span { border-color: var(--muted); color: var(--text); }
+    .choice input:focus-visible + span { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .choice input:checked + span { background: var(--choice-color); border-color: var(--choice-color); color: var(--ink); }
+    .choice-adopt { --choice-color: var(--green); }
+    .choice-later { --choice-color: var(--gold); }
+    .choice-skip { --choice-color: var(--rose); }
+    .clear-choice { background: transparent; color: var(--blue); border-color: transparent; }
+    .clear-choice:disabled { visibility: hidden; }
+    .clear-choice:hover { text-decoration: underline; }
+
+    .summary {
+      position: sticky;
+      top: 16px;
+      min-width: 0;
+      padding: 20px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface);
+    }
+
+    .summary h2 { font-size: 1.2rem; }
+    .progress-label { display: block; margin-top: 10px; color: var(--muted); font-size: .875rem; }
+    progress { display: block; width: 100%; height: 8px; margin: 9px 0 13px; accent-color: var(--blue); }
+    .tallies { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .tallies div { padding: 8px 0 9px; border-bottom: 1px solid var(--border); }
+    .tallies dt { color: var(--muted); font-size: .8125rem; }
+    .tallies dd { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+    #adopt-count { color: var(--green); }
+    #later-count { color: var(--gold); }
+    #skip-count { color: var(--rose); }
+
+    .notes-label { display: block; margin: 15px 0 6px; font-size: .875rem; }
+    select, textarea {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--background);
+      color: var(--text);
+      font-size: .875rem;
+    }
+
+    select { min-height: 38px; }
+    select:disabled { color: var(--muted); }
+    textarea { resize: vertical; }
+
+    .result-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 14px; }
+    .result-actions button {
+      min-height: 40px;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--background);
+      color: var(--text);
+      font-size: .875rem;
+    }
+
+    .result-actions button:hover { border-color: var(--blue); }
+    .result-actions .copy { background: var(--blue); border-color: var(--blue); color: var(--ink); font-weight: 700; }
+    .result-actions .copy:hover { background: #a5d5f8; }
+    details { margin-top: 12px; font-size: .875rem; }
+    summary { width: fit-content; cursor: pointer; color: var(--blue); }
+    details textarea { margin-top: 8px; }
+    .storage-note, .feedback { font-size: .8125rem; }
+    .storage-note { margin-top: 12px; color: var(--muted); }
+    .feedback { margin-top: 8px; color: var(--green); }
+    .feedback:empty { margin-top: 0; }
+
+    @media (max-width: 1020px) {
+      .proposal { grid-template-columns: 2ch minmax(0, 1fr); align-items: start; gap: 7px 12px; }
+      .decisions { grid-column: 2; }
+    }
+
+    @media (max-width: 720px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    @media (max-width: 720px), (max-height: 560px) {
+      .summary { position: static; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header>
+      <div class="prompt"><span class="prompt-name">PlainDesk</span><span class="prompt-mode">第三轮</span></div>
+      <h1><span>下一版先试什么？</span></h1>
+      <p class="intro">从 20 个原型方案里选出你愿意试用一周的。每个方案都给出一个继续投入的判断标准。</p>
+      <nav class="section-nav" aria-label="问卷导航">
+        <a href="#workflow">工作流</a>
+        <a href="#desktop">桌面场景</a>
+        <a href="#data">数据与协作</a>
+        <a href="#extensions">集成与扩展</a>
+        <a href="#results">查看结果</a>
+      </nav>
+    </header>
+
+    <div class="layout">
+      <form id="proposals" aria-label="试用方案"></form>
+
+      <aside class="summary" id="results" aria-labelledby="summary-title">
+        <h2 id="summary-title">我的选择</h2>
+        <label class="progress-label" id="progress-label" for="progress">已决定 0 / 20</label>
+        <progress id="progress" value="0" max="20"></progress>
+        <dl class="tallies">
+          <div><dt>想试</dt><dd id="adopt-count">0</dd></div>
+          <div><dt>暂缓</dt><dd id="later-count">0</dd></div>
+          <div><dt>不考虑</dt><dd id="skip-count">0</dd></div>
+        </dl>
+
+        <label class="notes-label" for="first-trial">最想先试（选填）</label>
+        <select id="first-trial" disabled><option value="">从「想试」里选一项</option></select>
+        <label class="notes-label" for="notes">补充说明（选填）</label>
+        <textarea id="notes" rows="3" placeholder="可写下你想试用的实际场景"></textarea>
+
+        <div class="result-actions">
+          <button class="copy" id="copy" type="button">复制结果</button>
+          <button id="download" type="button">下载 TXT</button>
+        </div>
+        <details id="result-details">
+          <summary>查看结果文本</summary>
+          <textarea id="result-text" rows="7" readonly aria-label="结果文本"></textarea>
+        </details>
+        <p class="feedback" id="feedback" role="status"></p>
+        <p class="storage-note" id="storage-note">填写结果会保存在当前浏览器。</p>
+      </aside>
+    </div>
+    <noscript>请启用 JavaScript，以便填写和导出问卷。</noscript>
+  </main>
+
+  <template id="proposal-template">
+    <li class="proposal">
+      <span class="proposal-number" aria-hidden="true"></span>
+      <div>
+        <h3></h3>
+        <p class="proposal-description"></p>
+        <p class="trial-signal"></p>
+      </div>
+      <fieldset class="decisions">
+        <label class="choice choice-adopt"><input type="radio" value="adopt"><span>想试</span></label>
+        <label class="choice choice-later"><input type="radio" value="later"><span>暂缓</span></label>
+        <label class="choice choice-skip"><input type="radio" value="skip"><span>不考虑</span></label>
+        <button class="clear-choice" type="button" disabled>清除</button>
+      </fieldset>
+    </li>
+  </template>
+
+  <script>
+    const sections = [
+      { id: 'workflow', title: '工作流', items: [
+        [1, '跨天接续的项目工作台', '挑一个真实项目，用独立视图放进度、下一步和常用资料。收工前留一句接续说明。', '隔天切回项目时，看一眼就知道从哪继续。'],
+        [2, '跨应用速记收件箱', '从浏览器或编辑器唤出速记，先收集新想法、待查问题和链接，统一抽时间整理。', '一周内能随手记下至少五条，并顺利把它们分到各自去处。'],
+        [3, '可复用的命令手册', '把一组真正常用的命令做成带占位符的模板。在浮窗填入路径或环境，预览后复制。', '在两个不同项目里复用同一模板时，无需再手改命令。'],
+        [4, '今日行动与收尾', '早上从待办挑三项放到桌面。收工时记下完成项和阻塞，把未完成的事项带到次日。', '连续几个工作日都能在同一处开工、收尾。'],
+        [5, '双屏研究台', '用副屏常驻当前的资料摘录和参考链接，主屏记录问题与结论。试着完整做完一次调查或选型。', '能从结论回到原始资料，即使中途离开也能接上。']
+      ] },
+      { id: 'desktop', title: '桌面场景', items: [
+        [6, '一个搜索框找备忘和入口', '把浮窗里的备忘搜索与启动器合到同一个结果列表，清楚标明每条结果会复制正文还是打开目标。', '盲试常用的十个查询，能够直接找到目标并选对动作。'],
+        [7, '一次只看一个目标的专注桌面', '任选一件要集中做的事。专注时只显示该任务和相关资料，结束后回到日常桌面。', '在几次专注时段里，都能从桌面快速找回当前目标。'],
+        [8, '适合投屏的公开桌面', '为演示准备一套公开备忘和入口。进入演示状态后，桌面区域、浮窗和搜索都只使用公开内容。', '演示前无需逐条藏内容，用测试资料验证私密项不会出现在共享画面里。'],
+        [9, '会议工作台', '会前放议题和参考资料，会中记录决定，会后把行动项带到日常桌面。先选一个固定例会试用。', '散会时能直接整理出决定和行动项，省去翻找零散记录。'],
+        [10, '工作与个人桌面切换', '为工作和个人用途各存一套文字区域与入口。先手动切换，确认有规律后再尝试按时间切换。', '上下班切换时，常用内容和布局都能跟着场景一起恢复。']
+      ] },
+      { id: 'data', title: '数据与协作', items: [
+        [11, '直接使用已有笔记目录', '选一个已经用编辑器或 Git 管理的 TXT 或 Markdown 目录，让 PlainDesk 从同一批文件显示、搜索和编辑。', '在两边轮流编辑和改名后，桌面看到的内容仍与原目录一致。'],
+        [12, '两台电脑共用文字桌面', '选一批备忘在台式机和笔记本之间同步。分别试正常编辑、断网续写和两边同时修改。', '换电脑后能继续工作，冲突时两份正文都能找回。'],
+        [13, '小组共享参考板', '让少数维护者更新共享手册和常用链接，其他成员在自己的桌面只读查看。', '资料更新一次后，多台电脑能看到最新版，私人备忘留在个人空间。'],
+        [14, '可追溯的文本历史', '为重要备忘保留改动记录，让长文、命令和操作手册可以回看差异，并恢复指定版本。', '发现误改时，能找出具体变动并恢复旧内容。'],
+        [15, '桌面快照传阅', '挑选本周要分享的几个文字区域，预览后导成一个可独立打开的只读 HTML 文件。', '接收方无需安装 PlainDesk 就能阅读，同时看到的内容与预览一致。']
+      ] },
+      { id: 'extensions', title: '集成与扩展', items: [
+        [16, '实时工程状态屏', '把一个现有的构建或备份结果接进文字区域，显示最近一次结果和更新时间。数据来源中断时显示当前状态。', '看桌面就知道上一次是否成功，以及信息有多新。'],
+        [17, '接入已有日历或任务库', '只选一个你在用的数据源，把当天日程或待办放进桌面，打开条目可回到原工具处理。', '一天内多次从桌面看到新事项，无需在两处录入同一条。'],
+        [18, '可重复运行的本地流程', '选一个每周重复的小流程，例如先生成本地周报再打开输出。保存为可预览步骤、手动触发的入口。', '重复运行时能从桌面看清做到哪一步、产物在哪。'],
+        [19, '可分享的工作台套件', '把一套布局、文字区域和入口定义打成可安装的模板。先试一套研究桌面或开发桌面。', '在另一个配置中装好即可试用，需要时能独立移除。'],
+        [20, '本地智能检索与回顾', '在自己选定的一小批文本里，用自然语言查找旧记录，或生成带原文出处的一周回顾。', '挑几个真实问题验证，答案能点回对应的原文。']
+      ] }
+    ];
+
+    const decisions = new Map([['adopt', '想试'], ['later', '暂缓'], ['skip', '不考虑']]);
+    const items = sections.flatMap(section => section.items);
+    const storageKey = 'plaindesk-feature-trials-round-3';
+    const choices = new Map();
+    const form = document.querySelector('#proposals');
+    const template = document.querySelector('#proposal-template');
+    const firstTrialSelect = document.querySelector('#first-trial');
+    let firstTrial = '';
+    const notes = document.querySelector('#notes');
+    const progress = document.querySelector('#progress');
+    const progressLabel = document.querySelector('#progress-label');
+    const resultDetails = document.querySelector('#result-details');
+    const resultText = document.querySelector('#result-text');
+    const feedback = document.querySelector('#feedback');
+    const storageNote = document.querySelector('#storage-note');
+
+    function restore() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(storageKey));
+        for (const [id] of items) {
+          const decision = saved?.choices?.[id];
+          if (decisions.has(decision)) choices.set(id, decision);
+        }
+        const savedPriority = Number(saved?.firstTrial);
+        if (choices.get(savedPriority) === 'adopt') firstTrial = String(savedPriority);
+        if (typeof saved?.notes === 'string') notes.value = saved.notes;
+      } catch {
+        storageNote.textContent = '无法读取本地填写记录。可复制或下载结果。';
+      }
+    }
+
+    function save() {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({ choices: Object.fromEntries(choices), firstTrial, notes: notes.value }));
+        storageNote.textContent = '填写结果会保存在当前浏览器。';
+      } catch {
+        storageNote.textContent = '当前浏览器无法保存，请在关闭页面前复制或下载结果。';
+      }
+    }
+
+    function formatResults() {
+      const lines = [`PlainDesk 第三轮试用选择（已决定 ${choices.size}/${items.length}）`];
+      const priority = items.find(([id]) => String(id) === firstTrial);
+      if (priority) lines.push('', '最想先试', `${priority[0]}. ${priority[1]}`);
+      for (const [decision, label] of [...decisions, [undefined, '待决定']]) {
+        const matching = items.filter(([id]) => choices.get(id) === decision);
+        lines.push('', `${label}（${matching.length} 项）`);
+        for (const [id, title] of matching) lines.push(`${id}. ${title}`);
+      }
+      if (notes.value.trim()) lines.push('', '补充说明', notes.value.trim());
+      return lines.join('\n');
+    }
+
+    function updateSummary() {
+      progress.value = choices.size;
+      progressLabel.textContent = `已决定 ${choices.size} / ${items.length}`;
+      const counts = { adopt: 0, later: 0, skip: 0 };
+      for (const value of choices.values()) counts[value] += 1;
+      for (const [value, count] of Object.entries(counts)) {
+        document.querySelector(`#${value}-count`).textContent = count;
+      }
+      resultText.value = formatResults();
+      feedback.textContent = '';
+    }
+
+    function updateFirstTrialOptions() {
+      const preferredItems = items.filter(([id]) => choices.get(id) === 'adopt');
+      const options = preferredItems.map(([id, title]) => new Option(`${id}. ${title}`, id));
+      firstTrialSelect.replaceChildren(new Option('从「想试」里选一项', ''), ...options);
+      firstTrialSelect.disabled = options.length === 0;
+      firstTrialSelect.value = firstTrial;
+    }
+
+    function updateDecision(id, decision, clearButton) {
+      if (decision) choices.set(id, decision);
+      else choices.delete(id);
+      if (String(id) === firstTrial && decision !== 'adopt') firstTrial = '';
+      clearButton.disabled = !decision;
+      updateFirstTrialOptions();
+      save();
+      updateSummary();
+    }
+
+    function buildProposal([id, title, description, signal]) {
+      const proposal = template.content.cloneNode(true);
+      proposal.querySelector('.proposal-number').textContent = String(id).padStart(2, '0');
+      const heading = proposal.querySelector('h3');
+      heading.id = `proposal-${id}`;
+      heading.textContent = title;
+      const detail = proposal.querySelector('.proposal-description');
+      detail.id = `description-${id}`;
+      detail.textContent = description;
+      const trialSignal = proposal.querySelector('.trial-signal');
+      trialSignal.id = `signal-${id}`;
+      trialSignal.textContent = signal;
+      const fieldset = proposal.querySelector('fieldset');
+      fieldset.setAttribute('aria-labelledby', heading.id);
+      fieldset.setAttribute('aria-describedby', `${detail.id} ${trialSignal.id}`);
+      const radios = [...fieldset.querySelectorAll('input')];
+      const clearButton = fieldset.querySelector('button');
+      clearButton.setAttribute('aria-label', `清除「${title}」的选择`);
+      clearButton.disabled = !choices.has(id);
+      for (const radio of radios) {
+        radio.name = `proposal-${id}`;
+        radio.checked = choices.get(id) === radio.value;
+        radio.addEventListener('change', () => updateDecision(id, radio.value, clearButton));
+      }
+      clearButton.addEventListener('click', () => {
+        const selected = radios.find(radio => radio.checked);
+        if (selected) selected.checked = false;
+        radios[0].focus();
+        updateDecision(id, undefined, clearButton);
+      });
+      return proposal;
+    }
+
+    function buildSection({ id, title, items }) {
+      const section = document.createElement('section');
+      section.className = 'proposal-section';
+      section.id = id;
+      const heading = document.createElement('h2');
+      heading.className = 'section-title';
+      heading.textContent = title;
+      const list = document.createElement('ol');
+      list.className = 'proposals';
+      list.start = items[0][0];
+      for (const item of items) list.append(buildProposal(item));
+      section.append(heading, list);
+      return section;
+    }
+
+    restore();
+    progress.max = items.length;
+    form.append(...sections.map(buildSection));
+    updateFirstTrialOptions();
+    updateSummary();
+
+    firstTrialSelect.addEventListener('change', () => {
+      firstTrial = firstTrialSelect.value;
+      save();
+      updateSummary();
+    });
+
+    notes.addEventListener('input', () => {
+      save();
+      updateSummary();
+    });
+
+    document.querySelector('#copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(formatResults());
+        feedback.textContent = '已复制，可以粘贴回对话。';
+      } catch {
+        resultDetails.open = true;
+        resultText.focus();
+        resultText.select();
+        feedback.textContent = '结果已选中，请按 Ctrl+C 手动复制。';
+      }
+    });
+
+    document.querySelector('#download').addEventListener('click', () => {
+      const blob = new Blob([formatResults()], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'PlainDesk-第三轮试用选择.txt';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+  </script>
+</body>
+</html>
