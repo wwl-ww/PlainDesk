@@ -149,7 +149,7 @@ internal sealed partial class DesktopPanel
         }
     }
 
-    private static void WriteClipboard(string text)
+    internal static void WriteClipboard(string text)
     {
         var data = new DataObject();
         data.SetData(DataFormats.UnicodeText, false, text);

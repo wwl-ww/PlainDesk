@@ -23,6 +23,16 @@ internal sealed record DisplayTarget(Screen Screen, string Id, string Label)
         ?? displays.FirstOrDefault(item => item.Screen.Primary)
         ?? displays.FirstOrDefault();
 
+    internal static (DisplayTarget? Main, DisplayTarget? Reference) Assign(DisplayTarget[] displays,
+        DesktopPreferences preferences)
+    {
+        DisplayTarget? main = Select(displays, preferences.DisplayId);
+        DisplayTarget? reference = displays.FirstOrDefault(display =>
+            string.Equals(display.Id, preferences.ReferenceDisplayId, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(display.Screen.DeviceName, main?.Screen.DeviceName, StringComparison.OrdinalIgnoreCase));
+        return (main, reference);
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool EnumDisplayDevices(string adapter, uint index, ref DisplayDevice device, uint flags);

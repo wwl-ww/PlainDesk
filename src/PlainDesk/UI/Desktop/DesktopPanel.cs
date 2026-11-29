@@ -46,6 +46,7 @@ internal sealed partial class DesktopPanel : Form
     private MemoEditor? editor;
     private ActionButton? primaryAction;
     private Rectangle workArea;
+    private bool referenceOnOtherDisplay;
     private int dpi = 96;
 
     public DesktopPanel(Memo[] notes, Func<Memo[], Memo[]> save, MemoDraft? recoveredDraft, Action<MemoDraft?> saveDraft,
@@ -130,6 +131,15 @@ internal sealed partial class DesktopPanel : Form
 
     public bool IsEditing => view is View.Editor or View.Reader;
 
+    public void SetReferenceOnOtherDisplay(bool attached)
+    {
+        if (referenceOnOtherDisplay == attached)
+            return;
+        referenceOnOtherDisplay = attached;
+        if (!workArea.IsEmpty)
+            Render(preserveScroll: true);
+    }
+
     public void RefreshMemos(Memo[] updated)
     {
         notes = updated;
@@ -182,9 +192,12 @@ internal sealed partial class DesktopPanel : Form
         body.AutoScrollMinSize = Size.Empty;
         body.Padding = Padding.Empty;
 
-        WorkspaceLayout arrangement = WorkspaceLayout.Arrange(workArea, dpi, preferences);
+        var placement = referenceOnOtherDisplay ? ReferencePlacement.Hidden
+            : preferences.ReferenceDisplayId is not null && preferences.Reference == ReferencePlacement.Hidden
+                ? ReferencePlacement.Right : preferences.Reference;
+        WorkspaceLayout arrangement = WorkspaceLayout.Arrange(workArea, dpi, preferences with { Reference = placement });
         reference.Visible = !arrangement.Reference.IsEmpty;
-        if (reference.Visible || !arrangement.Reference.IsEmpty)
+        if (!arrangement.Reference.IsEmpty)
         {
             reference.Bounds = arrangement.Reference;
             reference.ShowMemos(notes, preferences.Favorites);
