@@ -8,7 +8,9 @@ internal sealed class ReferenceRegion : UserControl
     private readonly ListBox items = new();
     private readonly Label title = new();
     private readonly Label status = new();
+    private readonly FlowLayoutPanel extensionArea = new();
     private readonly System.Windows.Forms.Timer feedback = new() { Interval = 1600 };
+    private ExtensionManifest[] extensions = [];
     private sealed record Entry(Memo Memo)
     {
         public override string ToString() => Memo.Text.Split(['\r', '\n'], 2)[0];
@@ -52,7 +54,46 @@ internal sealed class ReferenceRegion : UserControl
             feedback.Stop();
             ResetFeedback();
         };
-        Controls.AddRange([items, status, title]);
+        extensionArea.Dock = DockStyle.Bottom;
+        extensionArea.FlowDirection = FlowDirection.TopDown;
+        extensionArea.WrapContents = false;
+        extensionArea.AutoScroll = true;
+        extensionArea.Visible = false;
+        extensionArea.AccessibleName = "扩展文字区域";
+        Resize += (_, _) => ArrangeExtensions();
+        Controls.AddRange([items, extensionArea, status, title]);
+    }
+
+    public void ShowExtensions(ExtensionManifest[] active)
+    {
+        if (extensions.SequenceEqual(active))
+            return;
+
+        extensions = active;
+        extensionArea.SuspendLayout();
+        while (extensionArea.Controls.Count > 0)
+            extensionArea.Controls[0].Dispose();
+        foreach (ExtensionManifest extension in active)
+        {
+            var region = new Panel { Height = 120, Margin = new Padding(0, 6, 0, 8) };
+            var heading = new Label { Text = extension.Title, Dock = DockStyle.Top, Height = 26, ForeColor = DesktopTheme.Accent };
+            var content = new TextBox { Text = extension.Text.ReplaceLineEndings("\r\n"),
+                ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
+                BorderStyle = BorderStyle.None, BackColor = DesktopTheme.Background, ForeColor = DesktopTheme.Text,
+                AccessibleName = extension.Title };
+            region.Controls.AddRange([content, heading]);
+            extensionArea.Controls.Add(region);
+        }
+        extensionArea.Visible = active.Length != 0;
+        ArrangeExtensions();
+        extensionArea.ResumeLayout();
+    }
+
+    private void ArrangeExtensions()
+    {
+        extensionArea.Height = Math.Min(extensions.Length * 134, Math.Max(0, ClientSize.Height / 2));
+        foreach (Control region in extensionArea.Controls)
+            region.Width = Math.Max(1, ClientSize.Width - Padding.Horizontal - SystemInformation.VerticalScrollBarWidth);
     }
 
     public void ShowMemos(IEnumerable<Memo> notes, Guid[]? favorites)

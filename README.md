@@ -13,6 +13,7 @@ PlainDesk 是一个铺满所选 Windows 显示器的纯文本备忘桌面。首�
 7. 两屏时可在「桌面设置」指定资料屏，常用区会在该屏单独显示。资料屏断开后，常用区回到当前桌面，重连后恢复分工。
 8. 在任意应用中按 `Ctrl+Alt+K`，搜索备忘后按 Enter 复制并返回原窗口。也可以从托盘打开浮动备忘。
 9. 在浮窗用「管理启动项」添加应用、文件夹或网址。按 F2 切换到文字启动器，搜索后按 Enter 打开。
+10. 从托盘打开「扩展管理」，安装[资料卡示例扩展](samples/extensions/reference-card.json)。可用扩展会作为只读文字区域显示，可在同一入口启用、停用或卸载。
 
 备忘正文保存在 `%LOCALAPPDATA%\PlainDesk\notes` 下的 UTF-8 TXT 文件中，可以用记事本或 Git 管理。稳定 ID 和顺序记在 `notes.index.json`。首次使用会从旧的 `notes.json` 迁移。编辑期间出现外部修改时，保存会保留两份正文。未保存的编辑保存在 `draft.json`，上一份文本备份保存在 `notes.text.backup.json`。
 
@@ -32,6 +33,7 @@ PlainDesk 是一个铺满所选 Windows 显示器的纯文本备忘桌面。首�
 
 - [第一轮功能规格](docs/next-release.md)
 - [第二轮方向与制作顺序](docs/planning/round-2-roadmap.md)
+- [本地文字扩展格式](docs/extensions.md)
 
 ## 从源码构建
 

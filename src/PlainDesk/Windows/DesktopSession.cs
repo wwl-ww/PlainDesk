@@ -6,6 +6,7 @@ internal sealed class DesktopSession : ApplicationContext
 {
     private readonly NoteStore store;
     private readonly TextMemoStore library;
+    private readonly ExtensionCatalog extensionCatalog;
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu;
     private readonly System.Windows.Forms.Timer reconnect = new() { Interval = 1200 };
@@ -14,6 +15,7 @@ internal sealed class DesktopSession : ApplicationContext
     private QuickMemoPanel? quickPanel;
     private readonly MemoHotKey memoHotKey;
     private Memo[] notes;
+    private ExtensionManifest[] extensions;
     private DesktopPreferences preferences;
     private Rectangle lastDisplayArea;
     private Rectangle lastWorkArea;
@@ -24,11 +26,14 @@ internal sealed class DesktopSession : ApplicationContext
         this.store = store;
         this.library = library;
         this.notes = notes;
+        extensionCatalog = new ExtensionCatalog(store.DataDirectory);
+        extensions = extensionCatalog.Read().Active;
         preferences = store.ReadPreferences();
 
         menu = new ContextMenuStrip();
         menu.Items.Add("转到桌面", null, (_, _) => ShowDesktop());
         menu.Items.Add("桌面设置", null, (_, _) => OpenPreferences());
+        menu.Items.Add("扩展管理", null, (_, _) => OpenExtensions());
         var startup = new ToolStripMenuItem("登录 Windows 时启动");
         menu.Opening += (_, _) => ReadStartup(startup);
         startup.Click += (_, _) => SetStartup(startup);
@@ -59,6 +64,17 @@ internal sealed class DesktopSession : ApplicationContext
             UpdateDesktop();
         };
         reconnect.Start();
+    }
+
+    private void OpenExtensions()
+    {
+        using var manager = new ExtensionManager(extensionCatalog, active =>
+        {
+            extensions = active;
+            panel?.SyncExtensions(active);
+            UpdateDesktop();
+        });
+        manager.ShowDialog();
     }
 
     private void ToggleQuickPanel()
@@ -99,6 +115,7 @@ internal sealed class DesktopSession : ApplicationContext
         {
             panel?.Dispose();
             panel = new DesktopPanel(notes, Save, store.ReadDraft(), store.SaveDraft, preferences, SavePreferences);
+            panel.SyncExtensions(extensions);
         }
 
         bool attaching = WindowsDesktop.GetParent(panel.Handle) != host;
@@ -139,7 +156,7 @@ internal sealed class DesktopSession : ApplicationContext
             referenceDesktop?.Dispose();
             referenceDesktop = new ReferenceDesktop();
         }
-        return referenceDesktop.UpdateScreen(host, screen, preferences, notes);
+        return referenceDesktop.UpdateScreen(host, screen, preferences, notes, extensions);
     }
 
     private Memo[] Save(Memo[] updated)

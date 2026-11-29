@@ -20,6 +20,8 @@ internal sealed class NoteStore : IDisposable
             FileAccess.Write, FileShare.None);
     }
 
+    public string DataDirectory => directory;
+
     public Memo[] Read(Func<bool> approveRestore)
     {
         try

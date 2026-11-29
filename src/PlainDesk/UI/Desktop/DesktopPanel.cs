@@ -47,6 +47,7 @@ internal sealed partial class DesktopPanel : Form
     private ActionButton? primaryAction;
     private Rectangle workArea;
     private bool referenceOnOtherDisplay;
+    private ExtensionManifest[] extensions = [];
     private int dpi = 96;
 
     public DesktopPanel(Memo[] notes, Func<Memo[], Memo[]> save, MemoDraft? recoveredDraft, Action<MemoDraft?> saveDraft,
@@ -131,6 +132,15 @@ internal sealed partial class DesktopPanel : Form
 
     public bool IsEditing => view is View.Editor or View.Reader;
 
+    public void SyncExtensions(ExtensionManifest[] active)
+    {
+        if (extensions.SequenceEqual(active))
+            return;
+        extensions = active;
+        if (!workArea.IsEmpty)
+            Render(preserveScroll: true);
+    }
+
     public void SetReferenceOnOtherDisplay(bool attached)
     {
         if (referenceOnOtherDisplay == attached)
@@ -193,7 +203,7 @@ internal sealed partial class DesktopPanel : Form
         body.Padding = Padding.Empty;
 
         var placement = referenceOnOtherDisplay ? ReferencePlacement.Hidden
-            : preferences.ReferenceDisplayId is not null && preferences.Reference == ReferencePlacement.Hidden
+            : (preferences.ReferenceDisplayId is not null || extensions.Length != 0) && preferences.Reference == ReferencePlacement.Hidden
                 ? ReferencePlacement.Right : preferences.Reference;
         WorkspaceLayout arrangement = WorkspaceLayout.Arrange(workArea, dpi, preferences with { Reference = placement });
         reference.Visible = !arrangement.Reference.IsEmpty;
@@ -201,6 +211,7 @@ internal sealed partial class DesktopPanel : Form
         {
             reference.Bounds = arrangement.Reference;
             reference.ShowMemos(notes, preferences.Favorites);
+            reference.ShowExtensions(extensions);
         }
         int width = arrangement.Notes.Width;
         int left = arrangement.Notes.Left;

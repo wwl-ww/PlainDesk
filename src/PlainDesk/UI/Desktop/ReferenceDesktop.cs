@@ -21,7 +21,7 @@ internal sealed class ReferenceDesktop : Form
 
     protected override bool ShowWithoutActivation => true;
 
-    public bool UpdateScreen(nint host, Screen screen, DesktopPreferences preferences, Memo[] notes)
+    public bool UpdateScreen(nint host, Screen screen, DesktopPreferences preferences, Memo[] notes, ExtensionManifest[] extensions)
     {
         bool attaching = WindowsDesktop.GetParent(Handle) != host;
         if ((attaching || !Visible) && !WindowsDesktop.Attach(Handle, host))
@@ -46,6 +46,7 @@ internal sealed class ReferenceDesktop : Form
         if (region.Bounds != area)
             region.Bounds = area;
         region.ShowMemos(notes, preferences.Favorites);
+        region.ShowExtensions(extensions);
         return true;
     }
 
