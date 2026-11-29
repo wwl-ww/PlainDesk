@@ -78,6 +78,11 @@ internal sealed partial class DesktopPanel
         var preview = new MemoPreview(note.Text, layout, D(12));
         preview.SetBounds(0, 0, Math.Max(1, width - toolsWidth), height - 1);
         preview.Click += (_, _) => Copy(note);
+        bool favorite = preferences.Favorites?.Contains(note.Id) == true;
+        var context = new ContextMenuStrip();
+        context.Items.Add(favorite ? "从常用移除" : "加入常用备忘", null, (_, _) => ToggleFavorite(note.Id));
+        preview.ContextMenuStrip = context;
+        preview.Disposed += (_, _) => context.Dispose();
         row.Controls.Add(preview);
 
         if (view == View.Order)
@@ -169,5 +174,24 @@ internal sealed partial class DesktopPanel
     {
         label.ForeColor = copySucceeded ? Success : Warning;
         label.Text = copySucceeded ? "已复制" : "复制失败";
+    }
+
+    private void ToggleFavorite(Guid id)
+    {
+        Guid[] favorites = preferences.Favorites ?? [];
+        DesktopPreferences updated = preferences with
+        {
+            Favorites = favorites.Contains(id) ? favorites.Where(favorite => favorite != id).ToArray() : [.. favorites, id]
+        };
+        try
+        {
+            savePreferences(updated);
+            preferences = updated;
+            Render(preserveScroll: true, revealId: id);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            SetStatus("无法保存常用备忘设置。");
+        }
     }
 }

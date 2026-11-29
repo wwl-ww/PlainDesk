@@ -15,7 +15,21 @@ internal static class Program
         using var textStorage = new TemporaryDirectory(Directory.CreateTempSubdirectory("PlainDesk-check-text-").FullName);
         CheckTextStore(textStorage.Path);
         CheckDesktop();
+        CheckArrangement();
         CheckPanel(args.FirstOrDefault());
+    }
+
+    private static void CheckArrangement()
+    {
+        var preferences = new DesktopPreferences(Reference: ReferencePlacement.Right, ReferenceWidth: 300);
+        var work = new Rectangle(0, 0, 1440, 900);
+        WorkspaceLayout right = WorkspaceLayout.Arrange(work, 96, preferences);
+        WorkspaceLayout left = WorkspaceLayout.Arrange(work, 96, preferences with { Reference = ReferencePlacement.Left, ReferenceWidth = 380 });
+        Require(right.Reference.Left > right.Notes.Right && right.Reference.Width == 300, "compose a reference region on the right");
+        Require(left.Notes.Left > left.Reference.Right && left.Reference.Width == 380, "place and resize the reference region on the left");
+        var narrow = WorkspaceLayout.Arrange(new Rectangle(0, 0, 500, 800), 96, preferences);
+        Require(narrow.Reference.Top > narrow.Notes.Bottom && narrow.Reference.Width == narrow.Notes.Width, "stack the regions on narrow displays");
+        Console.WriteLine("PASS composable desktop placement, width and narrow-screen layout");
     }
 
     private static void CheckTextStore(string root)
@@ -156,6 +170,13 @@ internal static class Program
             Click(panel, "返回");
             search.Clear();
             Require(Descendants(panel).OfType<MemoPreview>().Select(row => row.Text).SequenceEqual(records.Select(memo => memo.Text)), "clearing search restores manual order");
+            preferences = preferences with { Reference = ReferencePlacement.Right };
+            panel.ApplyPreferences(preferences);
+            var rowToFavorite = Descendants(panel).OfType<MemoPreview>().ElementAt(1);
+            rowToFavorite.ContextMenuStrip!.Items[0].PerformClick();
+            var favoriteList = Descendants(panel).OfType<ListBox>().Single();
+            Require(favoriteList.Items.Count == 1 && preferences.Favorites?.Single() == records[1].Id,
+                "pin a note into the visible reference region");
             var previews = Descendants(panel).OfType<MemoPreview>().ToArray();
             previews[0].PerformClick();
             previews[1].PerformClick();
@@ -204,8 +225,9 @@ internal static class Program
             Require(saved.Count(memo => memo.Id == records[1].Id && memo.Text == text) == 1, "duplicate leaves original intact");
             Require(saved.Length == 4 && saved[^1].Text.EndsWith("  继续编辑  ", StringComparison.Ordinal) && pending is null, "save new independent record and clear draft");
 
+            panel.ApplyPreferences(preferences with { Reference = ReferencePlacement.Hidden });
             var before = Descendants(panel).OfType<MemoPreview>().First().Width;
-            panel.ApplyPreferences(preferences with { TextSize = 160, ListWidth = 520 });
+            panel.ApplyPreferences(preferences with { TextSize = 160, ListWidth = 520, Reference = ReferencePlacement.Hidden });
             Require(Descendants(panel).OfType<MemoPreview>().First().Width < before, "list width updates immediately");
             Click(panel, "编辑", 1);
             Descendants(panel).OfType<RichTextBox>().Single().AppendText("取消内容");

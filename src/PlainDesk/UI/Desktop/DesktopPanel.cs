@@ -27,6 +27,7 @@ internal sealed partial class DesktopPanel : Form
     private readonly Panel toolbar = new();
     private readonly Label searchLabel = new();
     private readonly TextBox search = new();
+    private readonly ReferenceRegion reference;
     private readonly Dictionary<Guid, Control> rows = new();
     private readonly Dictionary<Guid, Label> copyLabels = new();
     private readonly Func<Memo[], Memo[]> save;
@@ -55,6 +56,7 @@ internal sealed partial class DesktopPanel : Form
         this.saveDraft = saveDraft;
         this.savePreferences = savePreferences;
         this.writeClipboard = writeClipboard ?? WriteClipboard;
+        reference = new ReferenceRegion(this.writeClipboard) { Visible = false };
         this.preferences = preferences;
         memoFont = CreateMonoFont(preferences.TextSize / 10f);
         readingFont = new Font("Microsoft YaHei UI", preferences.TextSize / 10f);
@@ -101,7 +103,7 @@ internal sealed partial class DesktopPanel : Form
         searchLabel.Text = "搜索";
         searchLabel.ForeColor = Muted;
         searchLabel.TextAlign = ContentAlignment.MiddleLeft;
-        Controls.AddRange([header, rule, searchLabel, search, toolbar, body, status]);
+        Controls.AddRange([header, rule, searchLabel, search, toolbar, body, status, reference]);
         body.Paint += PaintEditorSurface;
         statusTimer.Tick += (_, _) =>
         {
@@ -180,10 +182,16 @@ internal sealed partial class DesktopPanel : Form
         body.AutoScrollMinSize = Size.Empty;
         body.Padding = Padding.Empty;
 
-        int inset = Math.Clamp(workArea.Width / 24, D(20), D(44));
-        int width = Math.Max(1, Math.Min(D(preferences.ListWidth), workArea.Width - 2 * inset));
-        int left = workArea.Left + inset;
-        int headerTop = workArea.Top + inset;
+        WorkspaceLayout arrangement = WorkspaceLayout.Arrange(workArea, dpi, preferences);
+        reference.Visible = !arrangement.Reference.IsEmpty;
+        if (reference.Visible || !arrangement.Reference.IsEmpty)
+        {
+            reference.Bounds = arrangement.Reference;
+            reference.ShowMemos(notes, preferences.Favorites);
+        }
+        int width = arrangement.Notes.Width;
+        int left = arrangement.Notes.Left;
+        int headerTop = arrangement.Notes.Top;
         int headerHeight = D(48);
         int bodyTop = headerTop + headerHeight + D(14);
         search.Visible = view == View.Notes;
@@ -206,7 +214,7 @@ internal sealed partial class DesktopPanel : Form
             BuildEditorToolbar(width);
             bodyTop += D(69);
         }
-        int bodyLimit = Math.Max(D(38), workArea.Bottom - bodyTop - D(73));
+        int bodyLimit = Math.Max(D(38), arrangement.Notes.Bottom - bodyTop - D(29));
         bool statusInHeader = view != View.Editor && width >= D(650);
         int statusLeft = width - D(HeaderActionsWidth + HeaderStatusWidth + 12);
 

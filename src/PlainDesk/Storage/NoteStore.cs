@@ -112,7 +112,9 @@ internal sealed class NoteStore : IDisposable
         {
             TextSize = Math.Clamp(preferences.TextSize, 90, 180),
             ListWidth = Math.Clamp(preferences.ListWidth, 420, 1200),
-            TabWidth = Math.Clamp(preferences.TabWidth, 2, 8)
+            TabWidth = Math.Clamp(preferences.TabWidth, 2, 8),
+            Reference = Enum.IsDefined(preferences.Reference) ? preferences.Reference : ReferencePlacement.Hidden,
+            ReferenceWidth = Math.Clamp(preferences.ReferenceWidth, 220, 520)
         };
     }
 
