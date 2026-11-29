@@ -10,9 +10,9 @@ internal sealed class DesktopPanel : Form
     private enum View { Notes, Editor, Order }
 
     private readonly Font headingFont = CreateMonoFont(14f, FontStyle.Bold);
-    private readonly Font interfaceFont = new("Microsoft YaHei UI", 9f);
-    private readonly Font memoFont = CreateMonoFont(10.5f);
-    private readonly Font readingFont = new("Microsoft YaHei UI", 10.5f);
+    private readonly Font interfaceFont = new("Microsoft YaHei UI", 10f);
+    private readonly Font memoFont = CreateMonoFont(11.5f);
+    private readonly Font readingFont = new("Microsoft YaHei UI", 11.5f);
     private readonly Panel header = new();
     private readonly Panel body = new();
     private readonly Label rule = new();
@@ -205,22 +205,23 @@ internal sealed class DesktopPanel : Form
 
         int toolsWidth = D(view == View.Order ? 72 : 56);
         using Graphics graphics = CreateGraphics();
-        int[] heights = MeasureRows(graphics, width - toolsWidth);
-        int total = heights.Sum();
+        MemoPreview.ContentLayout[] layouts = MeasureRows(graphics, width - toolsWidth);
+        int total = layouts.Sum(RowHeight);
         if (total > limit)
         {
             width -= SystemInformation.VerticalScrollBarWidth;
-            heights = MeasureRows(graphics, width - toolsWidth);
-            total = heights.Sum();
+            layouts = MeasureRows(graphics, width - toolsWidth);
+            total = layouts.Sum(RowHeight);
         }
 
         int top = 0;
         for (int i = 0; i < notes.Length; i++)
         {
-            Control row = BuildRow(i, width, toolsWidth, heights[i]);
+            int height = RowHeight(layouts[i]);
+            Control row = BuildRow(i, width, toolsWidth, height, layouts[i]);
             row.Location = new Point(0, top);
             body.Controls.Add(row);
-            top += heights[i];
+            top += height;
         }
 
         int visibleHeight = Math.Min(total, limit);
@@ -233,27 +234,23 @@ internal sealed class DesktopPanel : Form
         return visibleHeight;
     }
 
-    private int[] MeasureRows(Graphics graphics, int memoWidth)
+    private MemoPreview.ContentLayout[] MeasureRows(Graphics graphics, int memoWidth)
     {
-        int padding = D(9);
-        return notes.Select(note =>
-        {
-            Font font = NoteFont(note);
-            int line = MemoPreview.LineHeight(graphics, font);
-            int count = MemoPreview.MeasureLines(graphics, font, note, memoWidth - 2 * padding, line);
-            return Math.Max(D(42), count * line + 2 * padding);
-        }).ToArray();
+        int textWidth = Math.Max(1, memoWidth - 2 * D(12));
+        return notes.Select(note => MemoPreview.Measure(graphics, note, textWidth, D(3), memoFont, readingFont)).ToArray();
     }
+
+    private int RowHeight(MemoPreview.ContentLayout layout) => Math.Max(D(46), layout.Height + D(20));
 
     private Font NoteFont(string text) => HasCjkText(text) ? readingFont : memoFont;
 
-    private Control BuildRow(int index, int width, int toolsWidth, int height)
+    private Control BuildRow(int index, int width, int toolsWidth, int height, MemoPreview.ContentLayout layout)
     {
         string note = notes[index];
         var row = new Panel { Size = new Size(width, height), BackColor = Background };
         var separator = new Label { BackColor = Divider, TabStop = false };
         separator.SetBounds(0, height - 1, width, 1);
-        var preview = new MemoPreview(note, NoteFont(note), D(9));
+        var preview = new MemoPreview(note, layout, D(12));
         preview.SetBounds(0, 0, width - toolsWidth, height - 1);
         preview.Click += (_, _) => Copy(note);
         row.Controls.Add(preview);

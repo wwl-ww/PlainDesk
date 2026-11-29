@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.Globalization;
 
 namespace PlainDesk;
@@ -7,11 +8,19 @@ internal sealed class MemoPreview : Button
 {
     private const int MaxLines = 3;
     private readonly int inset;
+    private readonly ContentLayout layout;
 
-    public MemoPreview(string content, Font font, int inset)
+    public sealed record ContentLayout(PreviewLine[] Lines, int LineHeight, bool IsTruncated)
+    {
+        public int Height => Lines.Length * LineHeight;
+    }
+
+    public readonly record struct PreviewLine(string Text, Font Font);
+
+    public MemoPreview(string content, ContentLayout layout, int inset)
     {
         Text = content;
-        Font = font;
+        this.layout = layout;
         this.inset = inset;
         string firstLine = content.Split(['\r', '\n'], 2, StringSplitOptions.None)[0].Trim();
         var textElements = new StringInfo(firstLine);
@@ -24,18 +33,35 @@ internal sealed class MemoPreview : Button
         SetStyle(ControlStyles.OptimizedDoubleBuffer, true);
     }
 
-    public static int LineHeight(Graphics graphics, Font font) => (int)Math.Ceiling(font.GetHeight(graphics));
-
-    public static int MeasureLines(Graphics graphics, Font font, string content, int width, int lineHeight)
+    public static ContentLayout Measure(Graphics graphics, string content, int width, int leading, Font mono, Font reading)
     {
-        using var format = CreateFormat(graphics, font);
-        return MeasureLines(graphics, font, content, width, lineHeight, format);
-    }
+        graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        int lineHeight = (int)Math.Ceiling(Math.Max(mono.GetHeight(graphics), reading.GetHeight(graphics))) + leading;
+        var lines = new List<PreviewLine>(MaxLines);
+        using var reader = new StringReader(content);
 
-    private static int MeasureLines(Graphics graphics, Font font, string content, int width, int lineHeight, StringFormat format)
-    {
-        graphics.MeasureString(content, font, new SizeF(width, MaxLines * lineHeight), format, out _, out int lines);
-        return Math.Clamp(lines, 1, MaxLines);
+        while (reader.ReadLine() is string remaining)
+        {
+            Font font = DesktopTheme.HasCjkText(remaining) ? reading : mono;
+            using var format = CreateFormat(graphics, font);
+            do
+            {
+                if (lines.Count == MaxLines)
+                    return new ContentLayout(lines.ToArray(), lineHeight, true);
+
+                graphics.MeasureString(remaining, font, new SizeF(width, lineHeight), format, out int count, out _);
+                if (count > 0 && count < remaining.Length && char.IsLowSurrogate(remaining[count]))
+                    count--;
+                if (count == 0 && remaining.Length > 0)
+                    count = StringInfo.GetNextTextElementLength(remaining);
+
+                lines.Add(new PreviewLine(remaining[..count], font));
+                remaining = remaining[count..];
+            }
+            while (remaining.Length != 0);
+        }
+
+        return new ContentLayout(lines.ToArray(), lineHeight, false);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -61,14 +87,23 @@ internal sealed class MemoPreview : Button
             }
         }
 
-        int lineHeight = LineHeight(e.Graphics, Font);
         int width = Math.Max(1, Width - 2 * inset);
-        using var format = CreateFormat(e.Graphics, Font);
-        int lines = MeasureLines(e.Graphics, Font, Text, width, lineHeight, format);
-        int height = lines * lineHeight;
-        var textArea = new RectangleF(inset, Math.Max(0, (Height - height) / 2), width, height);
+        e.Graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        float top = Math.Max(0, (Height - layout.Height) / 2f);
         using var brush = new SolidBrush(DesktopTheme.Text);
-        e.Graphics.DrawString(Text, Font, brush, textArea, format);
+        for (int i = 0; i < layout.Lines.Length; i++)
+        {
+            PreviewLine line = layout.Lines[i];
+            string text = layout.IsTruncated && i == layout.Lines.Length - 1
+                ? line.Text.TrimEnd() + "…"
+                : line.Text;
+            using var format = CreateFormat(e.Graphics, line.Font);
+            format.FormatFlags |= StringFormatFlags.NoWrap;
+            format.LineAlignment = StringAlignment.Center;
+            format.Trimming = StringTrimming.EllipsisCharacter;
+            var area = new RectangleF(inset, top + i * layout.LineHeight, width, layout.LineHeight);
+            e.Graphics.DrawString(text, line.Font, brush, area, format);
+        }
     }
 
     protected override void OnMouseEnter(EventArgs e)
@@ -88,10 +123,11 @@ internal sealed class MemoPreview : Button
         var format = new StringFormat
         {
             FormatFlags = StringFormatFlags.LineLimit | StringFormatFlags.MeasureTrailingSpaces,
-            Trimming = StringTrimming.EllipsisCharacter
+            Trimming = StringTrimming.None
         };
         using var tabMeasure = StringFormat.GenericTypographic;
-        float tab = Math.Max(1, graphics.MeasureString("0000", font, PointF.Empty, tabMeasure).Width);
+        tabMeasure.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+        float tab = Math.Max(1, graphics.MeasureString("    ", font, PointF.Empty, tabMeasure).Width);
         format.SetTabStops(0, [tab]);
         return format;
     }
