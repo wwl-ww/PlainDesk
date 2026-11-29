@@ -6,7 +6,8 @@ namespace PlainDesk;
 
 internal sealed class TextMemoStore(string directory)
 {
-    private sealed record Entry(Guid Id, string Name, string Hash);
+    private sealed record Entry(Guid Id, string Name, string Hash, MemoKind Kind = MemoKind.Memo, bool Completed = false,
+        string? Title = null, ScriptShell Shell = ScriptShell.PowerShell);
     private sealed record FileMemo(Entry Entry, Memo Memo);
     internal sealed record SaveResult(Memo[] Notes, bool Conflict);
 
@@ -31,7 +32,7 @@ internal sealed class TextMemoStore(string directory)
                 string name = NameFor(memo.Id);
                 string path = InLibrary(name);
                 if (File.Exists(path))
-                    migrated.Add(FromFile(memo.Id, name, ReadText(path)));
+                    migrated.Add(FromFile(memo with { Text = ReadText(path) }, name));
                 else
                     migrated.Add(CreateFile(memo));
             }
@@ -47,7 +48,7 @@ internal sealed class TextMemoStore(string directory)
             index = JsonSerializer.Deserialize<Entry[]>(File.ReadAllText(indexFile, Utf8))
                 ?? throw new InvalidDataException("备忘索引为空。");
             if (index.Any(entry => entry is null || entry.Id == Guid.Empty || !IsNoteName(entry.Name)
-                    || string.IsNullOrWhiteSpace(entry.Hash))
+                    || string.IsNullOrWhiteSpace(entry.Hash) || !ValidType(entry.Kind, entry.Completed, entry.Shell))
                 || index.Select(entry => entry.Id).Distinct().Count() != index.Length
                 || index.Select(entry => entry.Name).Distinct(Names).Count() != index.Length)
                 throw new InvalidDataException("备忘索引包含无效记录。");
@@ -66,7 +67,8 @@ internal sealed class TextMemoStore(string directory)
         {
             recovered = JsonSerializer.Deserialize<Memo[]>(File.ReadAllText(backup, Utf8))
                 ?? throw new InvalidDataException("文本备份为空。");
-            if (recovered.Any(note => note is null || note.Id == Guid.Empty || note.Text is null)
+            if (recovered.Any(note => note is null || note.Id == Guid.Empty || note.Text is null
+                    || !ValidType(note.Kind, note.Completed, note.Shell))
                 || recovered.Select(note => note.Id).Distinct().Count() != recovered.Length)
                 throw new InvalidDataException("文本备份包含无效记录。");
         }
@@ -108,7 +110,7 @@ internal sealed class TextMemoStore(string directory)
             before.TryGetValue(memo.Id, out Memo? loaded);
             if (!disk.TryGetValue(memo.Id, out FileMemo? file))
             {
-                if (loaded?.Text != memo.Text)
+                if (loaded != memo)
                 {
                     result.Add(CreateFile(memo));
                     conflict |= loaded is not null;
@@ -118,13 +120,14 @@ internal sealed class TextMemoStore(string directory)
 
             if (memo.Text == loaded?.Text || memo.Text == file.Memo.Text)
             {
-                result.Add(file);
+                result.Add(new FileMemo(file.Entry with { Kind = memo.Kind, Completed = memo.Completed, Title = memo.Title, Shell = memo.Shell },
+                    memo with { Text = file.Memo.Text }));
                 continue;
             }
             if (file.Memo.Text != loaded?.Text)
             {
                 result.Add(file);
-                result.Add(CreateFile(Memo.Create(memo.Text), conflict: true));
+                result.Add(CreateFile(memo with { Id = Guid.NewGuid() }, conflict: true));
                 conflict = true;
                 continue;
             }
@@ -132,10 +135,10 @@ internal sealed class TextMemoStore(string directory)
             string previous = InLibrary($"{Guid.NewGuid():N}.tmp");
             WriteBytes(InLibrary(file.Entry.Name), Utf8.GetBytes(memo.Text), previous: previous);
             string replaced = ReadText(previous);
-            result.Add(FromFile(memo.Id, file.Entry.Name, memo.Text));
+            result.Add(FromFile(memo, file.Entry.Name));
             if (replaced != file.Memo.Text)
             {
-                result.Add(CreateFile(Memo.Create(replaced), conflict: true));
+                result.Add(CreateFile(file.Memo with { Id = Guid.NewGuid(), Text = replaced }, conflict: true));
                 conflict = true;
             }
             File.Delete(previous);
@@ -173,7 +176,7 @@ internal sealed class TextMemoStore(string directory)
             .ToDictionary(path => Path.GetFileName(path), path => ReadText(path), Names);
         var tracked = index.Select(entry => entry.Name).ToHashSet(Names);
         var untracked = contents.Where(pair => !tracked.Contains(pair.Key))
-            .Select(pair => FromFile(Guid.NewGuid(), pair.Key, pair.Value)).ToArray();
+            .Select(pair => FromFile(Memo.Create(pair.Value), pair.Key)).ToArray();
         var missingHashes = index.Where(entry => !contents.ContainsKey(entry.Name))
             .GroupBy(entry => entry.Hash).ToDictionary(group => group.Key, group => group.Count());
         var result = new List<FileMemo>();
@@ -181,13 +184,14 @@ internal sealed class TextMemoStore(string directory)
         {
             if (contents.Remove(entry.Name, out string? text))
             {
-                result.Add(FromFile(entry.Id, entry.Name, text));
+                result.Add(FromFile(new Memo(entry.Id, text, entry.Kind, entry.Completed, entry.Title, entry.Shell), entry.Name));
                 continue;
             }
 
             FileMemo[] matches = untracked.Where(file => file.Entry.Hash == entry.Hash).Take(2).ToArray();
             if (missingHashes[entry.Hash] == 1 && matches.Length == 1 && contents.Remove(matches[0].Entry.Name))
-                result.Add(FromFile(entry.Id, matches[0].Entry.Name, matches[0].Memo.Text));
+                result.Add(new FileMemo(entry with { Name = matches[0].Entry.Name },
+                    new Memo(entry.Id, matches[0].Memo.Text, entry.Kind, entry.Completed, entry.Title, entry.Shell)));
         }
 
         result.AddRange(untracked.Where(file => contents.ContainsKey(file.Entry.Name)));
@@ -205,7 +209,7 @@ internal sealed class TextMemoStore(string directory)
             path = InLibrary(name);
         }
         WriteBytes(path, Utf8.GetBytes(memo.Text), overwrite: false);
-        return FromFile(memo.Id, name, memo.Text);
+        return FromFile(memo, name);
     }
 
     private void SaveIndex(IEnumerable<FileMemo> files, bool force = false)
@@ -216,8 +220,12 @@ internal sealed class TextMemoStore(string directory)
         index = entries;
     }
 
-    private static FileMemo FromFile(Guid id, string name, string text) =>
-        new(new Entry(id, name, Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(text)))), new Memo(id, text));
+    private static FileMemo FromFile(Memo memo, string name) =>
+        new(new Entry(memo.Id, name, Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(memo.Text))), memo.Kind, memo.Completed,
+            memo.Title, memo.Shell), memo);
+
+    private static bool ValidType(MemoKind kind, bool completed, ScriptShell shell) =>
+        Enum.IsDefined(kind) && Enum.IsDefined(shell) && (!completed || kind == MemoKind.Todo);
 
     private static string NameFor(Guid id) => $"{id:N}.txt";
     private static bool IsNoteName(string? name) => !string.IsNullOrWhiteSpace(name) && Path.GetFileName(name) == name

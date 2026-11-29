@@ -1,73 +1,209 @@
 using System.Drawing.Drawing2D;
-using System.Runtime.InteropServices;
 using static PlainDesk.DesktopTheme;
 
 namespace PlainDesk;
 
 internal sealed partial class DesktopPanel
 {
-    private void BuildEditorToolbar(int width)
+    private int BuildEditorToolbar(int width)
     {
-        var wrap = new CheckBox { Text = "自动折行", Checked = preferences.Wrap, AutoSize = true };
-        wrap.Location = new Point(D(3), D(11));
-        var label = new Label { Text = "Tab 宽度", AutoSize = true, Location = new Point(D(109), D(12)) };
-        var tabs = new NumericUpDown
+        MemoKind[] kinds = [MemoKind.Script, MemoKind.Link, MemoKind.Software, MemoKind.File,
+            MemoKind.Memo, MemoKind.Todo, MemoKind.Tip];
+        MemoKind current = EditorKind();
+        int left = D(44);
+        int buttonWidth = D(72);
+        int stepX = buttonWidth + D(4);
+        int stepY = D(38);
+        int columns = Math.Clamp((width - left + D(4)) / stepX, 1, kinds.Length);
+        toolbar.Controls.Add(new Label { Text = "类型", ForeColor = Muted, AutoSize = true, Location = new Point(D(2), D(8)) });
+        for (int i = 0; i < kinds.Length; i++)
         {
-            Minimum = 2, Maximum = 8, Value = preferences.TabWidth, AccessibleName = "Tab 显示宽度",
-            BackColor = Surface, ForeColor = DesktopTheme.Text
-        };
-        tabs.SetBounds(D(171), D(7), D(50), D(29));
-        toolbar.Controls.AddRange([wrap, label, tabs]);
-        wrap.CheckedChanged += (_, _) => UpdateEditorPreferences(preferences with { Wrap = wrap.Checked });
-        tabs.ValueChanged += (_, _) => UpdateEditorPreferences(preferences with { TabWidth = (int)tabs.Value });
+            MemoKind kind = kinds[i];
+            var button = MakeButton(kind.Label(), EntryTypeLabel.IconFor(kind), () => SelectEditorKind(kind), primary: kind == current);
+            button.AccessibleName = kind == MemoKind.Software ? "软件（快捷方式）" : kind.Label();
+            button.AccessibleDescription = kind == current ? "当前类型" : null;
+            button.Tag = kind;
+            button.SetBounds(left + i % columns * stepX, i / columns * stepY, buttonWidth, D(34));
+            toolbar.Controls.Add(button);
+        }
+        return (kinds.Length + columns - 1) / columns * stepY + D(8);
+    }
 
+    private void SelectEditorKind(MemoKind kind)
+    {
+        if (kind == EditorKind())
+            return;
+        UpdateEditorDraft(kind);
+        SetStatus(string.Empty);
+        Render();
+        toolbar.Controls.OfType<ActionButton>().First(button => Equals(button.Tag, kind)).Focus();
+    }
+
+    private MemoKind EditorKind() => draft?.Kind is MemoKind kind && Enum.IsDefined(kind)
+        ? kind : CurrentMemo()?.Kind ?? MemoKind.Memo;
+
+    private ScriptShell EditorShell() => draft?.Shell is ScriptShell shell && Enum.IsDefined(shell)
+        ? shell : CurrentMemo()?.Shell ?? ScriptShell.PowerShell;
+
+    private void SelectScriptShell(ScriptShell shell)
+    {
+        if (shell == EditorShell())
+            return;
+        UpdateEditorDraft(shell: shell);
+        SetStatus(string.Empty);
+        Render();
+        body.Controls.OfType<ActionButton>().First(button => Equals(button.Tag, shell)).Focus();
+    }
+
+    private string EditorFieldName() => EditorKind() switch
+    {
+        MemoKind.Link => "链接网址",
+        MemoKind.Software => "软件或快捷方式路径",
+        MemoKind.File => "文件路径",
+        MemoKind.Script => $"{EditorShell().Label()} 命令",
+        MemoKind.Todo => "待办事项",
+        MemoKind.Tip => "贴士内容",
+        _ => "备忘正文"
+    };
+
+    private void ChooseEntryFile()
+    {
+        bool software = EditorKind() == MemoKind.Software;
+        using var dialog = new OpenFileDialog
+        {
+            Title = software ? "选择软件或 Windows 快捷方式" : "选择文件",
+            Filter = software ? "应用和快捷方式 (*.exe;*.lnk)|*.exe;*.lnk" : "所有文件 (*.*)|*.*",
+            DereferenceLinks = false
+        };
+        if (dialog.ShowDialog(this) == DialogResult.OK && editor is not null)
+        {
+            editor.Text = dialog.FileName;
+            if (editor is MemoEditor)
+                Render();
+            editor?.Focus();
+        }
+    }
+
+    private int BuildEditor(int width, int limit)
+    {
+        MemoKind kind = EditorKind();
+        Memo? saved = CurrentMemo();
+        string text = draft?.Text ?? saved?.Text ?? string.Empty;
+        bool address = kind is MemoKind.Link or MemoKind.Software or MemoKind.File;
+        bool singleLine = address && !text.Contains('\n') && !text.Contains('\r');
+        int labelHeight = D(32);
+        int titleHeight = D(38);
+        int shellTop = labelHeight + titleHeight + D(12);
+        int contentLabelTop = shellTop + (kind == MemoKind.Script ? D(42) : 0);
+        int contentTop = contentLabelTop + labelHeight;
+        int preferredContentHeight = singleLine ? 40 : kind switch
+        {
+            MemoKind.Script or MemoKind.Memo => 232,
+            MemoKind.Todo or MemoKind.Tip => 104,
+            _ => 92
+        };
+        int contentHeight = Math.Min(D(preferredContentHeight), Math.Max(D(singleLine ? 40 : 74), limit - contentTop));
+        int totalHeight = contentTop + contentHeight;
+        if (totalHeight > limit)
+        {
+            width = Math.Max(1, width - SystemInformation.VerticalScrollBarWidth);
+            body.AutoScroll = true;
+            body.AutoScrollMinSize = new Size(0, totalHeight);
+        }
+
+        AddFieldLabel("标题（可选）", 0);
         if (openId.HasValue)
-        {
-            AddToolbarButton("复制为新备忘", ActionIcon.Add, Math.Max(0, (width - D(216)) * 96 / dpi), 126, DuplicateMemo, 32);
-            AddToolbarButton("删除", ActionIcon.Cancel, Math.Max(128, (width - D(82)) * 96 / dpi), 82, DeleteMemo, 32);
-        }
-    }
+            AddFieldAction("复制为新条目", ActionIcon.Add, DuplicateMemo, 0, D(126));
+        titleInput = CreateLineInput("标题", "留空时在桌面显示内容");
+        titleInput.Text = draft?.Title ?? saved?.Title ?? string.Empty;
+        AddEditorInput(titleInput, new Rectangle(0, labelHeight, width, titleHeight));
+        titleInput.TextChanged += (_, _) => UpdateEditorDraft();
 
-    private void UpdateEditorPreferences(DesktopPreferences updated)
-    {
-        try
+        if (kind == MemoKind.Script)
         {
-            savePreferences(updated);
-            preferences = updated;
-            editor?.ApplyDisplayOptions(updated.Wrap, updated.TabWidth);
+            AddFieldLabel("命令解释器", shellTop);
+            AddShellButton(ScriptShell.Cmd, D(84), D(68));
+            AddShellButton(ScriptShell.PowerShell, D(156), D(122));
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            Render();
-            SetStatus("无法保存编辑器设置。");
-        }
-    }
 
-    private int BuildEditor(int limit)
-    {
-        int height = Math.Min(D(250), limit);
-        body.Padding = new Padding(D(18), D(15), D(15), D(15));
-        string text = draft?.Text ?? CurrentMemo()?.Text ?? string.Empty;
-        editor = new MemoEditor { Font = text.Length == 0 ? readingFont : NoteFont(text) };
-        editor.GotFocus += (_, _) => body.Invalidate();
-        editor.LostFocus += (_, _) => body.Invalidate();
-        body.Controls.Add(editor);
+        string fieldName = EditorFieldName();
+        AddFieldLabel(fieldName, contentLabelTop);
+        if (kind is MemoKind.Software or MemoKind.File)
+            AddFieldAction("选择文件", ActionIcon.Paperclip, ChooseEntryFile, contentLabelTop, D(104));
+        editor = singleLine ? CreateLineInput(fieldName, kind == MemoKind.Link ? "https://" : "输入完整路径或选择文件")
+            : new MemoEditor { Font = kind == MemoKind.Script ? memoFont : NoteFont(text), AccessibleName = fieldName };
+        AddEditorInput(editor, new Rectangle(0, contentTop, width, contentHeight));
         editor.Text = text;
-        editor.ApplyDisplayOptions(preferences.Wrap, preferences.TabWidth);
-        editor.TextChanged += (_, _) =>
+        if (editor is MemoEditor multiline)
+            multiline.ApplyDisplayOptions(preferences.Wrap, preferences.TabWidth);
+        editor.TextChanged += (_, _) => UpdateEditorDraft();
+        return Math.Min(totalHeight, limit);
+
+        void AddFieldLabel(string label, int top)
         {
-            if (editor is not null)
-                UpdateDraft(new MemoDraft(openId, editor.Text, openId.HasValue ? null : draft?.NewMemoId ?? Guid.NewGuid(),
-                    openId.HasValue ? draft?.OriginalText ?? CurrentMemo()?.Text : null));
+            var caption = new Label { Text = label, ForeColor = Muted, TextAlign = ContentAlignment.MiddleLeft, AutoSize = true };
+            caption.Location = new Point(D(2), top + D(6));
+            body.Controls.Add(caption);
+        }
+
+        void AddFieldAction(string label, ActionIcon icon, Action action, int top, int size)
+        {
+            var button = MakeButton(label, icon, action);
+            button.SetBounds(Math.Max(0, width - size), top, size, labelHeight);
+            body.Controls.Add(button);
+        }
+
+        void AddShellButton(ScriptShell shell, int left, int size)
+        {
+            bool selected = shell == EditorShell();
+            var button = MakeButton(shell.Label(), ActionIcon.Code, () => SelectScriptShell(shell), primary: selected);
+            button.AccessibleDescription = selected ? "当前命令解释器" : null;
+            button.Tag = shell;
+            button.SetBounds(left, shellTop, size, labelHeight);
+            body.Controls.Add(button);
+        }
+    }
+
+    private static TextBox CreateLineInput(string label, string placeholder) => new()
+    {
+        AccessibleName = label, PlaceholderText = placeholder, BorderStyle = BorderStyle.None,
+        BackColor = Surface, ForeColor = DesktopTheme.Text
+    };
+
+    private void AddEditorInput(TextBoxBase input, Rectangle bounds)
+    {
+        var field = new Panel { Bounds = bounds };
+        field.Paint += (_, e) =>
+        {
+            if (field.ClientSize.Width <= 2 || field.ClientSize.Height <= 2)
+                return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var outline = RoundedRectangle(Rectangle.Inflate(field.ClientRectangle, -1, -1), D(10));
+            using var fill = new SolidBrush(Surface);
+            e.Graphics.FillPath(fill, outline);
+            using var border = new Pen(input.Focused ? Accent : Divider, D(1));
+            e.Graphics.DrawPath(border, outline);
         };
-        return height;
+        field.Controls.Add(input);
+        body.Controls.Add(field);
+        if (input is TextBox line)
+        {
+            line.SetBounds(D(12), Math.Max(0, (bounds.Height - line.PreferredHeight) / 2),
+                Math.Max(1, bounds.Width - D(24)), line.PreferredHeight);
+        }
+        else
+        {
+            field.Padding = new Padding(D(14), D(10), D(14), D(10));
+        }
+        input.GotFocus += (_, _) => field.Invalidate();
+        input.LostFocus += (_, _) => field.Invalidate();
     }
 
     private int BuildReader(int limit)
     {
         string text = CurrentMemo()?.Text ?? string.Empty;
         body.Padding = new Padding(D(18), D(15), D(15), D(15));
-        var reader = new MemoEditor { Font = NoteFont(text), ReadOnly = true, AccessibleName = "备忘全文" };
+        var reader = new MemoEditor { Font = NoteFont(text), ReadOnly = true, AccessibleName = "条目全文" };
         body.Controls.Add(reader);
         reader.Text = text;
         reader.ApplyDisplayOptions(preferences.Wrap, preferences.TabWidth);
@@ -76,18 +212,13 @@ internal sealed partial class DesktopPanel
 
     private void PaintEditorSurface(object? sender, PaintEventArgs e)
     {
-        if (view is not (View.Editor or View.Reader) || body.Width == 0 || body.Height == 0)
+        if (view != View.Reader || body.Width == 0 || body.Height == 0)
             return;
 
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         using var outline = RoundedRectangle(body.ClientRectangle, D(14));
         using var fill = new SolidBrush(Surface);
         e.Graphics.FillPath(fill, outline);
-        if (editor?.Focused == true)
-        {
-            using var indicator = new SolidBrush(Accent);
-            e.Graphics.FillRectangle(indicator, D(8), D(16), D(2), D(23));
-        }
     }
 
     private Memo? CurrentMemo() => notes.FirstOrDefault(note => note.Id == openId);
@@ -125,6 +256,17 @@ internal sealed partial class DesktopPanel
         draftDirty = true;
         draftTimer.Stop();
         draftTimer.Start();
+    }
+
+    private void UpdateEditorDraft(MemoKind? kind = null, ScriptShell? shell = null)
+    {
+        if (editor is not null)
+        {
+            MemoKind currentKind = kind ?? EditorKind();
+            UpdateDraft(new MemoDraft(openId, editor.Text, openId.HasValue ? null : draft?.NewMemoId ?? Guid.NewGuid(),
+                openId.HasValue ? draft?.OriginalText ?? CurrentMemo()?.Text : null,
+                currentKind, titleInput?.Text ?? string.Empty, currentKind == MemoKind.Script ? shell ?? EditorShell() : null));
+        }
     }
 
     public bool FlushDraft()
@@ -167,7 +309,9 @@ internal sealed partial class DesktopPanel
 
         MemoDraft? previous = draft;
         bool wasDirty = draftDirty;
-        draft = new MemoDraft(null, editor?.Text ?? original.Text, Guid.NewGuid());
+        MemoKind kind = EditorKind();
+        draft = new MemoDraft(null, editor?.Text ?? original.Text, Guid.NewGuid(), Kind: kind, Title: titleInput?.Text,
+            Shell: kind == MemoKind.Script ? EditorShell() : null);
         draftDirty = true;
         if (!FlushDraft())
         {
@@ -188,8 +332,15 @@ internal sealed partial class DesktopPanel
         string text = editor.Text;
         if (string.IsNullOrWhiteSpace(text))
         {
-            SetStatus("请输入备忘正文。");
+            SetStatus($"请输入{EditorFieldName()}。");
             editor.Focus();
+            return;
+        }
+        string? title = titleInput?.Text.Trim();
+        if (title?.IndexOfAny(['\r', '\n']) >= 0)
+        {
+            SetStatus("标题请填写一行。");
+            titleInput?.Focus();
             return;
         }
 
@@ -199,10 +350,13 @@ internal sealed partial class DesktopPanel
         text = index >= 0 && text == Normalize(notes[index].Text)
             ? notes[index].Text
             : text.Replace("\n", "\r\n");
-        if (!FlushDraft())
-            return;
         Guid newId = draft?.NewMemoId is Guid id && id != Guid.Empty ? id : Guid.NewGuid();
-        Memo memo = index >= 0 ? notes[index] with { Text = text } : new Memo(newId, text);
+        MemoKind kind = EditorKind();
+        Memo? original = index >= 0 ? notes[index] : null;
+        Memo memo = new(original?.Id ?? newId, text, kind, kind == MemoKind.Todo && original?.Completed == true,
+            string.IsNullOrEmpty(title) ? null : title, kind == MemoKind.Script ? EditorShell() : ScriptShell.PowerShell);
+        if (!ValidateTarget(memo) || !FlushDraft())
+            return;
         Memo[] updated = index >= 0 ? (Memo[])notes.Clone() : [.. notes, memo];
         if (index >= 0)
             updated[index] = memo;
@@ -216,38 +370,25 @@ internal sealed partial class DesktopPanel
         view = View.Notes;
         Render(revealId: memo.Id);
         FocusMemo(memo.Id);
-        SetStatus(draftCleared ? "已保存" : "已保存备忘，正在重试清理草稿。", transient: draftCleared);
+        SetStatus(draftCleared ? "已保存" : "已保存条目，正在重试清理草稿。", transient: draftCleared);
     }
 
-    private void DeleteMemo()
+    private bool ValidateTarget(Memo entry)
     {
-        int index = Array.FindIndex(notes, note => note.Id == openId);
-        if (index < 0)
-            return;
-        Memo memo = notes[index];
-        if (!TrySave(notes.Where(note => note.Id != memo.Id).ToArray()))
-            return;
-        deleted = (memo, index);
-        if (!ClearDraft())
-            UpdateDraft(null);
-        openId = null;
-        view = View.Notes;
-        Render();
-        SetStatus("已删除，可撤销。", transient: true);
-    }
+        if (entry.GetLauncherTarget() is not LauncherTarget target)
+            return true;
 
-    private void UndoDelete()
-    {
-        if (deleted is not { } undo)
-            return;
-        var updated = notes.ToList();
-        updated.Insert(Math.Min(undo.Index, updated.Count), undo.Note);
-        if (!TrySave(updated.ToArray()))
-            return;
-        deleted = null;
-        Render(revealId: undo.Note.Id);
-        FocusMemo(undo.Note.Id);
-        SetStatus("已撤销删除", transient: true);
+        try
+        {
+            target.Resolve();
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or FormatException)
+        {
+            SetStatus(error.Message);
+            editor?.Focus();
+            return false;
+        }
     }
 
     private static string Normalize(string text) => text.Replace("\r\n", "\n");
@@ -260,14 +401,10 @@ internal sealed partial class DesktopPanel
             SetStatus("请先选中要复制的文字。");
             return;
         }
-        try
-        {
-            writeClipboard(selection);
-            SetStatus("已复制选中文字", transient: true);
-        }
-        catch (ExternalException)
-        {
+        EntryActionResult result = EntryActions.Copy(selection, writeClipboard);
+        if (result.Success)
+            SetStatus(result.DisplayText, transient: true, accessibleName: "已复制选中文字");
+        else
             SetStatus("剪贴板暂时不可用，请重试。");
-        }
     }
 }

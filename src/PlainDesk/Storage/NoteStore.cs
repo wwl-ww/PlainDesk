@@ -124,7 +124,7 @@ internal sealed class NoteStore : IDisposable
 
     public LauncherTarget[] ReadLauncherTargets() => ReadOptional<LauncherTarget[]>("launcher.json")
         ?.Where(target => target is not null && !string.IsNullOrEmpty(target.Title) && !string.IsNullOrEmpty(target.Address)
-            && Enum.IsDefined(target.Kind)).ToArray() ?? [];
+            && target.Kind is LauncherKind.Application or LauncherKind.Folder or LauncherKind.Website).ToArray() ?? [];
 
     public void SaveLauncherTargets(LauncherTarget[] targets) => Write(Path.Combine(directory, "launcher.json"), targets);
 

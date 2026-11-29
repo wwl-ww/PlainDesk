@@ -1,11 +1,80 @@
 namespace PlainDesk;
 
-internal sealed record Memo(Guid Id, string Text)
+internal enum MemoKind { Memo, Script, Link, Software, Todo, Tip, File }
+internal enum ScriptShell { PowerShell, Cmd }
+
+internal static class MemoKinds
 {
-    public static Memo Create(string text) => new(Guid.NewGuid(), text);
+    public static string Label(this MemoKind kind) => kind switch
+    {
+        MemoKind.Script => "脚本",
+        MemoKind.Link => "链接",
+        MemoKind.Software => "软件",
+        MemoKind.File => "文件",
+        MemoKind.Todo => "待办",
+        MemoKind.Tip => "贴士",
+        _ => "备忘"
+    };
+
+    public static string Label(this ScriptShell shell) => shell == ScriptShell.Cmd ? "CMD" : "PowerShell";
 }
 
-internal sealed record MemoDraft(Guid? MemoId, string Text, Guid? NewMemoId = null, string? OriginalText = null);
+internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo, bool Completed = false, string? Title = null,
+    ScriptShell Shell = ScriptShell.PowerShell)
+{
+    public static Memo Create(string text) => new(Guid.NewGuid(), text);
+
+    public bool Matches(string query) => Text.Contains(query, StringComparison.OrdinalIgnoreCase)
+        || Title?.Contains(query, StringComparison.OrdinalIgnoreCase) == true
+        || Kind == MemoKind.Script && Shell.Label().Contains(query, StringComparison.OrdinalIgnoreCase)
+        || Kind.Label().Contains(query, StringComparison.OrdinalIgnoreCase);
+
+    public string TypeLabel() => Kind switch
+    {
+        MemoKind.Script => Shell.Label(),
+        MemoKind.Todo => Completed ? "✓ 待办" : "□ 待办",
+        _ => Kind.Label()
+    };
+
+    public string ActionLabel() => Kind switch
+    {
+        MemoKind.Script => $"运行 {Shell.Label()} 脚本",
+        MemoKind.Link => "打开链接",
+        MemoKind.Software => "打开软件",
+        MemoKind.File => "打开文件",
+        MemoKind.Todo => Completed ? "恢复待办" : "完成待办",
+        _ => $"复制{Kind.Label()}"
+    };
+
+    public string PreviewText() => string.IsNullOrWhiteSpace(Title) ? Text : Title;
+
+    public string ListLabel()
+    {
+        string firstLine = PreviewText().Split(['\r', '\n'], 2)[0];
+        return $"[{TypeLabel()}] {(firstLine.Length == 0 ? "（首行空白）" : firstLine)}";
+    }
+
+    public LauncherTarget? GetLauncherTarget() => Kind switch
+    {
+        MemoKind.Link => new(Kind.Label(), LauncherKind.Website, Text),
+        MemoKind.Software => new(Kind.Label(), LauncherKind.Application, Text),
+        MemoKind.File => new(Kind.Label(), LauncherKind.File, Text),
+        _ => null
+    };
+
+    public static Memo[] ToggleTodo(Memo[] entries, Guid id)
+    {
+        int index = Array.FindIndex(entries, entry => entry.Id == id && entry.Kind == MemoKind.Todo);
+        if (index < 0)
+            throw new InvalidOperationException("待办已移除或类型已改变。");
+        var updated = (Memo[])entries.Clone();
+        updated[index] = entries[index] with { Completed = !entries[index].Completed };
+        return updated;
+    }
+}
+
+internal sealed record MemoDraft(Guid? MemoId, string Text, Guid? NewMemoId = null, string? OriginalText = null,
+    MemoKind? Kind = null, string? Title = null, ScriptShell? Shell = null);
 
 internal enum ReferencePlacement { Hidden, Left, Right }
 

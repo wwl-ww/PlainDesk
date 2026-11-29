@@ -54,7 +54,7 @@ internal sealed class DesktopSession : ApplicationContext
         };
         tray.DoubleClick += (_, _) => ShowDesktop();
         memoHotKey = new MemoHotKey(ToggleQuickPanel);
-        menu.Items.Insert(1, new ToolStripMenuItem(memoHotKey.Registered ? "浮动备忘（Ctrl+Alt+K）" : "浮动备忘",
+        menu.Items.Insert(1, new ToolStripMenuItem(memoHotKey.Registered ? "浮动条目（Ctrl+Alt+K）" : "浮动条目",
             null, (_, _) => ToggleQuickPanel()));
 
         UpdateDesktop();
@@ -86,7 +86,7 @@ internal sealed class DesktopSession : ApplicationContext
         }
         nint previous = WindowFocus.GetForegroundWindow();
         RefreshMemos();
-        quickPanel ??= new QuickMemoPanel(DesktopPanel.WriteClipboard, configure: OpenLauncherSettings);
+        quickPanel ??= new QuickMemoPanel(DesktopPanel.WriteClipboard, configure: OpenLauncherSettings, toggleTodo: ToggleTodo);
         quickPanel.SyncLauncherTargets(store.ReadLauncherTargets());
         quickPanel.Present(notes, previous);
     }
@@ -154,7 +154,7 @@ internal sealed class DesktopSession : ApplicationContext
             || !WindowsDesktop.IsWindow(referenceDesktop.Handle))
         {
             referenceDesktop?.Dispose();
-            referenceDesktop = new ReferenceDesktop();
+            referenceDesktop = new ReferenceDesktop(ToggleTodo);
         }
         return referenceDesktop.UpdateScreen(host, screen, preferences, notes, extensions);
     }
@@ -168,6 +168,13 @@ internal sealed class DesktopSession : ApplicationContext
         if (saved.Conflict)
             tray.ShowBalloonTip(3000, "PlainDesk", "检测到同时修改。两个版本都已保存在备忘库中。", ToolTipIcon.Warning);
         return notes;
+    }
+
+    private void ToggleTodo(Guid id)
+    {
+        Memo[] updated = Save(Memo.ToggleTodo(notes, id));
+        panel?.RefreshMemos(updated);
+        UpdateDesktop();
     }
 
     private void RefreshMemos()

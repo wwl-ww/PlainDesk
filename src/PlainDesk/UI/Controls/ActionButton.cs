@@ -3,7 +3,11 @@ using static PlainDesk.DesktopTheme;
 
 namespace PlainDesk;
 
-internal enum ActionIcon { Add, Sort, Check, Cancel, Edit, Up, Down, Top, Read, Undo, Copy }
+internal enum ActionIcon
+{
+    Add, Sort, Check, Cancel, Edit, Up, Down, Top, Read, Copy, Search, More, Star,
+    Code, Link, Window, Note, Checkbox, CheckboxChecked, Bulb, Trash, Paperclip
+}
 
 internal sealed class ActionButton : Button
 {
@@ -14,8 +18,12 @@ internal sealed class ActionButton : Button
     private readonly int focusStroke;
     private readonly int iconSize;
     private readonly int iconGap;
+    private readonly bool iconOnly;
+    private readonly Color? tint;
+    private bool emphasized;
 
-    public ActionButton(string label, ActionIcon icon, bool primary, int radius, int focusStroke, int iconSize, int iconGap)
+    public ActionButton(string label, ActionIcon icon, bool primary, int radius, int focusStroke, int iconSize, int iconGap,
+        bool iconOnly = false, Color? tint = null)
     {
         Text = label;
         Icon = icon;
@@ -24,6 +32,8 @@ internal sealed class ActionButton : Button
         this.focusStroke = focusStroke;
         this.iconSize = iconSize;
         this.iconGap = iconGap;
+        this.iconOnly = iconOnly;
+        this.tint = tint;
         FlatStyle = FlatStyle.Flat;
         UseMnemonic = false;
         Cursor = Cursors.Hand;
@@ -32,6 +42,18 @@ internal sealed class ActionButton : Button
     }
 
     public ActionIcon Icon { get; }
+
+    public bool Emphasized
+    {
+        get => emphasized;
+        set
+        {
+            if (emphasized == value)
+                return;
+            emphasized = value;
+            Invalidate();
+        }
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -44,32 +66,40 @@ internal sealed class ActionButton : Button
         bool hover = Enabled && ClientRectangle.Contains(PointToClient(Cursor.Position));
         bool focus = Focused;
         bool pressed = hover && Capture && (Control.MouseButtons & MouseButtons.Left) != 0;
+        bool tinted = Enabled && tint.HasValue;
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-        if (primary || hover || focus)
+        if (primary || hover || focus || emphasized || tinted)
         {
             Color fill = primary
                 ? pressed ? AccentPressed : hover ? AccentHover : Accent
+                : tint is Color actionColor && tinted
+                    ? Blend(Background, actionColor, pressed ? 42 : hover ? 33 : emphasized ? 29 : 20)
                 : pressed ? Surface : Hover;
             using var brush = new SolidBrush(fill);
             using var path = RoundedRectangle(face, radius);
             graphics.FillPath(brush, path);
         }
 
-        if (focus)
+        if (focus || emphasized && tinted)
         {
-            using var pen = new Pen(primary ? DesktopTheme.Text : Accent, focusStroke);
+            Color outline = primary ? DesktopTheme.Text : tint ?? Accent;
+            if (!focus)
+                outline = Blend(Background, outline, 60);
+            using var pen = new Pen(outline, focusStroke);
             using var path = RoundedRectangle(face, radius);
             graphics.DrawPath(pen, path);
         }
 
-        Color ink = primary ? AccentInk : !Enabled ? Dimmed : hover || focus ? DesktopTheme.Text : Muted;
-        bool iconOnly = Icon is ActionIcon.Up or ActionIcon.Down;
+        bool highlighted = hover || focus || emphasized;
+        Color ink = primary ? AccentInk : !Enabled ? Dimmed
+            : tint is Color glyphColor ? glyphColor
+            : highlighted ? DesktopTheme.Text : Muted;
         int labelWidth = iconOnly ? 0 : TextRenderer.MeasureText(Text, Font, Size.Empty, LabelFlags).Width;
         int gap = iconOnly ? 0 : iconGap;
         int left = face.Left + (face.Width - iconSize - gap - labelWidth) / 2;
         int top = face.Top + (face.Height - iconSize) / 2;
-        DrawIcon(graphics, left, top, ink);
+        DrawIcon(graphics, Icon, new Point(left, top), iconSize, ink);
         if (!iconOnly)
         {
             var label = new Rectangle(left + iconSize + gap, face.Top, labelWidth, face.Height);
@@ -77,11 +107,17 @@ internal sealed class ActionButton : Button
         }
     }
 
-    private void DrawIcon(Graphics graphics, int left, int top, Color color)
+    private static Color Blend(Color background, Color foreground, int amount) => Color.FromArgb(
+        (background.R * (100 - amount) + foreground.R * amount) / 100,
+        (background.G * (100 - amount) + foreground.G * amount) / 100,
+        (background.B * (100 - amount) + foreground.B * amount) / 100);
+
+    internal static void DrawIcon(Graphics graphics, ActionIcon icon, Point origin, int size, Color color)
     {
         GraphicsState state = graphics.Save();
-        graphics.TranslateTransform(left, top);
-        graphics.ScaleTransform(iconSize / 16f, iconSize / 16f);
+        graphics.TranslateTransform(origin.X, origin.Y);
+        graphics.ScaleTransform(size / 16f, size / 16f);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
         using var pen = new Pen(color, 1.65f)
         {
             StartCap = LineCap.Round,
@@ -89,7 +125,7 @@ internal sealed class ActionButton : Button
             LineJoin = LineJoin.Round
         };
 
-        switch (Icon)
+        switch (icon)
         {
             case ActionIcon.Add:
                 graphics.DrawLine(pen, 3, 8, 13, 8);
@@ -108,6 +144,12 @@ internal sealed class ActionButton : Button
             case ActionIcon.Cancel:
                 graphics.DrawLine(pen, 4, 4, 12, 12);
                 graphics.DrawLine(pen, 4, 12, 12, 4);
+                break;
+            case ActionIcon.Trash:
+                graphics.DrawLine(pen, 2.5f, 4.5f, 13.5f, 4.5f);
+                graphics.DrawLines(pen, new PointF[] { new(6, 4.5f), new(6, 2), new(10, 2), new(10, 4.5f) });
+                graphics.DrawLines(pen, new PointF[] { new(4, 4.5f), new(5, 14), new(11, 14), new(12, 4.5f) });
+                graphics.DrawLine(pen, 8, 7, 8, 11.5f);
                 break;
             case ActionIcon.Edit:
                 graphics.DrawPolygon(pen, new Point[] { new(3, 13), new(4, 9), new(11, 2), new(14, 5), new(7, 12) });
@@ -131,13 +173,91 @@ internal sealed class ActionButton : Button
                 graphics.DrawLine(pen, 6, 6, 10, 6);
                 graphics.DrawLine(pen, 6, 10, 10, 10);
                 break;
-            case ActionIcon.Undo:
-                graphics.DrawLines(pen, new Point[] { new(6, 3), new(2, 7), new(6, 11) });
-                graphics.DrawLines(pen, new Point[] { new(2, 7), new(11, 7), new(14, 10), new(14, 13) });
-                break;
             case ActionIcon.Copy:
                 graphics.DrawRectangle(pen, 6, 6, 8, 8);
                 graphics.DrawLines(pen, new Point[] { new(3, 10), new(3, 3), new(10, 3) });
+                break;
+            case ActionIcon.Search:
+                graphics.DrawEllipse(pen, 2, 2, 8.5f, 8.5f);
+                graphics.DrawLine(pen, 9.4f, 9.4f, 14, 14);
+                break;
+            case ActionIcon.More:
+                using (var dot = new SolidBrush(color))
+                {
+                    graphics.FillEllipse(dot, 2, 6.8f, 2.4f, 2.4f);
+                    graphics.FillEllipse(dot, 6.8f, 6.8f, 2.4f, 2.4f);
+                    graphics.FillEllipse(dot, 11.6f, 6.8f, 2.4f, 2.4f);
+                }
+                break;
+            case ActionIcon.Star:
+                graphics.DrawPolygon(pen, new PointF[]
+                {
+                    new(8, 1.5f), new(10, 5.7f), new(14.5f, 6.3f), new(11.2f, 9.5f), new(12, 14),
+                    new(8, 11.9f), new(4, 14), new(4.8f, 9.5f), new(1.5f, 6.3f), new(6, 5.7f)
+                });
+                break;
+            case ActionIcon.Code:
+                graphics.DrawLines(pen, new PointF[] { new(5, 4.5f), new(2, 8), new(5, 11.5f) });
+                graphics.DrawLine(pen, 9.3f, 3.5f, 6.7f, 12.5f);
+                graphics.DrawLines(pen, new PointF[] { new(11, 4.5f), new(14, 8), new(11, 11.5f) });
+                break;
+            case ActionIcon.Link:
+                graphics.TranslateTransform(8, 8);
+                graphics.RotateTransform(-35);
+                graphics.TranslateTransform(-8, -8);
+                using (var links = new GraphicsPath())
+                {
+                    links.AddLine(6.2f, 11, 4.5f, 11);
+                    links.AddArc(1.5f, 5, 6, 6, 90, 180);
+                    links.AddLine(4.5f, 5, 6.2f, 5);
+                    links.StartFigure();
+                    links.AddLine(9.8f, 5, 11.5f, 5);
+                    links.AddArc(8.5f, 5, 6, 6, -90, 180);
+                    links.AddLine(11.5f, 11, 9.8f, 11);
+                    graphics.DrawPath(pen, links);
+                }
+                graphics.DrawLine(pen, 5.5f, 8, 10.5f, 8);
+                break;
+            case ActionIcon.Window:
+                graphics.DrawRectangle(pen, 2, 3, 12, 10);
+                graphics.DrawLine(pen, 2, 6.5f, 14, 6.5f);
+                break;
+            case ActionIcon.Note:
+                graphics.DrawPolygon(pen, new Point[] { new(3, 2), new(10, 2), new(13, 5), new(13, 14), new(3, 14) });
+                graphics.DrawLines(pen, new Point[] { new(10, 2), new(10, 5), new(13, 5) });
+                graphics.DrawLine(pen, 6, 8, 10, 8);
+                graphics.DrawLine(pen, 6, 11, 10, 11);
+                break;
+            case ActionIcon.Checkbox:
+            case ActionIcon.CheckboxChecked:
+                graphics.DrawRectangle(pen, 2.5f, 2.5f, 11, 11);
+                if (icon == ActionIcon.CheckboxChecked)
+                    graphics.DrawLines(pen, new PointF[] { new(5, 8), new(7, 10), new(11, 6) });
+                break;
+            case ActionIcon.Bulb:
+                using (var bulb = new GraphicsPath())
+                {
+                    bulb.AddBezier(6, 11, 6, 9, 3.5f, 9, 3.5f, 6);
+                    bulb.AddBezier(3.5f, 6, 3.5f, 0.5f, 12.5f, 0.5f, 12.5f, 6);
+                    bulb.AddBezier(12.5f, 6, 12.5f, 9, 10, 9, 10, 11);
+                    bulb.CloseFigure();
+                    graphics.DrawPath(pen, bulb);
+                }
+                graphics.DrawLine(pen, 6.8f, 14, 9.2f, 14);
+                break;
+            case ActionIcon.Paperclip:
+                graphics.TranslateTransform(8, 8);
+                graphics.RotateTransform(39);
+                graphics.TranslateTransform(-8, -8);
+                using (var clip = new GraphicsPath())
+                {
+                    clip.AddLine(5, 4.5f, 5, 10.5f);
+                    clip.AddArc(5, 7.5f, 6.4f, 6, 180, -180);
+                    clip.AddLine(11.4f, 10.5f, 11.4f, 3.8f);
+                    clip.AddArc(7.4f, 1.8f, 4, 4, 0, -180);
+                    clip.AddLine(7.4f, 3.8f, 7.4f, 10.4f);
+                    graphics.DrawPath(pen, clip);
+                }
                 break;
         }
 

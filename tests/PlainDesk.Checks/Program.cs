@@ -14,12 +14,13 @@ internal static class Program
         CheckStore(storage.Path);
         using var textStorage = new TemporaryDirectory(Directory.CreateTempSubdirectory("PlainDesk-check-text-").FullName);
         CheckTextStore(textStorage.Path);
+        CheckTypedStorage(Path.Combine(textStorage.Path, "typed"));
         CheckDesktop();
         CheckArrangement();
         CheckQuickPanel();
         CheckLauncher(storage.Path);
         CheckExtensions(storage.Path);
-        CheckPanel(args.FirstOrDefault());
+        CheckPanel(args.FirstOrDefault(), storage.Path);
     }
 
     private static void CheckExtensions(string directory)
@@ -102,7 +103,21 @@ internal static class Program
         Require(Descendants(quick).OfType<ListBox>().Single().Items.Count == 1, "search the full note body in the floating panel");
         quick.AcceptSelection();
         Require(copied == notes[1].Text && returned && !quick.Visible, "copy full memo and return focus");
-        Console.WriteLine("PASS floating full-text search, exact clipboard payload and focus-return callback");
+
+        Memo link = new(Guid.NewGuid(), "https://example.invalid/typed", MemoKind.Link);
+        Memo task = new(Guid.NewGuid(), "刷新结果", MemoKind.Todo);
+        LauncherTarget? opened = null;
+        Guid? completed = null;
+        using var typed = new QuickMemoPanel(_ => throw new InvalidOperationException("Unexpected copy"), _ => { },
+            launch: target => opened = target, toggleTodo: id => completed = id);
+        typed.SyncNotes([link, task]);
+        var search = Descendants(typed).OfType<TextBox>().Single();
+        search.Text = "链接";
+        typed.AcceptSelection();
+        search.Text = "待办";
+        typed.AcceptSelection();
+        Require(opened == link.GetLauncherTarget() && completed == task.Id, "floating entry results use their type-specific action");
+        Console.WriteLine("PASS floating search, exact clipboard payload, focus return and typed entry actions");
     }
 
     private static void CheckArrangement()
@@ -147,6 +162,53 @@ internal static class Program
         Console.WriteLine("PASS TXT migration, external rename/edit, conflict preservation and recovery");
     }
 
+    private static void CheckTypedStorage(string root)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "notes")).FullName;
+        string index = Path.Combine(root, "notes.index.json");
+        Memo old = Memo.Create("原有备忘\r\n\t保留缩进");
+        const string name = "old.txt";
+        File.WriteAllText(Path.Combine(folder, name), old.Text);
+        File.WriteAllText(index, JsonSerializer.Serialize(new[] { new { old.Id, Name = name,
+            Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(old.Text))) } }));
+        var store = new TextMemoStore(root);
+        Memo[] baseline = store.Open(() => [], () => false);
+        Require(baseline.SequenceEqual([old]), "old index defaults to memo and retains the original identity and contents");
+
+        Memo script = Memo.Create("  echo hello\r\n\trem line two") with
+        {
+            Kind = MemoKind.Script, Title = "构建脚本", Shell = ScriptShell.Cmd
+        };
+        Memo file = Memo.Create(Path.Combine(root, "会议资料 example.txt")) with { Kind = MemoKind.File };
+        File.WriteAllText(file.Text, "这份文件独立于备忘库。");
+        Memo todo = Memo.Create("检查文本文件") with { Kind = MemoKind.Todo };
+        Memo[] entries = store.Save(baseline, [old, script, file, todo]).Notes;
+        Require(entries.SequenceEqual([old, script, file, todo]), "save types with the ordered entries");
+        File.Move(Path.Combine(folder, $"{script.Id:N}.txt"), Path.Combine(folder, "script.txt"));
+        store = new TextMemoStore(root);
+        Require(store.Open(() => [], () => false).SequenceEqual(entries), "reopen a typed entry after an external rename");
+
+        File.WriteAllText(Path.Combine(folder, $"{todo.Id:N}.txt"), "外部修改后的待办");
+        Memo[] completed = Memo.ToggleTodo(entries, todo.Id);
+        completed[^1] = completed[^1] with { Title = "本周检查" };
+        Memo[] done = store.Save(entries, completed).Notes;
+        Require(done[^1] == completed[^1] with { Text = "外部修改后的待办" }, "merge title and completion with an external text edit");
+        store = new TextMemoStore(root);
+        Require(store.Open(() => [], () => false).SequenceEqual(done), "restore the completed state from the index");
+
+        File.WriteAllText(Path.Combine(folder, "script.txt"), "external edit");
+        var conflict = store.Save(done, [done[0], done[1] with { Text = "application edit" }, done[2], done[3]]);
+        Require(conflict.Conflict && conflict.Notes.Where(entry => entry.Kind == MemoKind.Script)
+            .Select(entry => (entry.Title, entry.Shell, entry.Text))
+            .SequenceEqual([(script.Title, script.Shell, "external edit"), (script.Title, script.Shell, "application edit")]),
+            "both conflict versions retain their titles, type and shell");
+        File.WriteAllText(index, "{ invalid");
+        Memo[] restored = new TextMemoStore(root).Open(() => [], () => true);
+        Require(restored[^1] == done[^1] && restored[1].Kind == MemoKind.Script && restored[1].Shell == ScriptShell.Cmd
+            && restored[2] == file, "backup restores type, shell, file path and completion state");
+        Console.WriteLine("PASS entry type and completion storage, legacy compatibility, rename, concurrent edit and recovery");
+    }
+
     private static void CheckStore(string folder)
     {
         string notesPath = Path.Combine(folder, "notes.json");
@@ -160,12 +222,12 @@ internal static class Program
             Require(original.Select(memo => memo.Id).Distinct().Count() == 3, "stable IDs for duplicate bodies");
             Require(store.Read(() => false).SequenceEqual(original), "IDs persisted during migration");
             store.Save([original[2], original[0], original[1]]);
-            store.SaveDraft(new MemoDraft(original[0].Id, "未保存\n\t草稿  "));
+            store.SaveDraft(new MemoDraft(original[0].Id, "未保存\n\t草稿  ", Title: "草稿标题"));
             store.SavePreferences(new DesktopPreferences("monitor-test", 160, 520, false, 6));
         }
         using (var store = new NoteStore(folder))
         {
-            Require(store.ReadDraft()?.Text == "未保存\n\t草稿  ", "draft survives reopening");
+            Require(store.ReadDraft() is { Text: "未保存\n\t草稿  ", Title: "草稿标题" }, "draft and title survive reopening");
             Require(store.ReadPreferences() == new DesktopPreferences("monitor-test", 160, 520, false, 6), "preferences survive reopening");
             store.SaveDraft(null);
             Require(store.ReadDraft() is null, "draft clears");
@@ -230,7 +292,7 @@ internal static class Program
         Console.WriteLine("PASS display choice, disconnect/reconnect selection and isolated login-startup registration");
     }
 
-    private static void CheckPanel(string? capture)
+    private static void CheckPanel(string? capture, string directory)
     {
         string text = "第一行 PowerShell\r\n  Get-ChildItem\r\n\t第三行\r\n隐藏关键词";
         Memo[] records = [Memo.Create("第一条"), Memo.Create(text), Memo.Create("第三条")];
@@ -238,6 +300,8 @@ internal static class Program
         MemoDraft? pending = null;
         DesktopPreferences preferences = new();
         string? copied = null;
+        LauncherTarget? opened = null;
+        Memo? startedScript = null;
         bool denyClipboard = false;
         using var host = new OffscreenHost
         {
@@ -250,9 +314,18 @@ internal static class Program
         using (var panel = Open())
         {
             var search = Descendants(panel).OfType<TextBox>().Single();
+            var searchToggle = Descendants(panel).OfType<ActionButton>().Single(button => button.Icon == ActionIcon.Search);
+            var actions = searchToggle.Parent!.Controls.OfType<ActionButton>().ToArray();
+            Require(actions.Select(button => button.Icon).SequenceEqual([ActionIcon.Search, ActionIcon.Sort, ActionIcon.Add]) &&
+                actions.All(button => button.Top == searchToggle.Top && button.AccessibleName == button.Text) &&
+                actions.Zip(actions.Skip(1)).All(pair => pair.Second.Left - pair.First.Right <= searchToggle.Width / 4),
+                "search, sort and add form a single compact group in the header");
+            Require(!search.Visible && searchToggle.AccessibleName == "全文搜索", "search starts behind its named icon");
+            searchToggle.PerformClick();
+            Require(search.Visible, "search icon reveals the input");
             search.Text = "隐藏关键词";
             Require(Descendants(panel).OfType<MemoPreview>().Select(row => row.Text).SequenceEqual([text]), "search beyond preview");
-            Click(panel, "全文");
+            ClickRowAction(panel, "只读查看全文");
             var reader = Descendants(panel).OfType<RichTextBox>().Single();
             Require(reader.ReadOnly && Normalize(reader.Text) == Normalize(text), "read-only full text includes hidden line");
             reader.Select(4, 10);
@@ -260,12 +333,13 @@ internal static class Program
             Click(panel, "复制");
             Require(copied == reader.SelectedText, "copy only the selected part in the reader");
             Click(panel, "返回");
-            search.Clear();
-            Require(Descendants(panel).OfType<MemoPreview>().Select(row => row.Text).SequenceEqual(records.Select(memo => memo.Text)), "clearing search restores manual order");
+            Click(panel, "关闭搜索");
+            Require(!search.Visible && search.TextLength == 0 &&
+                Descendants(panel).OfType<MemoPreview>().Select(row => row.Text).SequenceEqual(records.Select(memo => memo.Text)),
+                "closing search clears the query and restores manual order");
             preferences = preferences with { Reference = ReferencePlacement.Right };
             panel.ApplyPreferences(preferences);
-            var rowToFavorite = Descendants(panel).OfType<MemoPreview>().ElementAt(1);
-            rowToFavorite.ContextMenuStrip!.Items[0].PerformClick();
+            ClickRowAction(panel, "加入常用备忘", 1);
             var favoriteList = Descendants(panel).OfType<ListBox>().Single();
             Require(favoriteList.Items.Count == 1 && preferences.Favorites?.Single() == records[1].Id,
                 "pin a note into the visible reference region");
@@ -276,38 +350,40 @@ internal static class Program
             Require(referenceRegion.Visible && favoriteList.Items.Count == 1, "restore the local reference region when the other display is absent");
             var previews = Descendants(panel).OfType<MemoPreview>().ToArray();
             previews[0].PerformClick();
-            previews[1].PerformClick();
-            Require(copied == text && previews[1].Parent!.Controls.OfType<Label>().Any(label => label.Text == "已复制") &&
-                !previews[0].Parent!.Controls.OfType<Label>().Any(label => label.Text == "已复制"), "copy confirms the latest row and uses the full text");
+            ClickRowAction(panel, "复制整条备忘", 1);
+            previews = Descendants(panel).OfType<MemoPreview>().ToArray();
+            Require(copied == text && previews[1].Parent!.Controls.OfType<Label>().Any(label => label.AccessibleName == "已复制") &&
+                !previews[0].Parent!.Controls.OfType<Label>().Any(label => label.AccessibleName == "已复制"),
+                "copy confirms the latest row and uses the full text");
             denyClipboard = true;
             previews[2].PerformClick();
             Require(previews[2].Parent!.Controls.OfType<Label>().Any(label => label.Text == "复制失败"), "clipboard failure is shown by the row");
             denyClipboard = false;
 
-            Click(panel, "编辑", 1);
+            ClickRowAction(panel, "编辑备忘", 1);
             var editor = Descendants(panel).OfType<RichTextBox>().Single();
             Require(editor.WordWrap && editor.ScrollBars == RichTextBoxScrollBars.Vertical, "editor wraps by default");
-            var wrap = Descendants(panel).OfType<CheckBox>().Single();
-            var tabs = Descendants(panel).OfType<NumericUpDown>().Single();
             int tabIndex = editor.Text.IndexOf('\t');
             int firstStop = editor.GetPositionFromCharIndex(tabIndex + 1).X - editor.GetPositionFromCharIndex(tabIndex).X;
-            wrap.Checked = false;
-            tabs.Value = 7;
+            preferences = preferences with { Wrap = false, TabWidth = 7 };
+            panel.ApplyPreferences(preferences);
+            editor = Descendants(panel).OfType<RichTextBox>().Single();
             Require(!editor.WordWrap && editor.ScrollBars == RichTextBoxScrollBars.Both, "editor can scroll sideways");
             int secondStop = editor.GetPositionFromCharIndex(tabIndex + 1).X - editor.GetPositionFromCharIndex(tabIndex).X;
             Require(secondStop > firstStop && preferences.TabWidth == 7, $"Tab width changes in the native editor ({firstStop} → {secondStop})");
             Require(Normalize(editor.Text) == Normalize(text), "folding and tabs leave text intact");
-            Click(panel, "删除");
+            Click(panel, "取消");
+            ClickRowAction(panel, "删除备忘", 1);
             Require(saved.SequenceEqual([records[0], records[2]]), "delete note");
-            Click(panel, "撤销删除");
-            Require(saved.SequenceEqual(records), "undo restores original order and identity");
+            saved = records;
+            panel.RefreshMemos(saved);
 
             Click(panel, "排序");
-            Click(panel, "置顶", 2);
+            Click(panel, "移到最前", 2);
             Require(saved.SequenceEqual([records[2], records[0], records[1]]), "move to the top in one action");
             Click(panel, "完成");
-            Click(panel, "编辑", 2);
-            Click(panel, "复制为新备忘");
+            ClickRowAction(panel, "编辑备忘", 2);
+            Click(panel, "复制为新条目");
             var copy = Descendants(panel).OfType<RichTextBox>().Single();
             Require(Normalize(copy.Text) == Normalize(text) && pending?.MemoId is null && pending?.NewMemoId is not null, "duplicating opens an independent draft");
             copy.AppendText("\n  继续编辑  ");
@@ -326,17 +402,11 @@ internal static class Program
             var before = Descendants(panel).OfType<MemoPreview>().First().Width;
             panel.ApplyPreferences(preferences with { TextSize = 160, ListWidth = 520, Reference = ReferencePlacement.Hidden });
             Require(Descendants(panel).OfType<MemoPreview>().First().Width < before, "list width updates immediately");
-            Click(panel, "编辑", 1);
+            ClickRowAction(panel, "编辑备忘", 1);
             Descendants(panel).OfType<RichTextBox>().Single().AppendText("取消内容");
             Require(panel.FlushDraft() && pending is not null, "persist changes before testing cancellation");
             Click(panel, "取消");
             Require(pending is null, "cancel clears editing draft");
-            if (capture is not null)
-            {
-                using var image = new Bitmap(panel.Width, panel.Height);
-                panel.DrawToBitmap(image, panel.ClientRectangle);
-                image.Save(capture, ImageFormat.Png);
-            }
         }
         pending = new MemoDraft(null, saved[^1].Text, saved[^1].Id);
         using (var panel = Open())
@@ -344,7 +414,137 @@ internal static class Program
             Require(Descendants(panel).OfType<MemoPreview>().Count() == saved.Length, "an already saved draft does not reopen or duplicate");
             Require(panel.FlushDraft() && pending is null, "clear stale draft left after a completed save");
         }
-        Console.WriteLine("PASS search, reader, delete and undo, move-to-first, duplicate, resumed draft, font/width and native wrap/tab controls");
+        Console.WriteLine("PASS search, reader, delete, move-to-first, duplicate, resumed draft, font/width and native wrap/tab controls");
+
+        saved = [Memo.Create("https://example.invalid/reference")];
+        using (var panel = Open())
+        {
+            ClickRowAction(panel, "编辑备忘");
+            var types = Descendants(panel).OfType<ActionButton>().Where(button => button.Tag is MemoKind).ToArray();
+            Require(types.Length == 7 && types.Single(button => button.AccessibleDescription == "当前类型").Tag is MemoKind.Memo
+                && types.Any(button => button.AccessibleName == "软件（快捷方式）"), "show seven named type buttons and select the existing type");
+            Click(panel, "链接");
+            Require(ContentInput(panel) is TextBox { Multiline: false, AccessibleName: "链接网址" }, "link uses a dedicated single-line URL field");
+            TitleInput(panel).Text = "项目资料";
+            Require(panel.FlushDraft() && pending is { Kind: MemoKind.Link, Title: "项目资料" }, "persist the selected type and title in a draft");
+        }
+        using (var panel = Open())
+        {
+            Require(ContentInput(panel).AccessibleName == "链接网址" && TitleInput(panel).Text == "项目资料", "restore both the draft type and title");
+            Click(panel, "保存");
+            RunEntry(0);
+            Require(saved[0].Kind == MemoKind.Link && opened?.Kind == LauncherKind.Website && opened.Address == saved[0].Text,
+                "clicking a link opens its URL");
+
+            Add(MemoKind.Script, "  Write-Output 'one'\r\n\t# next line", "构建脚本");
+            RunEntry(1);
+            Require(startedScript == saved[1] && startedScript.Shell == ScriptShell.PowerShell,
+                "clicking a script runs its complete text with the selected shell");
+            ClickRowAction(panel, "复制整条脚本", 1);
+            Require(copied == saved[1].Text, "the row menu copies the complete script without launching it");
+            var scriptPreview = Descendants(panel).OfType<MemoPreview>().ElementAt(1);
+            var scriptRow = scriptPreview.Parent!;
+            var typeLabel = scriptRow.Controls.OfType<EntryTypeLabel>().Single();
+            var feedback = scriptRow.Controls.OfType<Label>().Single(label => label.AccessibleName == "已复制");
+            var more = scriptRow.Controls.OfType<ActionButton>().Single(button => button.Icon == ActionIcon.More);
+            Require(scriptPreview.Text == "构建脚本" && typeLabel.Icon == ActionIcon.Code && scriptPreview.Left == 0
+                && scriptPreview.Right <= typeLabel.Left && typeLabel.Right <= more.Left
+                && feedback.Left == typeLabel.Left && feedback.Right == typeLabel.Right && feedback.Bottom <= scriptRow.Height,
+                "preview starts on the left and the type and feedback share the right-side space");
+            Add(MemoKind.Software, Environment.ProcessPath!);
+            RunEntry(2);
+            Require(saved[2].Kind == MemoKind.Software && opened?.Kind == LauncherKind.Application && opened.Address == saved[2].Text,
+                "software uses the existing launcher");
+            Add(MemoKind.Todo, "核对更新");
+            RunEntry(3);
+            Require(saved[3].Completed && Descendants(panel).OfType<EntryTypeLabel>()
+                .Any(label => label.Icon == ActionIcon.CheckboxChecked && label.AccessibleName == "待办，已完成"),
+                "a completed task is saved and marked in the list");
+            RunEntry(3);
+            Require(!saved[3].Completed, "the task can be reopened");
+            Add(MemoKind.Tip, "检查路径时先复制原文");
+            RunEntry(4);
+            Require(saved[4].Kind == MemoKind.Tip && copied == saved[4].Text, "tip action copies its text");
+            const string filename = "会议资料 example.txt";
+            string path = Path.Combine(directory, filename);
+            File.WriteAllText(path, "文件正文");
+            Add(MemoKind.File, path);
+            RunEntry(5);
+            Require(saved[5].Kind == MemoKind.File && opened?.Kind == LauncherKind.File && opened.Resolve() == path,
+                "clicking a file uses the full, exact path for its associated application");
+            Require(Descendants(panel).OfType<MemoPreview>().ElementAt(5).Text == path, "a blank file title uses the full path");
+            Expect<FileNotFoundException>(() => (opened! with { Address = directory }).Resolve());
+            Expect<FileNotFoundException>(() => (opened! with { Address = path + ".missing" }).Resolve());
+
+            Click(panel, "全文搜索");
+            var search = Descendants(panel).OfType<TextBox>().Single();
+            search.Text = "项目资料";
+            Require(Descendants(panel).OfType<MemoPreview>().Single().Text == saved[0].Title, "desktop search includes the title");
+            search.Text = "next line";
+            Require(Descendants(panel).OfType<MemoPreview>().Single().Text == saved[1].Title, "desktop search includes undisplayed content");
+            Click(panel, "关闭搜索");
+            ClickRowAction(panel, "编辑脚本", 1);
+            Click(panel, "CMD");
+            Require(TitleInput(panel).Text == "构建脚本" && ContentInput(panel).AccessibleName == "CMD 命令"
+                && panel.FlushDraft() && pending?.Shell == ScriptShell.Cmd, "switching shells preserves title and records the shell in the draft");
+            ContentInput(panel).Text = "echo one\r\nrem next line";
+            Click(panel, "保存");
+            RunEntry(1);
+            Require(startedScript == saved[1] && startedScript.Shell == ScriptShell.Cmd, "CMD scripts use the CMD runner");
+            Click(panel, "新增");
+            TitleInput(panel).Text = "待转换";
+            ContentInput(panel).Text = "第一行\n第二行";
+            Click(panel, "链接");
+            Require(TitleInput(panel).Text == "待转换" && Normalize(ContentInput(panel).Text) == "第一行\n第二行",
+                "changing type preserves the title and multiline content for correction");
+            ContentInput(panel).Text = "file:///C:/invalid";
+            Click(panel, "保存");
+            Require(saved.Length == 6 && Descendants(panel).OfType<Label>().Any(label => label.Text.Contains("HTTPS 网址。")),
+                "validate the address with the existing launcher rules");
+            Click(panel, "取消");
+            ClickRowAction(panel, "编辑链接");
+            TitleInput(panel).Clear();
+            Require(panel.FlushDraft() && pending?.Title == string.Empty, "clearing a title is represented in drafts");
+            Click(panel, "保存");
+            Require(saved[0].Title is null && Descendants(panel).OfType<MemoPreview>().First().Text == saved[0].Text,
+                "clearing a title restores the content on the desktop");
+            panel.RefreshMemos([.. saved, Memo.Create("会议记录\r\n把下周需要核对的资料列在这里。")]);
+            Require(Descendants(panel).OfType<EntryTypeLabel>().Select(label => label.Icon).SequenceEqual(
+                [ActionIcon.Link, ActionIcon.Code, ActionIcon.Window, ActionIcon.Checkbox, ActionIcon.Bulb, ActionIcon.Paperclip, ActionIcon.Note]),
+                "each type has its own icon and reopening a task clears its checkmark");
+            using Graphics graphics = panel.CreateGraphics();
+            var preview = MemoPreview.Measure(graphics, "首行\r\n保留在内容里", 500, 0, panel.Font, panel.Font);
+            Require(preview.Lines.Length == 1 && preview.IsTruncated, "the desktop uses one line even when the content has several");
+            if (capture is not null)
+            {
+                panel.ApplyPreferences(preferences with { TextSize = 115, ListWidth = 740, Reference = ReferencePlacement.Hidden });
+                CapturePanel(panel, capture);
+            }
+
+            void RunEntry(int index) => Descendants(panel).OfType<MemoPreview>().ElementAt(index).PerformClick();
+            void Add(MemoKind kind, string text, string? title = null)
+            {
+                Click(panel, "新增");
+                Click(panel, kind.Label());
+                Require((ContentInput(panel) is TextBox { Multiline: false }) == (kind is MemoKind.Software or MemoKind.File),
+                    "the editor uses an input appropriate to the selected kind");
+                Require(Descendants(panel).OfType<ActionButton>().Any(button => button.Text == "选择文件" && button.Visible)
+                    == (kind is MemoKind.Software or MemoKind.File), "only path-based entries offer a file picker");
+                TitleInput(panel).Text = title ?? string.Empty;
+                ContentInput(panel).Text = text;
+                if (capture is not null && kind is MemoKind.Script or MemoKind.File)
+                    CapturePanel(panel, Path.ChangeExtension(capture, $".{kind.ToString().ToLowerInvariant()}.png"));
+                Click(panel, "保存");
+            }
+        }
+        pending = new MemoDraft(saved[0].Id, saved[0].Text, OriginalText: saved[0].Text, Kind: saved[0].Kind, Title: "只改标题");
+        using (var panel = Open())
+        {
+            Require(TitleInput(panel).Text == "只改标题", "a title-only draft is restored even if its content and type match the saved entry");
+            Click(panel, "保存");
+            Require(saved[0].Title == "只改标题", "save the recovered title");
+        }
+        Console.WriteLine("PASS desktop type-specific fields, one-line title and fallback, draft recovery, copy/open actions and search");
 
         DesktopPanel Open()
         {
@@ -354,7 +554,7 @@ internal static class Program
                     if (denyClipboard)
                         throw new System.Runtime.InteropServices.ExternalException("test clipboard unavailable");
                     copied = text;
-                });
+                }, target => opened = target, entry => startedScript = entry);
             host.Controls.Add(panel);
             panel.Show();
             panel.Fit(host.ClientSize, host.ClientRectangle, panel.DeviceDpi);
@@ -363,8 +563,38 @@ internal static class Program
         }
     }
 
+    private static TextBox TitleInput(Control root) => Descendants(root).OfType<TextBox>().Single(input => input.AccessibleName == "标题");
+
+    private static TextBoxBase ContentInput(Control root) => Descendants(root).OfType<TextBoxBase>()
+        .Single(input => input.Visible && input.AccessibleName is not ("标题" or "全文搜索"));
+
+    private static void CapturePanel(Control panel, string path)
+    {
+        using var image = new Bitmap(panel.Width, panel.Height);
+        panel.DrawToBitmap(image, panel.ClientRectangle);
+        image.Save(path, ImageFormat.Png);
+    }
+
     private static void Click(Control root, string name, int occurrence = 0) =>
         Descendants(root).OfType<Button>().Where(button => button.Text == name).ElementAt(occurrence).PerformClick();
+
+    private static void ClickRowAction(Control root, string name, int occurrence = 0)
+    {
+        FindTrigger().PerformClick();
+        var trigger = FindTrigger();
+        var actions = Descendants(root).OfType<Panel>().Single(panel => panel.AccessibleName == "条目操作");
+        var options = actions.Controls.OfType<ActionButton>().ToArray();
+        Require(trigger.Text == "收起条目操作" && actions.Visible && options.Length == 5, "the selected row expands its own actions");
+        Require(options.All(button => button.AccessibleName == button.Text && button.Left == options[0].Left) &&
+            options.Zip(options.Skip(1)).All(pair => pair.First.Bottom <= pair.Second.Top),
+            "row actions have accessible names and stack vertically");
+        options.Single(item => item.AccessibleName == name).PerformClick();
+        Require(!Descendants(root).OfType<ActionButton>().Any(button => button.Text == "收起条目操作"),
+            "the row closes when an action is selected");
+
+        ActionButton FindTrigger() => Descendants(root).OfType<ActionButton>()
+            .Where(button => button.Icon == ActionIcon.More).ElementAt(occurrence);
+    }
 
     private static IEnumerable<Control> Descendants(Control root)
     {
