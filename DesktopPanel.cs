@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using static PlainDesk.DesktopTheme;
 
 namespace PlainDesk;
 
@@ -6,16 +7,9 @@ internal sealed class DesktopPanel : Form
 {
     private enum View { Notes, Editor, Order }
 
-    internal static readonly Color Background = Color.FromArgb(41, 38, 56);
-    private static readonly Color Surface = Color.FromArgb(51, 47, 68);
-    internal static readonly Color TextColor = Color.FromArgb(250, 247, 255);
-    private static readonly Color Muted = Color.FromArgb(209, 202, 223);
-    private static readonly Color Accent = Color.FromArgb(223, 210, 255);
-    private static readonly Color Divider = Color.FromArgb(84, 77, 106);
-
-    private readonly Font headingFont = new("Segoe UI", 22f, FontStyle.Bold);
+    private readonly Font headingFont = CreateMonoFont(20f, FontStyle.Bold);
     private readonly Font interfaceFont = new("Microsoft YaHei UI", 9f);
-    private readonly Font memoFont = new("Segoe UI", 10f);
+    private readonly Font memoFont = CreateMonoFont(10.5f);
     private readonly Panel header = new();
     private readonly Panel body = new();
     private readonly Label rule = new();
@@ -41,7 +35,7 @@ internal sealed class DesktopPanel : Form
         FormBorderStyle = FormBorderStyle.None;
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Background;
-        ForeColor = TextColor;
+        ForeColor = DesktopTheme.Text;
         Font = interfaceFont;
 
         status.AutoEllipsis = true;
@@ -123,7 +117,7 @@ internal sealed class DesktopPanel : Form
                 _ => "PlainDesk"
             },
             Font = headingFont,
-            ForeColor = TextColor,
+            ForeColor = DesktopTheme.Text,
             TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true
         };
@@ -168,7 +162,7 @@ internal sealed class DesktopPanel : Form
             AccessibleName = "备忘正文",
             Text = draft ?? (editingIndex.HasValue ? notes[editingIndex.Value] : string.Empty),
             BackColor = Surface,
-            ForeColor = TextColor,
+            ForeColor = DesktopTheme.Text,
             BorderStyle = BorderStyle.FixedSingle,
             Font = memoFont,
             Dock = DockStyle.Fill
@@ -278,12 +272,12 @@ internal sealed class DesktopPanel : Form
             FlatStyle = FlatStyle.Flat,
             UseVisualStyleBackColor = false,
             BackColor = primary ? Accent : Background,
-            ForeColor = primary ? Background : TextColor,
+            ForeColor = primary ? AccentInk : DesktopTheme.Text,
             Cursor = Cursors.Hand,
             Margin = Padding.Empty
         };
         button.FlatAppearance.BorderColor = primary ? Accent : Divider;
-        button.FlatAppearance.MouseOverBackColor = primary ? Color.White : Surface;
+        button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(0x91, 0xc7, 0xf3) : Hover;
         button.Click += (_, _) => action();
         return button;
     }

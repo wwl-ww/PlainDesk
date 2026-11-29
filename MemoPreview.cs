@@ -2,7 +2,6 @@ namespace PlainDesk;
 
 internal sealed class MemoPreview : Button
 {
-    private static readonly Color Hover = Color.FromArgb(67, 60, 88);
     private const int MaxLines = 3;
     private readonly int inset;
 
@@ -30,7 +29,7 @@ internal sealed class MemoPreview : Button
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        Color background = ClientRectangle.Contains(PointToClient(Cursor.Position)) ? Hover : Parent!.BackColor;
+        Color background = ClientRectangle.Contains(PointToClient(Cursor.Position)) ? DesktopTheme.Hover : Parent!.BackColor;
         e.Graphics.Clear(background);
 
         int lineHeight = LineHeight(e.Graphics, Font);
@@ -39,13 +38,13 @@ internal sealed class MemoPreview : Button
         int height = lines * lineHeight;
         var textArea = new RectangleF(inset, Math.Max(0, (Height - height) / 2), width, height);
         using var format = CreateFormat();
-        using var brush = new SolidBrush(DesktopPanel.TextColor);
+        using var brush = new SolidBrush(DesktopTheme.Text);
         e.Graphics.DrawString(Text, Font, brush, textArea, format);
 
         if (Focused && ShowFocusCues)
         {
             var focus = Rectangle.Inflate(ClientRectangle, -2, -2);
-            ControlPaint.DrawFocusRectangle(e.Graphics, focus, DesktopPanel.TextColor, background);
+            ControlPaint.DrawFocusRectangle(e.Graphics, focus, DesktopTheme.Text, background);
         }
     }
 
