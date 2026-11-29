@@ -332,7 +332,8 @@ internal static partial class Program
                     "copy confirms the latest row and uses the full text");
                 denyClipboard = true;
                 previews[2].PerformClick();
-                Require(previews[2].Parent!.Controls.OfType<Label>().Any(label => label.Text == "复制失败"), "clipboard failure is shown by the row");
+                Require(previews[2].Parent!.Controls.OfType<Label>().Any(label => label.Text == "×" && label.AccessibleName == "复制失败"),
+                    "clipboard failure has a visual icon and an accessible description");
                 denyClipboard = false;
 
                 ActionButton[] options = OpenRowActions(panel, 1);
@@ -446,7 +447,7 @@ internal static partial class Program
                 var typeLabel = scriptRow.Controls.OfType<EntryTypeLabel>().Single();
                 var feedback = scriptRow.Controls.OfType<Label>().Single(label => label.AccessibleName == "已复制");
                 var more = scriptRow.Controls.OfType<ActionButton>().Single(button => button.Icon == ActionIcon.More);
-                Require(scriptPreview.Text == "构建脚本" && typeLabel.Icon == ActionIcon.Code && scriptPreview.Left == 0
+                Require(scriptPreview.Text == "构建脚本" && typeLabel.Icon == ActionIcon.Code && typeLabel.Text.Length == 0 && scriptPreview.Left == 0
                     && scriptPreview.Right <= typeLabel.Left && typeLabel.Right <= more.Left
                     && feedback.Left == typeLabel.Left && feedback.Right == typeLabel.Right && feedback.Bottom <= scriptRow.Height,
                     "preview starts on the left and the type and feedback share the right-side space");
@@ -510,9 +511,12 @@ internal static partial class Program
                 Require(saved[0].Title is null && Descendants(panel).OfType<MemoPreview>().First().Text == saved[0].Text,
                     "clearing a title restores the content on the desktop");
                 panel.RefreshMemos([.. saved, Memo.Create("会议记录\r\n把下周需要核对的资料列在这里。")]);
-                Require(Descendants(panel).OfType<EntryTypeLabel>().Select(label => label.Icon).SequenceEqual(
-                    [ActionIcon.Link, ActionIcon.Code, ActionIcon.Window, ActionIcon.Checkbox, ActionIcon.Bulb, ActionIcon.Paperclip, ActionIcon.Note]),
+                var typeLabels = Descendants(panel).OfType<EntryTypeLabel>().ToArray();
+                Require(typeLabels.Select(label => label.Icon).SequenceEqual(
+                    [ActionIcon.Link, ActionIcon.Terminal, ActionIcon.Window, ActionIcon.Checkbox, ActionIcon.Bulb, ActionIcon.Paperclip, ActionIcon.Note]),
                     "each type has its own icon and reopening a task clears its checkmark");
+                Require(typeLabels.All(label => label.Text.Length == 0 && !string.IsNullOrWhiteSpace(label.AccessibleName)),
+                    "row type indicators use icons with accessible names and no visible text");
                 using Graphics graphics = panel.CreateGraphics();
                 var preview = MemoPreviewLayout.Measure(graphics, "首行\r\n保留在内容里", 500, 0, panel.Font, panel.Font);
                 Require(preview.Line.HasValue && preview.IsTruncated, "the desktop uses one line even when the content has several");
@@ -569,7 +573,7 @@ internal static partial class Program
                     if (denyClipboard)
                         throw new System.Runtime.InteropServices.ExternalException("test clipboard unavailable");
                     copied = text;
-                }, target => opened = target, entry => startedScript = entry);
+                }, target => opened = target, entry => { startedScript = entry; return Task.FromResult<int?>(0); });
             host.Controls.Add(panel);
             panel.Show();
             panel.UpdateWorkspace(panel.Workspace with { DisplaySize = host.ClientSize, WorkArea = host.ClientRectangle, Dpi = panel.DeviceDpi });

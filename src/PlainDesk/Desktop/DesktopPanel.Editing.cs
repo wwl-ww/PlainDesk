@@ -195,7 +195,8 @@ internal sealed partial class DesktopPanel
         void AddShellButton(ScriptShell shell, int left, int top, int size)
         {
             bool selected = shell == EditorShell();
-            var button = MakeButton(shell.Label(), ActionIcon.Code, () => SelectScriptShell(shell), primary: selected);
+            var button = MakeButton(shell.Label(), EntryTypeLabel.IconFor(MemoKind.Script, shell: shell),
+                () => SelectScriptShell(shell), primary: selected);
             button.AccessibleDescription = selected ? "当前命令解释器" : null;
             button.Tag = shell;
             button.SetBounds(left, top, Math.Min(size, width - left), labelHeight);

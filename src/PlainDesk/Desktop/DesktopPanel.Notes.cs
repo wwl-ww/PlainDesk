@@ -5,7 +5,8 @@ namespace PlainDesk;
 
 internal sealed partial class DesktopPanel
 {
-    private const int TypeLabelWidth = 60;
+    private const int TypeIconWidth = 32;
+    private readonly Dictionary<Guid, (object Token, EntryActionResult Result)> scriptRuns = new();
     private const int WindowedListThreshold = 64;
     private const int OverscanRows = 2;
     private readonly Dictionary<Guid, CachedPreview> previews = new();
@@ -25,6 +26,12 @@ internal sealed partial class DesktopPanel
         var entryIds = notes.Select(note => note.Id).ToHashSet();
         foreach (Guid id in previews.Keys.Where(id => !entryIds.Contains(id)).ToArray())
             previews.Remove(id);
+        if (scriptRuns.Count > 0)
+        {
+            var scriptIds = notes.Where(note => note.Kind == MemoKind.Script).Select(note => note.Id).ToHashSet();
+            foreach (Guid id in scriptRuns.Keys.Where(id => !scriptIds.Contains(id)).ToArray())
+                scriptRuns.Remove(id);
+        }
 
         if (listEntries.Length == 0)
         {
@@ -52,7 +59,7 @@ internal sealed partial class DesktopPanel
         listRowHeight = Math.Max(D(46), Math.Max(regular, bold) + D(20));
         int totalHeight = listRowHeight * listEntries.Length;
         listWidth = Math.Max(1, width - (totalHeight > limit ? SystemInformation.VerticalScrollBarWidth : 0));
-        listToolsWidth = D(TypeLabelWidth) + D(view == View.Order ? 126 : 50);
+        listToolsWidth = D(TypeIconWidth) + D(view == View.Order ? 126 : 50);
         SetListScroll(totalHeight > limit ? totalHeight : 0);
         return Math.Min(totalHeight, limit);
     }
@@ -245,7 +252,7 @@ internal sealed partial class DesktopPanel
         var separator = new Label { BackColor = Divider, TabStop = false };
         separator.SetBounds(0, contentHeight - 1, width, 1);
         int contentWidth = Math.Max(1, width - toolsWidth);
-        typeLabel.SetBounds(contentWidth, (contentHeight - D(20)) / 2, D(TypeLabelWidth), D(20));
+        typeLabel.SetBounds(contentWidth, (contentHeight - D(20)) / 2, D(TypeIconWidth), D(20));
         row.Controls.Add(typeLabel);
         if (!ordering && note.Kind == MemoKind.Todo)
         {
@@ -280,13 +287,15 @@ internal sealed partial class DesktopPanel
             var feedback = new Label
             {
                 AutoEllipsis = true, LiveSetting = AutomationLiveSetting.Polite,
-                TextAlign = ContentAlignment.MiddleRight, Visible = false
+                TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, D(5), 0), Visible = false
             };
             feedback.SetBounds(typeLabel.Left, typeLabel.Bottom, typeLabel.Width, D(18));
             row.Controls.Add(feedback);
             row.Feedback = feedback;
             if (feedbackId == note.Id)
                 LayoutRowMetadata(row, rowFeedback);
+            else if (scriptRuns.TryGetValue(note.Id, out var scriptRun))
+                LayoutRowMetadata(row, scriptRun.Result);
             bool expanded = expandedMemoId == note.Id;
             var more = MakeButton(MemoActionLabel(expanded), ActionIcon.More, () => ToggleMemoActions(note.Id),
                 iconOnly: true, tint: Accent);
@@ -387,11 +396,33 @@ internal sealed partial class DesktopPanel
 
     private void ActivateEntry(Memo entry)
     {
+        object? runToken = entry.Kind == MemoKind.Script ? new object() : null;
         EntryActionResult result = EntryActions.Activate(entry, writeClipboard, openTarget, ToggleTodo, runScript,
-            readScript, ReviewScript);
+            readScript, ReviewScript, runToken is null ? null : EntryActions.PostScriptFeedback(this,
+                finished => CompleteScriptRun(entry.Id, runToken, finished)));
+        if (runToken is not null)
+        {
+            scriptRuns[entry.Id] = (runToken, result);
+            if (feedbackId == entry.Id)
+            {
+                feedbackId = null;
+                rowFeedbackTimer.Stop();
+            }
+            RestoreRowFeedback(entry.Id);
+            return;
+        }
         ShowRowFeedback(entry.Id, result);
         if (result.Success && entry.Kind == MemoKind.Todo)
             FocusMemo(entry.Id);
+    }
+
+    private void CompleteScriptRun(Guid id, object runToken, EntryActionResult result)
+    {
+        if (IsDisposed || !scriptRuns.TryGetValue(id, out var active) || active.Token != runToken)
+            return;
+        scriptRuns[id] = (runToken, result);
+        if (feedbackId != id)
+            RestoreRowFeedback(id);
     }
 
     public void ReviewScript(Memo current)
@@ -423,8 +454,8 @@ internal sealed partial class DesktopPanel
 
     private void ShowRowFeedback(Guid id, EntryActionResult result)
     {
-        if (feedbackId is Guid previous && previous != id && rows.TryGetValue(previous, out EntryRow? priorRow))
-            LayoutRowMetadata(priorRow);
+        if (feedbackId is Guid previous && previous != id)
+            RestoreRowFeedback(previous);
         feedbackId = id;
         rowFeedback = result;
         if (rows.TryGetValue(id, out EntryRow? row) && row.Feedback is not null)
@@ -433,6 +464,12 @@ internal sealed partial class DesktopPanel
             SetStatus(result.DisplayText, transient: result.Success, accessibleName: result.Copied ? result.Message : null);
         rowFeedbackTimer.Stop();
         rowFeedbackTimer.Start();
+    }
+
+    private void RestoreRowFeedback(Guid id)
+    {
+        if (rows.TryGetValue(id, out EntryRow? row))
+            LayoutRowMetadata(row, scriptRuns.TryGetValue(id, out var scriptRun) ? scriptRun.Result : null);
     }
 
     private static void LayoutRowMetadata(EntryRow row, EntryActionResult? result = null)
@@ -445,9 +482,9 @@ internal sealed partial class DesktopPanel
         type.Top = (row.Height - stackHeight) / 2;
         type.Visible = !copied;
         feedback.Top = copied ? (row.Height - feedback.Height) / 2 : type.Bottom;
-        feedback.ForeColor = result?.Success == true ? Success : Warning;
-        feedback.AccessibleName = copied ? result?.Message : null;
-        feedback.Text = result?.DisplayText ?? string.Empty;
+        feedback.ForeColor = result?.Pending == true ? Accent : result?.Success == true ? Success : Warning;
+        feedback.AccessibleName = result?.Message;
+        feedback.Text = result is { } action ? (action.Pending ? "…" : action.Success ? "✓" : "×") : string.Empty;
         feedback.Visible = result.HasValue;
     }
 

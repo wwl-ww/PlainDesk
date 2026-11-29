@@ -2,12 +2,14 @@ namespace PlainDesk;
 
 internal sealed class ReferenceRegion : UserControl
 {
-    private readonly Func<Memo, EntryActionResult> activate;
+    private readonly Func<Memo, Action<EntryActionResult>, EntryActionResult> activate;
     private readonly ListBox items = new();
     private readonly Label title = new();
     private readonly Label status = new();
     private readonly FlowLayoutPanel extensionArea = new();
     private readonly System.Windows.Forms.Timer feedback = new() { Interval = 1600 };
+    private int activation;
+    private Guid? scriptFeedbackId;
     private ExtensionManifest[] extensions = [];
     private sealed record Entry(Memo Memo)
     {
@@ -15,10 +17,10 @@ internal sealed class ReferenceRegion : UserControl
     }
 
     public ReferenceRegion(Action<string> copy, Action<Guid>? toggleTodo = null, Action<LauncherTarget>? open = null,
-        Func<Guid, Memo?>? readScript = null, Action<Memo>? reviewScript = null)
+        Func<Guid, Memo?>? readScript = null, Action<Memo>? reviewScript = null, Func<Memo, Task<int?>>? runScript = null)
     {
-        activate = entry => EntryActions.Activate(entry, copy, open ?? LauncherTarget.Open, toggleTodo,
-            readScript: readScript, reviewScript: reviewScript);
+        activate = (entry, finished) => EntryActions.Activate(entry, copy, open ?? LauncherTarget.Open, toggleTodo,
+            runScript, readScript, reviewScript, finished);
         DoubleBuffered = true;
         BackColor = DesktopTheme.Surface;
         ForeColor = DesktopTheme.Text;
@@ -113,7 +115,7 @@ internal sealed class ReferenceRegion : UserControl
         var updated = notes.Where(note => selected.Contains(note.Id)).ToArray();
         if (items.Items.Cast<Entry>().Select(item => item.Memo).SequenceEqual(updated))
         {
-            if (!feedback.Enabled)
+            if (scriptFeedbackId is null && !feedback.Enabled)
                 ResetFeedback();
             return;
         }
@@ -123,7 +125,13 @@ internal sealed class ReferenceRegion : UserControl
         items.Items.AddRange(updated.Select(note => new Entry(note)).ToArray());
         items.SelectedIndex = Array.FindIndex(updated, note => note.Id == focused);
         items.EndUpdate();
-        ResetFeedback();
+        if (scriptFeedbackId is Guid id && !updated.Any(note => note.Id == id && note.Kind == MemoKind.Script))
+        {
+            scriptFeedbackId = null;
+            activation++;
+        }
+        if (scriptFeedbackId is null)
+            ResetFeedback();
     }
 
     private void ResetFeedback()
@@ -137,12 +145,24 @@ internal sealed class ReferenceRegion : UserControl
     {
         if (items.SelectedItem is not Entry item)
             return;
-        EntryActionResult result = activate(item.Memo);
-        status.ForeColor = result.Success ? DesktopTheme.Success : DesktopTheme.Warning;
+        int current = ++activation;
+        scriptFeedbackId = item.Memo.Kind == MemoKind.Script ? item.Memo.Id : null;
+        EntryActionResult result = activate(item.Memo, EntryActions.PostScriptFeedback(this, finished =>
+        {
+            if (activation == current)
+                SetFeedback(finished);
+        }));
+        SetFeedback(result);
+    }
+
+    private void SetFeedback(EntryActionResult result)
+    {
+        status.ForeColor = result.Pending ? DesktopTheme.Accent : result.Success ? DesktopTheme.Success : DesktopTheme.Warning;
         status.AccessibleName = result.Copied ? result.Message : null;
         status.Text = result.DisplayText;
         feedback.Stop();
-        feedback.Start();
+        if (scriptFeedbackId is null)
+            feedback.Start();
     }
 
     protected override void Dispose(bool disposing)

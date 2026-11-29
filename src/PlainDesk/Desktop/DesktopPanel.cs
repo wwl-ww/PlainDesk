@@ -40,7 +40,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private readonly Action<DesktopPreferences> savePreferences;
     private readonly Action<string> writeClipboard;
     private readonly Action<LauncherTarget> openTarget;
-    private readonly Action<Memo>? runScript;
+    private readonly Func<Memo, Task<int?>>? runScript;
     private readonly Func<Guid, Memo?>? readScript;
     private Memo[] notes;
     private DesktopPreferences preferences;
@@ -67,7 +67,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
 
     public DesktopPanel(Memo[] notes, Func<Memo[], Memo[]> save, MemoDraft? recoveredDraft, Action<MemoDraft?> saveDraft,
         DesktopPreferences preferences, Action<DesktopPreferences> savePreferences, Action<string>? writeClipboard = null,
-        Action<LauncherTarget>? openTarget = null, Action<Memo>? runScript = null, Func<Guid, Memo?>? readScript = null)
+        Action<LauncherTarget>? openTarget = null, Func<Memo, Task<int?>>? runScript = null, Func<Guid, Memo?>? readScript = null)
     {
         this.notes = notes;
         this.save = save;
@@ -77,7 +77,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         this.openTarget = openTarget ?? LauncherTarget.Open;
         this.runScript = runScript;
         this.readScript = readScript;
-        reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget, readScript, ReviewScript) { Visible = false };
+        reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget, readScript, ReviewScript, runScript) { Visible = false };
         this.preferences = preferences;
         memoFont = CreateMonoFont(preferences.TextSize / 10f);
         readingFont = new Font("Microsoft YaHei UI", preferences.TextSize / 10f);
@@ -165,9 +165,10 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         rowFeedbackTimer.Tick += (_, _) =>
         {
             rowFeedbackTimer.Stop();
-            if (feedbackId is Guid id && rows.TryGetValue(id, out EntryRow? row))
-                LayoutRowMetadata(row);
+            Guid? previous = feedbackId;
             feedbackId = null;
+            if (previous is Guid id)
+                RestoreRowFeedback(id);
         };
         if (draftDirty)
             draftTimer.Start();
