@@ -15,9 +15,11 @@ internal static class Program
         try
         {
             using var store = new NoteStore(directory);
-            var notes = store.Read(() => MessageBox.Show("主备忘文件无法读取。要恢复上一份本地备份吗？\n\n异常主文件会另存一份。",
-                "PlainDesk", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes);
-            using var session = new DesktopSession(store, notes);
+            bool ApproveRestore() => MessageBox.Show("主备忘库无法读取。要恢复上一份本地备份吗？\n\n现有异常数据会另存一份。",
+                "PlainDesk", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            var library = new TextMemoStore(directory);
+            var notes = library.Open(() => store.Read(ApproveRestore), ApproveRestore);
+            using var session = new DesktopSession(store, library, notes);
             Application.Run(session);
         }
         catch (OperationCanceledException)

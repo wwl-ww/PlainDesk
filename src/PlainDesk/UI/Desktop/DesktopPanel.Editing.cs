@@ -57,7 +57,8 @@ internal sealed partial class DesktopPanel
         editor.TextChanged += (_, _) =>
         {
             if (editor is not null)
-                UpdateDraft(new MemoDraft(openId, editor.Text, openId.HasValue ? null : draft?.NewMemoId ?? Guid.NewGuid()));
+                UpdateDraft(new MemoDraft(openId, editor.Text, openId.HasValue ? null : draft?.NewMemoId ?? Guid.NewGuid(),
+                    openId.HasValue ? draft?.OriginalText ?? CurrentMemo()?.Text : null));
         };
         return height;
     }

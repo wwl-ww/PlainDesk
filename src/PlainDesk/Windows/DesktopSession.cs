@@ -5,6 +5,7 @@ namespace PlainDesk;
 internal sealed class DesktopSession : ApplicationContext
 {
     private readonly NoteStore store;
+    private readonly TextMemoStore library;
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu;
     private readonly System.Windows.Forms.Timer reconnect = new() { Interval = 1200 };
@@ -15,9 +16,10 @@ internal sealed class DesktopSession : ApplicationContext
     private Rectangle lastWorkArea;
     private int lastDpi;
 
-    public DesktopSession(NoteStore store, Memo[] notes)
+    public DesktopSession(NoteStore store, TextMemoStore library, Memo[] notes)
     {
         this.store = store;
+        this.library = library;
         this.notes = notes;
         preferences = store.ReadPreferences();
 
@@ -45,7 +47,11 @@ internal sealed class DesktopSession : ApplicationContext
         tray.DoubleClick += (_, _) => ShowDesktop();
 
         UpdateDesktop();
-        reconnect.Tick += (_, _) => UpdateDesktop();
+        reconnect.Tick += (_, _) =>
+        {
+            RefreshMemos();
+            UpdateDesktop();
+        };
         reconnect.Start();
     }
 
@@ -87,10 +93,31 @@ internal sealed class DesktopSession : ApplicationContext
         }
     }
 
-    private void Save(Memo[] updated)
+    private Memo[] Save(Memo[] updated)
     {
-        store.Save(updated);
-        notes = updated;
+        var saved = library.Save(notes, updated);
+        notes = saved.Notes;
+        if (saved.Conflict)
+            tray.ShowBalloonTip(3000, "PlainDesk", "检测到同时修改。两个版本都已保存在备忘库中。", ToolTipIcon.Warning);
+        return notes;
+    }
+
+    private void RefreshMemos()
+    {
+        if (panel?.IsEditing == true)
+            return;
+        try
+        {
+            Memo[] updated = library.Refresh();
+            if (notes.SequenceEqual(updated))
+                return;
+            notes = updated;
+            panel?.RefreshMemos(updated);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.DecoderFallbackException)
+        {
+            // A text editor may still be saving. The next tick re-reads the library.
+        }
     }
 
     private void SavePreferences(DesktopPreferences updated)

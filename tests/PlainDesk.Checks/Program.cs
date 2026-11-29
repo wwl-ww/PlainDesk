@@ -12,8 +12,39 @@ internal static class Program
         Application.EnableVisualStyles();
         using var storage = new TemporaryDirectory(Directory.CreateTempSubdirectory("PlainDesk-check-").FullName);
         CheckStore(storage.Path);
+        using var textStorage = new TemporaryDirectory(Directory.CreateTempSubdirectory("PlainDesk-check-text-").FullName);
+        CheckTextStore(textStorage.Path);
         CheckDesktop();
         CheckPanel(args.FirstOrDefault());
+    }
+
+    private static void CheckTextStore(string root)
+    {
+        Memo[] old = [Memo.Create("中文\r\n\t原始缩进  "), Memo.Create("参考")];
+        var store = new TextMemoStore(root);
+        Require(store.Open(() => old, () => false).SequenceEqual(old), "migrate text records and order");
+        string notesFolder = System.IO.Path.Combine(root, "notes");
+        string first = System.IO.Path.Combine(notesFolder, $"{old[0].Id:N}.txt");
+        Require(File.ReadAllText(first) == old[0].Text, "store full plain UTF-8 text");
+        string renamed = System.IO.Path.Combine(notesFolder, " renamed by Notepad.txt");
+        File.Move(first, renamed);
+        Require(store.Refresh().SequenceEqual(old), "an external rename preserves identity and order");
+        File.WriteAllText(renamed, "external text");
+        Memo[] updated = store.Refresh();
+        Require(updated[0] == old[0] with { Text = "external text" }, "read an external text edit");
+        File.WriteAllText(renamed, "simultaneous disk edit");
+        var committed = store.Save(updated, [updated[0] with { Text = "application edit" }, updated[1]]);
+        Require(committed.Conflict && committed.Notes.Select(note => note.Text).SequenceEqual(
+            ["simultaneous disk edit", "application edit", "参考"]), "keep both simultaneous edits");
+        Require(File.ReadAllText(renamed) == "simultaneous disk edit", "preserve the external file");
+        File.WriteAllText(System.IO.Path.Combine(notesFolder, "created.txt"), "added externally");
+        Require(store.Refresh().Last().Text == "added externally", "recognize new external files");
+        File.WriteAllText(System.IO.Path.Combine(root, "notes.index.json"), "{ malformed");
+        Expect<OperationCanceledException>(() => new TextMemoStore(root).Open(() => [], () => false));
+        Memo[] restored = new TextMemoStore(root).Open(() => [], () => true);
+        Require(restored.Select(memo => memo.Text).SequenceEqual(["simultaneous disk edit", "参考"]), "restore last text backup");
+        Require(Directory.EnumerateDirectories(root, "notes.recovery-*").Count() == 1, "preserve the previous TXT folder");
+        Console.WriteLine("PASS TXT migration, external rename/edit, conflict preservation and recovery");
     }
 
     private static void CheckStore(string folder)
@@ -256,12 +287,10 @@ internal static class Program
     {
         public void Dispose()
         {
-            foreach (string file in Directory.EnumerateFiles(Path))
-                File.Delete(file);
-            string blocked = System.IO.Path.Combine(Path, "notes.json.tmp");
-            if (Directory.Exists(blocked))
-                Directory.Delete(blocked);
-            Directory.Delete(Path);
+            string full = System.IO.Path.GetFullPath(Path);
+            if (System.IO.Path.GetDirectoryName(full) == System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetTempPath())
+                && System.IO.Path.GetFileName(full).StartsWith("PlainDesk-check-", StringComparison.Ordinal))
+                Directory.Delete(full, recursive: true);
         }
     }
 }

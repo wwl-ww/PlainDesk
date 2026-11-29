@@ -10,7 +10,7 @@ PlainDesk 是一个铺满所选 Windows 显示器的纯文本备忘桌面。首�
 4. 点「排序」，用「置顶」或上下箭头调整顺序。每次移动都会保存。
 5. 右击托盘图标，打开「桌面设置」选择显示器、字号与列表宽度，也可设置登录 Windows 时启动或退出。
 
-本地备忘和顺序保存在 `%LOCALAPPDATA%\PlainDesk\notes.json`。未保存的编辑保存在 `draft.json`，重开时自动继续。保存时保留上一份有效版本 `notes.backup.json`。主文件损坏后，启动时会提供恢复提示，并保留异常主文件副本。
+备忘正文保存在 `%LOCALAPPDATA%\PlainDesk\notes` 下的 UTF-8 TXT 文件中，可以用记事本或 Git 管理。稳定 ID 和顺序记在 `notes.index.json`。首次使用会从旧的 `notes.json` 迁移。编辑期间出现外部修改时，保存会保留两份正文。未保存的编辑保存在 `draft.json`，上一份文本备份保存在 `notes.text.backup.json`。
 
 ## 外观
 
@@ -23,6 +23,11 @@ PlainDesk 是一个铺满所选 Windows 显示器的纯文本备忘桌面。首�
 - `src/PlainDesk/Windows` 负责桌面挂接、显示器、托盘和登录启动。
 - `src/PlainDesk/UI` 包含桌面、设置界面和通用控件。
 - `tests/PlainDesk.Checks` 包含功能验收，`docs` 保存规格和历史提案。
+
+## 项目规划
+
+- [第一轮功能规格](docs/next-release.md)
+- [第二轮方向与制作顺序](docs/planning/round-2-roadmap.md)
 
 ## 从源码构建
 
