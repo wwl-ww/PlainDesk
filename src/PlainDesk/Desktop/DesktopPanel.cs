@@ -24,7 +24,6 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private Font boldReadingFont;
     private readonly Panel header = new BufferedSection();
     private readonly Panel body = new BufferedSection();
-    private readonly Panel memoActions = new BufferedSection { AccessibleName = "条目操作", AccessibleRole = AccessibleRole.Grouping, Visible = false };
     private readonly Label rule = new();
     private readonly Label status = new();
     private readonly System.Windows.Forms.Timer statusTimer = new() { Interval = 1500 };
@@ -35,8 +34,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private readonly TextBox search = new();
     private readonly ToolTip iconTips = new() { InitialDelay = 400 };
     private readonly ReferenceRegion reference;
-    private readonly Dictionary<Guid, Control> rows = new();
-    private readonly Dictionary<Guid, (Label Type, Label Feedback, int ContentHeight)> rowMetadata = new();
+    private readonly Dictionary<Guid, EntryRow> rows = new();
     private readonly Func<Memo[], Memo[]> save;
     private readonly Action<MemoDraft?> saveDraft;
     private readonly Action<DesktopPreferences> savePreferences;
@@ -58,9 +56,6 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private ActionButton? primaryAction;
     private ActionButton? searchButton;
     private bool searchExpanded;
-    private Guid? expandedMemoId;
-    private bool choosingMemoColor;
-    private Control? memoActionsAnchor;
     private Label? emptyNotes;
     private (View View, int Dpi, int Width, bool SearchExpanded, bool CanSort, bool ExistingEntry)? headerLayout;
     private (View View, int Dpi, int TextSize)? notesLayout;
@@ -166,8 +161,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         rowFeedbackTimer.Tick += (_, _) =>
         {
             rowFeedbackTimer.Stop();
-            if (feedbackId is Guid id && rowMetadata.TryGetValue(id, out var labels))
-                LayoutRowMetadata(labels);
+            if (feedbackId is Guid id && rows.TryGetValue(id, out EntryRow? row))
+                LayoutRowMetadata(row);
             feedbackId = null;
         };
         if (draftDirty)
@@ -188,7 +183,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         Render(preserveScroll: true, revealId: focusedId);
         if (focusedId is not Guid id)
             return;
-        if (!rows.TryGetValue(id, out Control? row))
+        if (!rows.TryGetValue(id, out EntryRow? row))
         {
             if (search.Visible)
                 search.Focus();
@@ -264,8 +259,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         contentCaption = null;
 
         SuspendLayout();
-        if (memoActionsAnchor?.Tag is Memo previousAnchor && expandedMemoId != previousAnchor.Id)
-            SetMemoActionExpanded(previousAnchor.Id, false);
+        if (memoActionsAnchor is EntryRow previousAnchor && expandedMemoId != previousAnchor.Entry.Id)
+            SetMemoActionExpanded(previousAnchor.Entry.Id, false);
         ClearMemoActions();
         body.SuspendLayout();
         var nextNotesLayout = (view, dpi, preferences.TextSize);
@@ -273,7 +268,6 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         {
             ClearControls(body);
             rows.Clear();
-            rowMetadata.Clear();
             emptyNotes = null;
             body.AutoScroll = false;
             body.AutoScrollMinSize = Size.Empty;
@@ -357,7 +351,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         if (body.AutoScroll)
         {
             body.AutoScrollPosition = new Point(0, scroll);
-            if (revealId is Guid id && rows.TryGetValue(id, out Control? row))
+            if (revealId is Guid id && rows.TryGetValue(id, out EntryRow? row))
                 body.ScrollControlIntoView(row);
         }
         BuildMemoActions();
@@ -502,8 +496,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
 
     private void FocusMemo(Guid id)
     {
-        if (rows.TryGetValue(id, out Control? row))
-            row.Controls.OfType<MemoPreview>().First().Focus();
+        if (rows.TryGetValue(id, out EntryRow? row))
+            row.Preview.Focus();
     }
 
     private bool TrySave(Memo[] updated)

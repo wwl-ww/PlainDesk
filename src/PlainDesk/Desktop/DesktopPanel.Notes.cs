@@ -5,16 +5,7 @@ namespace PlainDesk;
 
 internal sealed partial class DesktopPanel
 {
-    private const int MemoActionSize = 38;
-    private const int MemoActionInset = 44;
-    private const int MemoActionGap = 8;
     private const int TypeLabelWidth = 60;
-    private static readonly (MemoColor Color, string Label)[] MemoColors =
-    [
-        (MemoColor.Default, "恢复默认颜色"), (MemoColor.Blue, "蓝色"), (MemoColor.Purple, "淡紫色"),
-        (MemoColor.Green, "青绿色"), (MemoColor.Gold, "暖黄色"), (MemoColor.Red, "柔红色")
-    ];
-
     private int BuildNotes(int width, int limit)
     {
         string query = view == View.Order ? string.Empty : search.Text.Trim();
@@ -65,9 +56,8 @@ internal sealed partial class DesktopPanel
         {
             Memo note = visible[i];
             int height = RowHeight(layouts[i]);
-            if (!rows.TryGetValue(note.Id, out Control? row) || !Equals(row.Tag, note) ||
-                row.Width != width || row.Height != height ||
-                row.Controls.OfType<MemoPreview>().First().Text != previews[i])
+            if (!rows.TryGetValue(note.Id, out EntryRow? row) || row.Entry != note ||
+                row.Width != width || row.Height != height || row.Preview.Text != previews[i])
             {
                 RemoveNoteRow(note.Id);
                 row = BuildRow(note, previews[i], width, toolsWidth, height, layouts[i]);
@@ -99,8 +89,7 @@ internal sealed partial class DesktopPanel
 
     private void RemoveNoteRow(Guid id)
     {
-        rowMetadata.Remove(id);
-        if (rows.Remove(id, out Control? row))
+        if (rows.Remove(id, out EntryRow? row))
             row.Dispose();
     }
 
@@ -149,32 +138,31 @@ internal sealed partial class DesktopPanel
 
     private Font NoteFont(string text) => HasCjkText(text) ? readingFont : memoFont;
 
-    private Control BuildRow(Memo note, string content, int width, int toolsWidth, int contentHeight,
+    private EntryRow BuildRow(Memo note, string content, int width, int toolsWidth, int contentHeight,
         MemoPreview.ContentLayout layout)
     {
-        var row = new Panel { Size = new Size(width, contentHeight), BackColor = Background, Tag = note };
+        bool ordering = view == View.Order;
+        var typeLabel = new EntryTypeLabel(note, D(16), D(5));
+        var preview = new MemoPreview(content, layout, D(12), ordering ? $"复制{note.Kind.Label()}" : note.ActionLabel());
+        var row = new EntryRow(note, preview, typeLabel) { Size = new Size(width, contentHeight), BackColor = Background, Tag = note };
         var separator = new Label { BackColor = Divider, TabStop = false };
         separator.SetBounds(0, contentHeight - 1, width, 1);
         int contentWidth = Math.Max(1, width - toolsWidth);
-        var typeLabel = new EntryTypeLabel(note, D(16), D(5));
         typeLabel.SetBounds(contentWidth, (contentHeight - D(20)) / 2, D(TypeLabelWidth), D(20));
         row.Controls.Add(typeLabel);
-        bool ordering = view == View.Order;
         if (!ordering && note.Kind == MemoKind.Todo)
         {
             typeLabel.Cursor = Cursors.Hand;
-            typeLabel.Click += (_, _) => ActivateEntry(note);
+            typeLabel.Click += (_, _) => ActivateEntry(row.Entry);
         }
-        var preview = new MemoPreview(content, layout, D(12), ordering ? $"复制{note.Kind.Label()}" : note.ActionLabel());
         preview.ApplyAppearance(note, layout);
         preview.SetBounds(0, 0, contentWidth, contentHeight - 1);
         preview.Click += (_, _) =>
         {
-            var current = (Memo)preview.Tag!;
             if (ordering)
-                Copy(current);
+                Copy(row.Entry);
             else
-                ActivateEntry(current);
+                ActivateEntry(row.Entry);
         };
         preview.Tag = note;
         preview.MouseUp += (_, e) =>
@@ -199,10 +187,9 @@ internal sealed partial class DesktopPanel
             };
             feedback.SetBounds(typeLabel.Left, typeLabel.Bottom, typeLabel.Width, D(18));
             row.Controls.Add(feedback);
-            var labels = (typeLabel, feedback, contentHeight);
-            rowMetadata.Add(note.Id, labels);
+            row.Feedback = feedback;
             if (feedbackId == note.Id)
-                LayoutRowMetadata(labels, rowFeedback);
+                LayoutRowMetadata(row, rowFeedback);
             bool expanded = expandedMemoId == note.Id;
             var more = MakeButton(MemoActionLabel(expanded), ActionIcon.More, () => ToggleMemoActions(note.Id),
                 iconOnly: true, tint: Accent);
@@ -211,6 +198,7 @@ internal sealed partial class DesktopPanel
             more.SetBounds(width - D(MemoActionInset), (contentHeight - D(MemoActionSize)) / 2,
                 D(MemoActionSize), D(MemoActionSize));
             row.Controls.Add(more);
+            row.MenuTrigger = more;
         }
 
         row.Controls.Add(separator);
@@ -223,81 +211,6 @@ internal sealed partial class DesktopPanel
             row.Controls.Add(button);
         }
     }
-
-    private void BuildMemoActions()
-    {
-        if (expandedMemoId is not Guid id || !rows.TryGetValue(id, out Control? row) || row.Tag is not Memo note)
-        {
-            expandedMemoId = null;
-            choosingMemoColor = false;
-            return;
-        }
-
-        const int buttonCount = 7;
-        int gaps = buttonCount - 1;
-        int spacing = Math.Clamp((workArea.Height - buttonCount * D(24)) / gaps, 0, D(2));
-        int size = Math.Clamp((workArea.Height - gaps * spacing) / buttonCount, 1, D(MemoActionSize));
-        int top = 0;
-        if (choosingMemoColor)
-        {
-            AddAction("返回条目操作", ActionIcon.Cancel, Muted, () => UpdateMemoActions(id, id));
-            foreach (var (color, label) in MemoColors)
-                AddAction(label, ActionIcon.Swatch, MemoInk(color),
-                    () => ChangeMemoAppearance(id, current => current with { Color = color }), color == note.Color);
-        }
-        else
-        {
-            bool favorite = preferences.Favorites?.Contains(note.Id) == true;
-            AddAction("只读查看全文", ActionIcon.Read, Accent, () => OpenReader(id));
-            AddAction($"编辑{note.Kind.Label()}", ActionIcon.Edit, Lavender, () => OpenEditor(id));
-            AddAction($"复制整条{note.Kind.Label()}", ActionIcon.Copy, Success, () =>
-            {
-                UpdateMemoActions(null, id);
-                Copy(note);
-            });
-            AddAction("上色", ActionIcon.Palette, note.Color == MemoColor.Default ? Lavender : MemoInk(note.Color),
-                () => UpdateMemoActions(id, id, chooseColor: true), note.Color != MemoColor.Default);
-            AddAction(note.Emphasized ? "取消强调" : "强调", ActionIcon.Bold, Warning,
-                () => ChangeMemoAppearance(id, current => current with { Emphasized = !current.Emphasized }), note.Emphasized);
-            AddAction(favorite ? "从常用移除" : note.Kind == MemoKind.Memo ? "加入常用备忘" : "加入常用条目",
-                ActionIcon.Star, Warning, () => ToggleFavorite(id), favorite);
-            AddAction($"删除{note.Kind.Label()}", ActionIcon.Trash, Danger, () => DeleteMemo(id));
-        }
-        memoActions.Size = new Size(size, top - spacing);
-        memoActionsAnchor = row;
-        row.LocationChanged += RepositionMemoActions;
-        RepositionMemoActions(row, EventArgs.Empty);
-
-        void AddAction(string label, ActionIcon icon, Color tint, Action invoke, bool selected = false)
-        {
-            var button = MakeButton(label, icon, invoke, iconOnly: true, tint: tint);
-            button.Emphasized = selected;
-            button.SetBounds(0, top, size, size);
-            memoActions.Controls.Add(button);
-            top = button.Bottom + spacing;
-        }
-    }
-
-    private void RepositionMemoActions(object? sender, EventArgs e)
-    {
-        if (memoActionsAnchor is not Control row)
-            return;
-        int anchor = body.Top + row.Top + (row.Height - memoActions.Width) / 2;
-        int maxTop = Math.Max(workArea.Top, workArea.Bottom - memoActions.Height);
-        memoActions.Location = new Point(body.Right + D(MemoActionGap), Math.Clamp(anchor, workArea.Top, maxTop));
-        memoActions.Visible = body.ClientRectangle.IntersectsWith(row.Bounds);
-    }
-
-    private void ClearMemoActions()
-    {
-        if (memoActionsAnchor is not null)
-            memoActionsAnchor.LocationChanged -= RepositionMemoActions;
-        memoActionsAnchor = null;
-        memoActions.Hide();
-        ClearControls(memoActions);
-    }
-
-    private void ToggleMemoActions(Guid id) => UpdateMemoActions(expandedMemoId == id ? null : id, id);
 
     private void ChangeMemoAppearance(Guid id, Func<Memo, Memo> change)
     {
@@ -316,15 +229,14 @@ internal sealed partial class DesktopPanel
         if (!TrySave(updated))
             return;
 
-        if (notes.SequenceEqual(updated) && rows.TryGetValue(id, out Control? row) &&
-            row.Controls.OfType<MemoPreview>().FirstOrDefault() is MemoPreview preview)
+        if (notes.SequenceEqual(updated) && rows.TryGetValue(id, out EntryRow? row))
         {
+            MemoPreview preview = row.Preview;
             using Graphics graphics = preview.CreateGraphics();
             MemoPreview.ContentLayout layout = MeasureMemo(graphics, entry, preview.Text, preview.Width);
             if (RowHeight(layout) == row.Height)
             {
-                row.Tag = entry;
-                preview.Tag = entry;
+                row.UpdateEntry(entry);
                 preview.ApplyAppearance(entry, layout);
                 UpdateMemoActions(null, id);
                 return;
@@ -357,41 +269,6 @@ internal sealed partial class DesktopPanel
         else
             primaryAction?.Focus();
         SetStatus("已删除。", transient: true);
-    }
-
-    private void UpdateMemoActions(Guid? expanded, Guid focusId, bool chooseColor = false)
-    {
-        if (expandedMemoId is Guid previous)
-            SetMemoActionExpanded(previous, false);
-        expandedMemoId = expanded;
-        choosingMemoColor = chooseColor;
-        ClearMemoActions();
-        BuildMemoActions();
-        if (expandedMemoId is Guid opened)
-            SetMemoActionExpanded(opened, true);
-        if (expanded.HasValue && memoActions.Controls.Count > 0 && memoActions.Controls[0].Focus())
-            return;
-        if (MemoActionTrigger(focusId)?.Focus() == true)
-            return;
-        FocusMemo(focusId);
-    }
-
-    private ActionButton? MemoActionTrigger(Guid id) =>
-        rows.TryGetValue(id, out Control? row)
-            ? row.Controls.OfType<ActionButton>().FirstOrDefault(button => button.Icon == ActionIcon.More)
-            : null;
-
-    private static string MemoActionLabel(bool expanded) => expanded ? "收起条目操作" : "更多条目操作";
-
-    private void SetMemoActionExpanded(Guid id, bool expanded)
-    {
-        if (MemoActionTrigger(id) is not ActionButton button)
-            return;
-        string label = MemoActionLabel(expanded);
-        button.Emphasized = expanded;
-        button.Text = label;
-        button.AccessibleName = label;
-        iconTips.SetToolTip(button, label);
     }
 
     private void MoveNote(int from, int to, ActionIcon direction)
@@ -436,29 +313,32 @@ internal sealed partial class DesktopPanel
 
     private void ShowRowFeedback(Guid id, EntryActionResult result)
     {
-        if (feedbackId is Guid previous && previous != id && rowMetadata.TryGetValue(previous, out var priorLabels))
-            LayoutRowMetadata(priorLabels);
+        if (feedbackId is Guid previous && previous != id && rows.TryGetValue(previous, out EntryRow? priorRow))
+            LayoutRowMetadata(priorRow);
         feedbackId = id;
         rowFeedback = result;
-        if (rowMetadata.TryGetValue(id, out var labels))
-            LayoutRowMetadata(labels, result);
+        if (rows.TryGetValue(id, out EntryRow? row) && row.Feedback is not null)
+            LayoutRowMetadata(row, result);
         else
             SetStatus(result.DisplayText, transient: result.Success, accessibleName: result.Copied ? result.Message : null);
         rowFeedbackTimer.Stop();
         rowFeedbackTimer.Start();
     }
 
-    private static void LayoutRowMetadata((Label Type, Label Feedback, int ContentHeight) labels, EntryActionResult? result = null)
+    private static void LayoutRowMetadata(EntryRow row, EntryActionResult? result = null)
     {
+        if (row.Feedback is not Label feedback)
+            return;
+        EntryTypeLabel type = row.TypeLabel;
         bool copied = result?.Copied == true;
-        int stackHeight = labels.Type.Height + (result.HasValue && !copied ? labels.Feedback.Height : 0);
-        labels.Type.Top = (labels.ContentHeight - stackHeight) / 2;
-        labels.Type.Visible = !copied;
-        labels.Feedback.Top = copied ? (labels.ContentHeight - labels.Feedback.Height) / 2 : labels.Type.Bottom;
-        labels.Feedback.ForeColor = result?.Success == true ? Success : Warning;
-        labels.Feedback.AccessibleName = copied ? result?.Message : null;
-        labels.Feedback.Text = result?.DisplayText ?? string.Empty;
-        labels.Feedback.Visible = result.HasValue;
+        int stackHeight = type.Height + (result.HasValue && !copied ? feedback.Height : 0);
+        type.Top = (row.Height - stackHeight) / 2;
+        type.Visible = !copied;
+        feedback.Top = copied ? (row.Height - feedback.Height) / 2 : type.Bottom;
+        feedback.ForeColor = result?.Success == true ? Success : Warning;
+        feedback.AccessibleName = copied ? result?.Message : null;
+        feedback.Text = result?.DisplayText ?? string.Empty;
+        feedback.Visible = result.HasValue;
     }
 
     private void ToggleFavorite(Guid id)
@@ -479,5 +359,23 @@ internal sealed partial class DesktopPanel
             SetStatus("无法保存常用条目设置。");
         }
         UpdateMemoActions(null, id);
+    }
+
+    private sealed class EntryRow(Memo entry, MemoPreview preview, EntryTypeLabel typeLabel) : Panel
+    {
+        public Memo Entry { get; private set; } = entry;
+        public MemoPreview Preview { get; } = preview;
+        public EntryTypeLabel TypeLabel { get; } = typeLabel;
+        public Label? Feedback { get; set; }
+        public ActionButton? MenuTrigger { get; set; }
+
+        public void UpdateEntry(Memo updated)
+        {
+            Entry = updated;
+            Tag = updated;
+            Preview.Tag = updated;
+            if (MenuTrigger is not null)
+                MenuTrigger.Tag = updated;
+        }
     }
 }
