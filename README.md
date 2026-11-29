@@ -27,10 +27,13 @@ PlainDesk 是一个铺满所选 Windows 显示器的纯文本桌面。首次运�
 
 ## 代码结构
 
-- `src/PlainDesk/Core` 定义备忘、草稿和桌面设置的数据结构。
-- `src/PlainDesk/Storage` 负责本地读写、旧格式迁移和备份恢复。
+- `src/PlainDesk/Desktop` 管理桌面窗口、条目列表、编辑页、资料区和布局。
+- `src/PlainDesk/Entries` 定义条目和草稿，并处理复制、打开和执行等操作。
+- `src/PlainDesk/Settings` 管理桌面设置界面与配置模型。
+- `src/PlainDesk/Extensions` 管理扩展清单、安装和设置界面。
+- `src/PlainDesk/Storage` 负责本地数据、旧格式迁移和备份恢复。
 - `src/PlainDesk/Windows` 负责桌面挂接、显示器、托盘和登录启动。
-- `src/PlainDesk/UI` 包含桌面、设置界面和通用控件。
+- `src/PlainDesk/UI` 提供共享主题与控件。
 - `tests/PlainDesk.Checks` 包含功能验收，`docs` 保存规格和历史提案。
 
 ## 项目规划
