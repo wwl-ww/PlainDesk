@@ -10,7 +10,6 @@
     <Version>0.1.1</Version>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="tests/**/*.cs" />
     <InternalsVisibleTo Include="PlainDesk.Checks" />
   </ItemGroup>
 </Project>
