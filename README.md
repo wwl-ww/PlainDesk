@@ -24,6 +24,11 @@ PlainDesk 是一个铺满所选 Windows 显示器的纯文本备忘桌面。首�
 - `src/PlainDesk/UI` 包含桌面、设置界面和通用控件。
 - `tests/PlainDesk.Checks` 包含功能验收，`docs` 保存规格和历史提案。
 
+## 项目规划
+
+- [第一轮功能规格](docs/next-release.md)
+- [第二轮方向与制作顺序](docs/planning/round-2-roadmap.md)
+
 ## 从源码构建
 
 使用支持 .NET 8 的 .NET SDK。在 Windows 上执行以下命令验证源码可构建。
