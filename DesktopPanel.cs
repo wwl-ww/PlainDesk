@@ -253,25 +253,14 @@ internal sealed class DesktopPanel : Form
             var button = MakeButton(text, action);
             button.AccessibleName = name;
             button.Enabled = enabled;
-            button.SetBounds(left, (height - D(29)) / 2, buttonWidth, D(29));
+            button.SetBounds(left, (height - D(34)) / 2, buttonWidth, D(34));
             row.Controls.Add(button);
         }
     }
 
     private Button MakeButton(string text, Action action, bool primary = false)
     {
-        var button = new Button
-        {
-            Text = text,
-            FlatStyle = FlatStyle.Flat,
-            UseVisualStyleBackColor = false,
-            BackColor = primary ? Accent : Background,
-            ForeColor = primary ? AccentInk : DesktopTheme.Text,
-            Cursor = Cursors.Hand,
-            Margin = Padding.Empty
-        };
-        button.FlatAppearance.BorderColor = primary ? Accent : Divider;
-        button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(0x91, 0xc7, 0xf3) : Hover;
+        var button = new ActionButton(text, primary, D(8), D(2));
         button.Click += (_, _) => action();
         return button;
     }

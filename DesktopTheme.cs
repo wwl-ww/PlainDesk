@@ -1,3 +1,5 @@
+using System.Drawing.Drawing2D;
+
 namespace PlainDesk;
 
 internal static class DesktopTheme
@@ -6,9 +8,12 @@ internal static class DesktopTheme
     public static readonly Color Background = Color.FromArgb(0x28, 0x2c, 0x34);
     public static readonly Color Text = Color.FromArgb(0xdc, 0xdf, 0xe4);
     public static readonly Color Accent = Color.FromArgb(0x61, 0xaf, 0xef);
+    public static readonly Color AccentHover = Color.FromArgb(0x91, 0xc7, 0xf3);
+    public static readonly Color AccentPressed = Color.FromArgb(0x53, 0xa5, 0xe5);
     public static readonly Color Surface = Color.FromArgb(0x31, 0x36, 0x40);
     public static readonly Color Hover = Color.FromArgb(0x38, 0x40, 0x4e);
     public static readonly Color Muted = Color.FromArgb(0xad, 0xb8, 0xc8);
+    public static readonly Color Dimmed = Color.FromArgb(0x75, 0x80, 0x92);
     public static readonly Color Divider = Color.FromArgb(0x4b, 0x55, 0x65);
     public static readonly Color AccentInk = Color.FromArgb(0x20, 0x25, 0x2d);
     public static readonly Color PromptGold = Color.FromArgb(0xf3, 0xae, 0x35);
@@ -25,6 +30,18 @@ internal static class DesktopTheme
         }
 
         return new Font(FontFamily.GenericMonospace, size, style);
+    }
+
+    public static GraphicsPath RoundedRectangle(Rectangle bounds, int radius)
+    {
+        int arc = Math.Min(radius * 2, Math.Min(bounds.Width, bounds.Height));
+        var path = new GraphicsPath();
+        path.AddArc(bounds.Left, bounds.Top, arc, arc, 180, 90);
+        path.AddArc(bounds.Right - arc, bounds.Top, arc, arc, 270, 90);
+        path.AddArc(bounds.Right - arc, bounds.Bottom - arc, arc, arc, 0, 90);
+        path.AddArc(bounds.Left, bounds.Bottom - arc, arc, arc, 90, 90);
+        path.CloseFigure();
+        return path;
     }
 }
 

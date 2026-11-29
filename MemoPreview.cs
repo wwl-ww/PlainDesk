@@ -1,3 +1,5 @@
+using System.Drawing.Drawing2D;
+
 namespace PlainDesk;
 
 internal sealed class MemoPreview : Button
@@ -29,8 +31,25 @@ internal sealed class MemoPreview : Button
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        Color background = ClientRectangle.Contains(PointToClient(Cursor.Position)) ? DesktopTheme.Hover : Parent!.BackColor;
-        e.Graphics.Clear(background);
+        e.Graphics.Clear(DesktopTheme.Background);
+        bool focus = Focused && ShowFocusCues;
+        bool hover = ClientRectangle.Contains(PointToClient(Cursor.Position));
+        if (focus || hover)
+        {
+            var bounds = Rectangle.Inflate(ClientRectangle, -1, -1);
+            if (bounds.Width > 0 && bounds.Height > 0)
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using var path = DesktopTheme.RoundedRectangle(bounds, Math.Max(1, inset / 2));
+                using var background = new SolidBrush(DesktopTheme.Hover);
+                e.Graphics.FillPath(background, path);
+                if (focus)
+                {
+                    using var outline = new Pen(DesktopTheme.Accent, 2);
+                    e.Graphics.DrawPath(outline, path);
+                }
+            }
+        }
 
         int lineHeight = LineHeight(e.Graphics, Font);
         int width = Math.Max(1, Width - 2 * inset);
@@ -41,11 +60,6 @@ internal sealed class MemoPreview : Button
         using var brush = new SolidBrush(DesktopTheme.Text);
         e.Graphics.DrawString(Text, Font, brush, textArea, format);
 
-        if (Focused && ShowFocusCues)
-        {
-            var focus = Rectangle.Inflate(ClientRectangle, -2, -2);
-            ControlPaint.DrawFocusRectangle(e.Graphics, focus, DesktopTheme.Text, background);
-        }
     }
 
     protected override void OnMouseEnter(EventArgs e)
