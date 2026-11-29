@@ -70,8 +70,19 @@ internal sealed class DesktopSession : ApplicationContext
         }
         nint previous = WindowFocus.GetForegroundWindow();
         RefreshMemos();
-        quickPanel ??= new QuickMemoPanel(DesktopPanel.WriteClipboard);
+        quickPanel ??= new QuickMemoPanel(DesktopPanel.WriteClipboard, configure: OpenLauncherSettings);
+        quickPanel.SyncLauncherTargets(store.ReadLauncherTargets());
         quickPanel.Present(notes, previous);
+    }
+
+    private void OpenLauncherSettings(QuickMemoPanel owner)
+    {
+        using var settings = new LauncherSettings(store.ReadLauncherTargets(), updated =>
+        {
+            store.SaveLauncherTargets(updated);
+            owner.SyncLauncherTargets(updated);
+        });
+        settings.ShowDialog(owner);
     }
 
     private void UpdateDesktop()
