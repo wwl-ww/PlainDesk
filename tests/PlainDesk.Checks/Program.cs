@@ -18,7 +18,40 @@ internal static class Program
         CheckArrangement();
         CheckQuickPanel();
         CheckLauncher(storage.Path);
+        CheckExtensions(storage.Path);
         CheckPanel(args.FirstOrDefault());
+    }
+
+    private static void CheckExtensions(string directory)
+    {
+        var catalog = new ExtensionCatalog(directory);
+        string package = Path.Combine(directory, "reference-card.json");
+        var manifest = new ExtensionManifest(1, "test-reference", "文字扩展", "text-region", "第一行\n第二行");
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        File.WriteAllText(package, JsonSerializer.Serialize(manifest, json));
+        catalog.Install(package);
+        Require(catalog.Read().Active.SequenceEqual([manifest]), "install and load a read-only text extension");
+        Expect<InvalidDataException>(() => catalog.Install(package));
+
+        var installed = catalog.Read().Installed.Single();
+        catalog.SetEnabled(installed, false);
+        Require(catalog.Read().Active.Length == 0, "disable an extension without losing its manifest");
+        catalog.SetEnabled(catalog.Read().Installed.Single(), true);
+        string damaged = Path.Combine(directory, "extensions", "extension-invalid.json");
+        File.WriteAllText(damaged, "{ invalid");
+        var inventory = catalog.Read();
+        Require(inventory.Errors.Length == 1 && inventory.Active.SequenceEqual([manifest]), "isolate the invalid extension");
+
+        using var region = new ReferenceRegion(_ => { });
+        region.ShowMemos([Memo.Create("Core memo")], []);
+        region.ShowExtensions(inventory.Active);
+        var text = Descendants(region).OfType<TextBox>().Single();
+        Require(text.ReadOnly && Normalize(text.Text) == manifest.Text, "render extension content as a read-only region");
+        catalog.Uninstall(inventory.Installed.Single());
+        Require(catalog.Read().Installed.Length == 0 && catalog.Read().Errors.Length == 1, "uninstall the intended extension only");
+        File.WriteAllText(package, JsonSerializer.Serialize(manifest with { ApiVersion = 999 }, json));
+        Expect<InvalidDataException>(() => catalog.Install(package));
+        Console.WriteLine("PASS extension install, disable, enable, read-only display, uninstall and invalid-package isolation");
     }
 
     private static void CheckLauncher(string directory)

@@ -1,0 +1,7 @@
+{
+  "apiVersion": 1,
+  "id": "reference-card",
+  "title": "资料卡",
+  "type": "text-region",
+  "text": "在这里放几行需要常驻的文字。\n例如项目目录、接口说明或值班信息。"
+}
