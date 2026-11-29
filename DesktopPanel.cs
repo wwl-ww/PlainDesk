@@ -1,4 +1,7 @@
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
+using System.Windows.Forms.Automation;
+using static PlainDesk.DesktopTheme;
 
 namespace PlainDesk;
 
@@ -6,16 +9,16 @@ internal sealed class DesktopPanel : Form
 {
     private enum View { Notes, Editor, Order }
 
-    internal static readonly Color Background = Color.FromArgb(41, 38, 56);
-    private static readonly Color Surface = Color.FromArgb(51, 47, 68);
-    internal static readonly Color TextColor = Color.FromArgb(250, 247, 255);
-    private static readonly Color Muted = Color.FromArgb(209, 202, 223);
-    private static readonly Color Accent = Color.FromArgb(223, 210, 255);
-    private static readonly Color Divider = Color.FromArgb(84, 77, 106);
+    private const int PrimaryActionWidth = 88;
+    private const int SecondaryActionWidth = 76;
+    private const int HeaderActionGap = 8;
+    private const int HeaderActionsWidth = PrimaryActionWidth + SecondaryActionWidth + HeaderActionGap;
+    private const int HeaderStatusWidth = 135;
 
-    private readonly Font headingFont = new("Segoe UI", 22f, FontStyle.Bold);
-    private readonly Font interfaceFont = new("Microsoft YaHei UI", 9f);
-    private readonly Font memoFont = new("Segoe UI", 10f);
+    private readonly Font headingFont = CreateMonoFont(14f, FontStyle.Bold);
+    private readonly Font interfaceFont = new("Microsoft YaHei UI", 10f);
+    private readonly Font memoFont = CreateMonoFont(11.5f);
+    private readonly Font readingFont = new("Microsoft YaHei UI", 11.5f);
     private readonly Panel header = new();
     private readonly Panel body = new();
     private readonly Label rule = new();
@@ -25,7 +28,8 @@ internal sealed class DesktopPanel : Form
     private string[] notes;
     private View view;
     private int? editingIndex;
-    private TextBox? editor;
+    private MemoEditor? editor;
+    private ActionButton? primaryAction;
     private Rectangle workArea;
     private int dpi = 96;
 
@@ -41,15 +45,17 @@ internal sealed class DesktopPanel : Form
         FormBorderStyle = FormBorderStyle.None;
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Background;
-        ForeColor = TextColor;
+        ForeColor = DesktopTheme.Text;
         Font = interfaceFont;
 
         status.AutoEllipsis = true;
         status.ForeColor = Accent;
         status.TextAlign = ContentAlignment.MiddleLeft;
         status.AccessibleRole = AccessibleRole.StatusBar;
+        status.LiveSetting = AutomationLiveSetting.Polite;
         rule.BackColor = Divider;
         Controls.AddRange([header, rule, body, status]);
+        body.Paint += PaintEditorSurface;
         statusTimer.Tick += (_, _) =>
         {
             statusTimer.Stop();
@@ -75,6 +81,7 @@ internal sealed class DesktopPanel : Form
         string? draft = editor?.Text;
         int scroll = preserveScroll ? -body.AutoScrollPosition.Y : 0;
         editor = null;
+        primaryAction = null;
 
         SuspendLayout();
         body.SuspendLayout();
@@ -82,24 +89,36 @@ internal sealed class DesktopPanel : Form
         ClearControls(body);
         body.AutoScroll = false;
         body.AutoScrollMinSize = Size.Empty;
+        body.Padding = Padding.Empty;
 
-        int inset = D(44);
+        int inset = Math.Clamp(workArea.Width / 24, D(20), D(44));
         int width = Math.Min(D(740), workArea.Width - 2 * inset);
         int left = workArea.Left + inset;
         int headerTop = workArea.Top + inset;
         int headerHeight = D(48);
         int bodyTop = headerTop + headerHeight + D(14);
         int bodyLimit = Math.Max(D(38), workArea.Bottom - bodyTop - D(73));
+        bool statusInHeader = view != View.Editor && width >= D(650);
+        int statusLeft = width - D(HeaderActionsWidth + HeaderStatusWidth + 12);
 
         header.SetBounds(left, headerTop, width, headerHeight);
         rule.SetBounds(left, header.Bottom + D(2), width, 1);
-        BuildHeader(width);
+        BuildHeader(statusInHeader ? statusLeft - D(8) : width - D(HeaderActionsWidth + 12));
 
         int bodyHeight = view == View.Editor
             ? BuildEditor(bodyLimit, draft)
             : BuildNotes(width, bodyLimit);
         body.SetBounds(left, bodyTop, width, bodyHeight);
-        status.SetBounds(left, bodyTop + bodyHeight + D(6), width, D(24));
+        status.TextAlign = statusInHeader ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
+        if (statusInHeader)
+        {
+            status.SetBounds(left + statusLeft, headerTop + D(12), D(HeaderStatusWidth), D(24));
+            status.BringToFront();
+        }
+        else
+        {
+            status.SetBounds(left, bodyTop + bodyHeight + D(6), width, D(24));
+        }
 
         body.ResumeLayout();
         ResumeLayout();
@@ -112,69 +131,73 @@ internal sealed class DesktopPanel : Form
         }
     }
 
-    private void BuildHeader(int width)
+    private void BuildHeader(int captionWidth)
     {
-        var title = new Label
+        string mode = view switch
         {
-            Text = view switch
-            {
-                View.Order => "调整顺序",
-                View.Editor => editingIndex.HasValue ? "编辑备忘" : "新增备忘",
-                _ => "PlainDesk"
-            },
-            Font = headingFont,
-            ForeColor = TextColor,
-            TextAlign = ContentAlignment.MiddleLeft,
-            AutoEllipsis = true
+            View.Order => "调整顺序",
+            View.Editor => editingIndex.HasValue ? "编辑备忘" : "新增备忘",
+            _ => string.Empty
         };
-        title.SetBounds(D(1), 0, width - D(128), header.Height);
+        var title = new PromptCaption(mode, headingFont, interfaceFont, D(12));
+        title.SetBounds(0, 0, captionWidth, header.Height);
         header.Controls.Add(title);
 
         switch (view)
         {
             case View.Notes:
                 if (notes.Length > 1)
-                    AddHeaderButton("排序", width - D(121), D(53), () => ChangeView(View.Order));
-                AddHeaderButton("新增", width - D(60), D(60), () => OpenEditor(null), primary: true);
+                    AddHeaderButton("排序", ActionIcon.Sort, () => ChangeView(View.Order));
+                AddHeaderButton("新增", ActionIcon.Add, () => OpenEditor(null), primary: true);
                 break;
             case View.Order:
-                AddHeaderButton("完成", width - D(60), D(60), () => ChangeView(View.Notes), primary: true);
+                AddHeaderButton("完成", ActionIcon.Check, () => ChangeView(View.Notes), primary: true);
                 break;
             case View.Editor:
-                AddHeaderButton("取消", width - D(121), D(53), () => ChangeView(View.Notes));
-                AddHeaderButton("保存", width - D(60), D(60), SaveEditor, primary: true);
+                AddHeaderButton("取消", ActionIcon.Cancel, () => ChangeView(View.Notes));
+                AddHeaderButton("保存", ActionIcon.Check, SaveEditor, primary: true);
                 break;
         }
     }
 
-    private void AddHeaderButton(string text, int left, int width, Action action, bool primary = false)
+    private void AddHeaderButton(string text, ActionIcon icon, Action action, bool primary = false)
     {
-        var button = MakeButton(text, action, primary);
-        button.SetBounds(left, (header.Height - D(34)) / 2, width, D(34));
+        var button = MakeButton(text, icon, action, primary);
+        int width = D(primary ? PrimaryActionWidth : SecondaryActionWidth);
+        int right = primary ? header.Width : header.Width - D(PrimaryActionWidth + HeaderActionGap);
+        button.SetBounds(right - width, (header.Height - D(38)) / 2, width, D(38));
         header.Controls.Add(button);
+        if (primary)
+            primaryAction = button;
     }
 
     private int BuildEditor(int limit, string? draft)
     {
         int height = Math.Min(D(250), limit);
-        editor = new TextBox
-        {
-            Multiline = true,
-            AcceptsReturn = true,
-            AcceptsTab = true,
-            ScrollBars = ScrollBars.Vertical,
-            WordWrap = true,
-            MaxLength = int.MaxValue,
-            AccessibleName = "备忘正文",
-            Text = draft ?? (editingIndex.HasValue ? notes[editingIndex.Value] : string.Empty),
-            BackColor = Surface,
-            ForeColor = TextColor,
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = memoFont,
-            Dock = DockStyle.Fill
-        };
+        body.Padding = new Padding(D(18), D(15), D(15), D(15));
+        string text = draft ?? (editingIndex.HasValue ? notes[editingIndex.Value] : string.Empty);
+        editor = new MemoEditor { Font = text.Length == 0 ? readingFont : NoteFont(text) };
+        editor.GotFocus += (_, _) => body.Invalidate();
+        editor.LostFocus += (_, _) => body.Invalidate();
         body.Controls.Add(editor);
+        editor.Text = text;
         return height;
+    }
+
+    private void PaintEditorSurface(object? sender, PaintEventArgs e)
+    {
+        if (view != View.Editor)
+            return;
+
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using var outline = RoundedRectangle(body.ClientRectangle, D(14));
+        using var fill = new SolidBrush(Surface);
+        e.Graphics.FillPath(fill, outline);
+        if (editor?.Focused == true)
+        {
+            using var indicator = new SolidBrush(Accent);
+            e.Graphics.FillRectangle(indicator, D(8), D(16), D(2), D(23));
+        }
     }
 
     private int BuildNotes(int width, int limit)
@@ -195,24 +218,25 @@ internal sealed class DesktopPanel : Form
             return height;
         }
 
-        int toolsWidth = D(view == View.Order ? 72 : 56);
+        int toolsWidth = D(view == View.Order ? 86 : 76);
         using Graphics graphics = CreateGraphics();
-        int[] heights = MeasureRows(graphics, width - toolsWidth);
-        int total = heights.Sum();
+        MemoPreview.ContentLayout[] layouts = MeasureRows(graphics, width - toolsWidth);
+        int total = layouts.Sum(RowHeight);
         if (total > limit)
         {
             width -= SystemInformation.VerticalScrollBarWidth;
-            heights = MeasureRows(graphics, width - toolsWidth);
-            total = heights.Sum();
+            layouts = MeasureRows(graphics, width - toolsWidth);
+            total = layouts.Sum(RowHeight);
         }
 
         int top = 0;
         for (int i = 0; i < notes.Length; i++)
         {
-            Control row = BuildRow(i, width, toolsWidth, heights[i]);
+            int height = RowHeight(layouts[i]);
+            Control row = BuildRow(i, width, toolsWidth, height, layouts[i]);
             row.Location = new Point(0, top);
             body.Controls.Add(row);
-            top += heights[i];
+            top += height;
         }
 
         int visibleHeight = Math.Min(total, limit);
@@ -225,74 +249,68 @@ internal sealed class DesktopPanel : Form
         return visibleHeight;
     }
 
-    private int[] MeasureRows(Graphics graphics, int memoWidth)
+    private MemoPreview.ContentLayout[] MeasureRows(Graphics graphics, int memoWidth)
     {
-        int padding = D(9);
-        int line = MemoPreview.LineHeight(graphics, memoFont);
-        return notes.Select(note =>
-        {
-            int count = MemoPreview.MeasureLines(graphics, memoFont, note, memoWidth - 2 * padding, line);
-            return Math.Max(D(42), count * line + 2 * padding);
-        }).ToArray();
+        int textWidth = Math.Max(1, memoWidth - 2 * D(12));
+        return notes.Select(note => MemoPreview.Measure(graphics, note, textWidth, D(3), memoFont, readingFont)).ToArray();
     }
 
-    private Control BuildRow(int index, int width, int toolsWidth, int height)
+    private int RowHeight(MemoPreview.ContentLayout layout) => Math.Max(D(46), layout.Height + D(20));
+
+    private Font NoteFont(string text) => HasCjkText(text) ? readingFont : memoFont;
+
+    private Control BuildRow(int index, int width, int toolsWidth, int height, MemoPreview.ContentLayout layout)
     {
         string note = notes[index];
         var row = new Panel { Size = new Size(width, height), BackColor = Background };
         var separator = new Label { BackColor = Divider, TabStop = false };
         separator.SetBounds(0, height - 1, width, 1);
-        var preview = new MemoPreview(note, memoFont, D(9));
+        var preview = new MemoPreview(note, layout, D(12));
         preview.SetBounds(0, 0, width - toolsWidth, height - 1);
         preview.Click += (_, _) => Copy(note);
         row.Controls.Add(preview);
 
         if (view == View.Order)
         {
-            AddRowButton("↑", "上移备忘", width - D(68), D(28), index > 0, () => MoveNote(index, -1));
-            AddRowButton("↓", "下移备忘", width - D(36), D(28), index + 1 < notes.Length, () => MoveNote(index, 1));
+            AddRowButton("↑", "上移备忘", ActionIcon.Up, width - D(80), D(34), index > 0, () => MoveNote(index, -1));
+            AddRowButton("↓", "下移备忘", ActionIcon.Down, width - D(42), D(34), index + 1 < notes.Length, () => MoveNote(index, 1));
         }
         else
         {
-            AddRowButton("编辑", "编辑备忘", width - D(52), D(44), true, () => OpenEditor(index));
+            AddRowButton("编辑", "编辑备忘", ActionIcon.Edit, width - D(72), D(68), true, () => OpenEditor(index));
         }
 
         row.Controls.Add(separator);
         return row;
 
-        void AddRowButton(string text, string name, int left, int buttonWidth, bool enabled, Action action)
+        void AddRowButton(string text, string name, ActionIcon icon, int left, int buttonWidth, bool enabled, Action action)
         {
-            var button = MakeButton(text, action);
+            var button = MakeButton(text, icon, action);
             button.AccessibleName = name;
             button.Enabled = enabled;
-            button.SetBounds(left, (height - D(29)) / 2, buttonWidth, D(29));
+            button.SetBounds(left, (height - D(36)) / 2, buttonWidth, D(36));
             row.Controls.Add(button);
         }
     }
 
-    private Button MakeButton(string text, Action action, bool primary = false)
+    private ActionButton MakeButton(string text, ActionIcon icon, Action action, bool primary = false)
     {
-        var button = new Button
-        {
-            Text = text,
-            FlatStyle = FlatStyle.Flat,
-            UseVisualStyleBackColor = false,
-            BackColor = primary ? Accent : Background,
-            ForeColor = primary ? Background : TextColor,
-            Cursor = Cursors.Hand,
-            Margin = Padding.Empty
-        };
-        button.FlatAppearance.BorderColor = primary ? Accent : Divider;
-        button.FlatAppearance.MouseOverBackColor = primary ? Color.White : Surface;
+        var button = new ActionButton(text, icon, primary, D(12), D(2), D(16), D(7));
         button.Click += (_, _) => action();
         return button;
     }
 
     private void ChangeView(View next)
     {
+        bool preserveScroll = view != View.Editor && next != View.Editor;
+        int? editedNote = view == View.Editor && next == View.Notes ? editingIndex : null;
         view = next;
         SetStatus(string.Empty);
-        Render();
+        Render(preserveScroll, editedNote);
+        if (editedNote is int index)
+            FocusMemo(index);
+        else if (next != View.Editor)
+            primaryAction?.Focus();
     }
 
     private void OpenEditor(int? index)
@@ -320,6 +338,11 @@ internal sealed class DesktopPanel : Form
         }
 
         int index = editingIndex ?? notes.Length;
+        // Rich Edit returns LF. Keep the original string when saving an unchanged note.
+        text = text.Replace("\r\n", "\n");
+        text = editingIndex.HasValue && text == notes[index].Replace("\r\n", "\n")
+            ? notes[index]
+            : text.Replace("\n", "\r\n");
         string[] updated = editingIndex.HasValue ? (string[])notes.Clone() : [.. notes, text];
         updated[index] = text;
         if (!TrySave(updated))
@@ -327,6 +350,7 @@ internal sealed class DesktopPanel : Form
 
         view = View.Notes;
         Render(revealIndex: index);
+        FocusMemo(index);
         SetStatus("已保存", transient: true);
     }
 
@@ -338,9 +362,16 @@ internal sealed class DesktopPanel : Form
         if (TrySave(updated))
         {
             Render(preserveScroll: true, revealIndex: to);
+            var row = body.Controls[to];
+            ActionIcon direction = offset < 0 ? ActionIcon.Up : ActionIcon.Down;
+            var mover = row.Controls.OfType<ActionButton>().First(button => button.Icon == direction);
+            if (!mover.Focus())
+                FocusMemo(to);
             SetStatus("顺序已保存", transient: true);
         }
     }
+
+    private void FocusMemo(int index) => body.Controls[index].Controls.OfType<MemoPreview>().First().Focus();
 
     private bool TrySave(string[] updated)
     {
@@ -375,7 +406,11 @@ internal sealed class DesktopPanel : Form
     private void SetStatus(string message, bool transient = false)
     {
         statusTimer.Stop();
-        status.Text = message;
+        status.ForeColor = transient ? Success : Warning;
+        if (message.Length > 0 && status.Text == message)
+            status.AccessibilityObject.RaiseLiveRegionChanged();
+        else
+            status.Text = message;
         if (transient)
             statusTimer.Start();
     }
@@ -397,6 +432,7 @@ internal sealed class DesktopPanel : Form
             headingFont.Dispose();
             interfaceFont.Dispose();
             memoFont.Dispose();
+            readingFont.Dispose();
         }
     }
 }
