@@ -1,4 +1,6 @@
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
+using System.Windows.Forms.Automation;
 using static PlainDesk.DesktopTheme;
 
 namespace PlainDesk;
@@ -19,7 +21,7 @@ internal sealed class DesktopPanel : Form
     private string[] notes;
     private View view;
     private int? editingIndex;
-    private TextBox? editor;
+    private MemoEditor? editor;
     private Rectangle workArea;
     private int dpi = 96;
 
@@ -42,8 +44,10 @@ internal sealed class DesktopPanel : Form
         status.ForeColor = Accent;
         status.TextAlign = ContentAlignment.MiddleLeft;
         status.AccessibleRole = AccessibleRole.StatusBar;
+        status.LiveSetting = AutomationLiveSetting.Polite;
         rule.BackColor = Divider;
         Controls.AddRange([header, rule, body, status]);
+        body.Paint += PaintEditorSurface;
         statusTimer.Tick += (_, _) =>
         {
             statusTimer.Stop();
@@ -76,6 +80,7 @@ internal sealed class DesktopPanel : Form
         ClearControls(body);
         body.AutoScroll = false;
         body.AutoScrollMinSize = Size.Empty;
+        body.Padding = Padding.Empty;
 
         int inset = D(44);
         int width = Math.Min(D(740), workArea.Width - 2 * inset);
@@ -84,16 +89,27 @@ internal sealed class DesktopPanel : Form
         int headerHeight = D(48);
         int bodyTop = headerTop + headerHeight + D(14);
         int bodyLimit = Math.Max(D(38), workArea.Bottom - bodyTop - D(73));
+        bool statusInHeader = view != View.Editor && width >= D(610);
+        int statusLeft = width - D(295);
 
         header.SetBounds(left, headerTop, width, headerHeight);
         rule.SetBounds(left, header.Bottom + D(2), width, 1);
-        BuildHeader(width);
+        BuildHeader(width, statusInHeader ? statusLeft - D(8) : width - D(132));
 
         int bodyHeight = view == View.Editor
             ? BuildEditor(bodyLimit, draft)
             : BuildNotes(width, bodyLimit);
         body.SetBounds(left, bodyTop, width, bodyHeight);
-        status.SetBounds(left, bodyTop + bodyHeight + D(6), width, D(24));
+        status.TextAlign = statusInHeader ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
+        if (statusInHeader)
+        {
+            status.SetBounds(left + statusLeft, headerTop + D(12), D(159), D(24));
+            status.BringToFront();
+        }
+        else
+        {
+            status.SetBounds(left, bodyTop + bodyHeight + D(6), width, D(24));
+        }
 
         body.ResumeLayout();
         ResumeLayout();
@@ -106,7 +122,7 @@ internal sealed class DesktopPanel : Form
         }
     }
 
-    private void BuildHeader(int width)
+    private void BuildHeader(int width, int captionWidth)
     {
         string mode = view switch
         {
@@ -115,7 +131,7 @@ internal sealed class DesktopPanel : Form
             _ => string.Empty
         };
         var title = new PromptCaption(mode, headingFont, interfaceFont, D(12));
-        title.SetBounds(0, 0, width - D(132), header.Height);
+        title.SetBounds(0, 0, captionWidth, header.Height);
         header.Controls.Add(title);
 
         switch (view)
@@ -145,24 +161,22 @@ internal sealed class DesktopPanel : Form
     private int BuildEditor(int limit, string? draft)
     {
         int height = Math.Min(D(250), limit);
-        editor = new TextBox
-        {
-            Multiline = true,
-            AcceptsReturn = true,
-            AcceptsTab = true,
-            ScrollBars = ScrollBars.Vertical,
-            WordWrap = true,
-            MaxLength = int.MaxValue,
-            AccessibleName = "备忘正文",
-            Text = draft ?? (editingIndex.HasValue ? notes[editingIndex.Value] : string.Empty),
-            BackColor = Surface,
-            ForeColor = DesktopTheme.Text,
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = memoFont,
-            Dock = DockStyle.Fill
-        };
+        body.Padding = new Padding(D(13));
+        editor = new MemoEditor { Font = memoFont };
         body.Controls.Add(editor);
+        editor.Text = draft ?? (editingIndex.HasValue ? notes[editingIndex.Value] : string.Empty);
         return height;
+    }
+
+    private void PaintEditorSurface(object? sender, PaintEventArgs e)
+    {
+        if (view != View.Editor)
+            return;
+
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using var outline = RoundedRectangle(body.ClientRectangle, D(10));
+        using var fill = new SolidBrush(Surface);
+        e.Graphics.FillPath(fill, outline);
     }
 
     private int BuildNotes(int width, int limit)
@@ -297,6 +311,11 @@ internal sealed class DesktopPanel : Form
         }
 
         int index = editingIndex ?? notes.Length;
+        // Rich Edit returns LF. Keep the original string when saving an unchanged note.
+        text = text.Replace("\r\n", "\n");
+        text = editingIndex.HasValue && text == notes[index].Replace("\r\n", "\n")
+            ? notes[index]
+            : text.Replace("\n", "\r\n");
         string[] updated = editingIndex.HasValue ? (string[])notes.Clone() : [.. notes, text];
         updated[index] = text;
         if (!TrySave(updated))
@@ -352,7 +371,11 @@ internal sealed class DesktopPanel : Form
     private void SetStatus(string message, bool transient = false)
     {
         statusTimer.Stop();
-        status.Text = message;
+        status.ForeColor = transient ? Success : Warning;
+        if (message.Length > 0 && status.Text == message)
+            status.AccessibilityObject.RaiseLiveRegionChanged();
+        else
+            status.Text = message;
         if (transient)
             statusTimer.Start();
     }
