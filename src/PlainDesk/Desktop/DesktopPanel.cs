@@ -24,7 +24,6 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private Font boldReadingFont;
     private readonly Panel header = new BufferedSection();
     private readonly Panel body = new BufferedSection();
-    private readonly Panel memoActions = new BufferedSection { AccessibleName = "条目操作", AccessibleRole = AccessibleRole.Grouping, Visible = false };
     private readonly Label rule = new();
     private readonly Label status = new();
     private readonly System.Windows.Forms.Timer statusTimer = new() { Interval = 1500 };
@@ -35,14 +34,14 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private readonly TextBox search = new();
     private readonly ToolTip iconTips = new() { InitialDelay = 400 };
     private readonly ReferenceRegion reference;
-    private readonly Dictionary<Guid, Control> rows = new();
-    private readonly Dictionary<Guid, (Label Type, Label Feedback, int ContentHeight)> rowMetadata = new();
+    private readonly Dictionary<Guid, EntryRow> rows = new();
     private readonly Func<Memo[], Memo[]> save;
     private readonly Action<MemoDraft?> saveDraft;
     private readonly Action<DesktopPreferences> savePreferences;
     private readonly Action<string> writeClipboard;
     private readonly Action<LauncherTarget> openTarget;
     private readonly Action<Memo>? runScript;
+    private readonly Func<Guid, Memo?>? readScript;
     private Memo[] notes;
     private DesktopPreferences preferences;
     private MemoDraft? draft;
@@ -58,9 +57,6 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private ActionButton? primaryAction;
     private ActionButton? searchButton;
     private bool searchExpanded;
-    private Guid? expandedMemoId;
-    private bool choosingMemoColor;
-    private Control? memoActionsAnchor;
     private Label? emptyNotes;
     private (View View, int Dpi, int Width, bool SearchExpanded, bool CanSort, bool ExistingEntry)? headerLayout;
     private (View View, int Dpi, int TextSize)? notesLayout;
@@ -71,7 +67,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
 
     public DesktopPanel(Memo[] notes, Func<Memo[], Memo[]> save, MemoDraft? recoveredDraft, Action<MemoDraft?> saveDraft,
         DesktopPreferences preferences, Action<DesktopPreferences> savePreferences, Action<string>? writeClipboard = null,
-        Action<LauncherTarget>? openTarget = null, Action<Memo>? runScript = null)
+        Action<LauncherTarget>? openTarget = null, Action<Memo>? runScript = null, Func<Guid, Memo?>? readScript = null)
     {
         this.notes = notes;
         this.save = save;
@@ -80,7 +76,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         this.writeClipboard = writeClipboard ?? WriteClipboard;
         this.openTarget = openTarget ?? LauncherTarget.Open;
         this.runScript = runScript;
-        reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget) { Visible = false };
+        this.readScript = readScript;
+        reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget, readScript, ReviewScript) { Visible = false };
         this.preferences = preferences;
         memoFont = CreateMonoFont(preferences.TextSize / 10f);
         readingFont = new Font("Microsoft YaHei UI", preferences.TextSize / 10f);
@@ -152,6 +149,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         searchField.Controls.Add(search);
         Controls.AddRange([header, rule, searchField, toolbar, body, memoActions, status, reference]);
         body.Paint += PaintEditorSurface;
+        body.Scroll += (_, _) => QueueListScroll();
+        body.MouseWheel += (_, _) => QueueListScroll();
         statusTimer.Tick += (_, _) =>
         {
             statusTimer.Stop();
@@ -166,8 +165,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         rowFeedbackTimer.Tick += (_, _) =>
         {
             rowFeedbackTimer.Stop();
-            if (feedbackId is Guid id && rowMetadata.TryGetValue(id, out var labels))
-                LayoutRowMetadata(labels);
+            if (feedbackId is Guid id && rows.TryGetValue(id, out EntryRow? row))
+                LayoutRowMetadata(row);
             feedbackId = null;
         };
         if (draftDirty)
@@ -188,7 +187,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         Render(preserveScroll: true, revealId: focusedId);
         if (focusedId is not Guid id)
             return;
-        if (!rows.TryGetValue(id, out Control? row))
+        if (!rows.TryGetValue(id, out EntryRow? row))
         {
             if (search.Visible)
                 search.Focus();
@@ -264,8 +263,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         contentCaption = null;
 
         SuspendLayout();
-        if (memoActionsAnchor?.Tag is Memo previousAnchor && expandedMemoId != previousAnchor.Id)
-            SetMemoActionExpanded(previousAnchor.Id, false);
+        if (memoActionsAnchor is EntryRow previousAnchor && expandedMemoId != previousAnchor.Entry.Id)
+            SetMemoActionExpanded(previousAnchor.Entry.Id, false);
         ClearMemoActions();
         body.SuspendLayout();
         var nextNotesLayout = (view, dpi, preferences.TextSize);
@@ -273,7 +272,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         {
             ClearControls(body);
             rows.Clear();
-            rowMetadata.Clear();
+            previews.Clear();
             emptyNotes = null;
             body.AutoScroll = false;
             body.AutoScrollMinSize = Size.Empty;
@@ -357,9 +356,10 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         if (body.AutoScroll)
         {
             body.AutoScrollPosition = new Point(0, scroll);
-            if (revealId is Guid id && rows.TryGetValue(id, out Control? row))
-                body.ScrollControlIntoView(row);
+            if (revealId is Guid id && view is View.Notes or View.Order)
+                RevealListEntry(id);
         }
+        RenderListRows();
         BuildMemoActions();
         TextBoxBase? newInput = titleFocused ? titleInput : focusedInput is not null ? editor : null;
         if (newInput is not null)
@@ -472,6 +472,11 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
             UpdateMemoActions(null, id);
             return true;
         }
+        if (keyData == Keys.Escape && view == View.Reader)
+        {
+            ReturnToNotes();
+            return true;
+        }
         if (view == View.Notes && searchExpanded && keyData == Keys.Escape)
         {
             ToggleSearch();
@@ -484,6 +489,19 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
             return true;
         }
         return base.ProcessCmdKey(ref message, keyData);
+    }
+
+    protected override bool ProcessDialogKey(Keys keyData)
+    {
+        if (keyData == (Keys.Shift | Keys.Tab) && expandedMemoId is Guid id &&
+            memoActions.Controls.Count > 0 && memoActions.Controls[0].Focused)
+        {
+            UpdateMemoActions(null, id);
+            return true;
+        }
+        if (keyData is Keys.Tab or (Keys.Shift | Keys.Tab) && FocusNextListRow(keyData == Keys.Tab))
+            return true;
+        return base.ProcessDialogKey(keyData);
     }
 
     private void ChangeView(View next)
@@ -502,8 +520,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
 
     private void FocusMemo(Guid id)
     {
-        if (rows.TryGetValue(id, out Control? row))
-            row.Controls.OfType<MemoPreview>().First().Focus();
+        if (rows.TryGetValue(id, out EntryRow? row))
+            row.Preview.Focus();
     }
 
     private bool TrySave(Memo[] updated)

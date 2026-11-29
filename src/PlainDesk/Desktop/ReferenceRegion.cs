@@ -14,9 +14,11 @@ internal sealed class ReferenceRegion : UserControl
         public override string ToString() => Memo.ListLabel();
     }
 
-    public ReferenceRegion(Action<string> copy, Action<Guid>? toggleTodo = null, Action<LauncherTarget>? open = null)
+    public ReferenceRegion(Action<string> copy, Action<Guid>? toggleTodo = null, Action<LauncherTarget>? open = null,
+        Func<Guid, Memo?>? readScript = null, Action<Memo>? reviewScript = null)
     {
-        activate = entry => EntryActions.Activate(entry, copy, open ?? LauncherTarget.Open, toggleTodo);
+        activate = entry => EntryActions.Activate(entry, copy, open ?? LauncherTarget.Open, toggleTodo,
+            readScript: readScript, reviewScript: reviewScript);
         DoubleBuffered = true;
         BackColor = DesktopTheme.Surface;
         ForeColor = DesktopTheme.Text;

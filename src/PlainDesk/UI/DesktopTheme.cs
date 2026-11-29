@@ -28,7 +28,7 @@ internal static class DesktopTheme
         MemoColor.Purple => Lavender,
         MemoColor.Green => Success,
         MemoColor.Gold => Warning,
-        MemoColor.Red => Danger,
+        MemoColor.Red => Color.FromArgb(0xf3, 0x98, 0xa0),
         _ => Text
     };
 

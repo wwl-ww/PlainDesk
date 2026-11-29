@@ -39,6 +39,10 @@ CloseApplicationsFilter=PlainDesk.exe
 RestartApplications=no
 Compression=lzma2/fast
 SolidCompression=yes
+#ifdef ReleaseSigning
+SignTool=plaindesk
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

@@ -72,17 +72,8 @@ internal sealed class ExtensionCatalog(string directory)
 
     private string Location(string id) => Path.Combine(folder, $"extension-{id}.json");
 
-    private void Write(InstalledExtension item, bool overwrite = true)
-    {
-        string file = Location(item.Manifest.Id);
-        string staging = file + ".tmp";
-        using (var stream = new FileStream(staging, FileMode.Create, FileAccess.Write, FileShare.None))
-        {
-            JsonSerializer.Serialize(stream, item, Json);
-            stream.Flush(flushToDisk: true);
-        }
-        File.Move(staging, file, overwrite);
-    }
+    private void Write(InstalledExtension item, bool overwrite = true) =>
+        AtomicFile.WriteJson(Location(item.Manifest.Id), item, Json, overwrite);
 
     private static T ReadPackage<T>(string file) where T : class
     {

@@ -111,7 +111,12 @@ internal sealed partial class DesktopPanel
         int labelHeight = D(32);
         int titleHeight = D(38);
         int shellTop = labelHeight + titleHeight + D(12);
-        int contentLabelTop = shellTop + (kind == MemoKind.Script ? D(42) : 0);
+        int shellLabelWidth = TextRenderer.MeasureText("命令解释器", Font).Width + D(8);
+        int shellGap = D(4);
+        int cmdWidth = D(68);
+        int powershellWidth = D(122);
+        int shellStep = labelHeight + shellGap;
+        int contentLabelTop = shellTop + ShellRows(width) * shellStep;
         int contentTop = contentLabelTop + labelHeight;
         int preferredContentHeight = singleLine ? 40 : kind switch
         {
@@ -124,6 +129,10 @@ internal sealed partial class DesktopPanel
         if (totalHeight > limit)
         {
             width = Math.Max(1, width - SystemInformation.VerticalScrollBarWidth);
+            contentLabelTop = shellTop + ShellRows(width) * shellStep;
+            contentTop = contentLabelTop + labelHeight;
+            contentHeight = Math.Min(D(preferredContentHeight), Math.Max(D(singleLine ? 40 : 74), limit - contentTop));
+            totalHeight = contentTop + contentHeight;
             body.AutoScroll = true;
             body.AutoScrollMinSize = new Size(0, totalHeight);
         }
@@ -139,8 +148,12 @@ internal sealed partial class DesktopPanel
         if (kind == MemoKind.Script)
         {
             AddFieldLabel("命令解释器", shellTop);
-            AddShellButton(ScriptShell.Cmd, D(84), D(68));
-            AddShellButton(ScriptShell.PowerShell, D(156), D(122));
+            int shellRows = ShellRows(width);
+            int cmdLeft = shellRows == 1 ? shellLabelWidth : 0;
+            int cmdTop = shellRows == 1 ? shellTop : shellTop + shellStep;
+            AddShellButton(ScriptShell.Cmd, cmdLeft, cmdTop, cmdWidth);
+            AddShellButton(ScriptShell.PowerShell, shellRows == 3 ? 0 : cmdLeft + cmdWidth + shellGap,
+                shellRows == 3 ? cmdTop + shellStep : cmdTop, powershellWidth);
         }
 
         string fieldName = EditorFieldName();
@@ -171,13 +184,21 @@ internal sealed partial class DesktopPanel
             body.Controls.Add(button);
         }
 
-        void AddShellButton(ScriptShell shell, int left, int size)
+        int ShellRows(int availableWidth)
+        {
+            if (kind != MemoKind.Script)
+                return 0;
+            int buttonsWidth = cmdWidth + shellGap + powershellWidth;
+            return availableWidth >= shellLabelWidth + buttonsWidth ? 1 : availableWidth >= buttonsWidth ? 2 : 3;
+        }
+
+        void AddShellButton(ScriptShell shell, int left, int top, int size)
         {
             bool selected = shell == EditorShell();
             var button = MakeButton(shell.Label(), ActionIcon.Code, () => SelectScriptShell(shell), primary: selected);
             button.AccessibleDescription = selected ? "当前命令解释器" : null;
             button.Tag = shell;
-            button.SetBounds(left, shellTop, size, labelHeight);
+            button.SetBounds(left, top, Math.Min(size, width - left), labelHeight);
             body.Controls.Add(button);
         }
     }
