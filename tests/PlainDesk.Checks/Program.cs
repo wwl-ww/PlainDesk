@@ -10,6 +10,7 @@ internal static partial class Program
         using var textStorage = new TemporaryDirectory(Directory.CreateTempSubdirectory("PlainDesk-check-text-").FullName);
         CheckTextStore(textStorage.Path);
         CheckTypedStorage(Path.Combine(textStorage.Path, "typed"));
+        CheckTextSaveRecovery(Path.Combine(textStorage.Path, "audit"));
         CheckDesktop();
         CheckArrangement();
         CheckWorkspacePresentation();

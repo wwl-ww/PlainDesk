@@ -12,18 +12,27 @@ internal sealed class MemoPreview : Button
 
     public MemoPreview(string content, MemoPreviewLayout layout, int inset, string action)
     {
-        Text = content;
-        this.layout = layout;
         this.inset = inset;
+        this.layout = layout;
+        UpdateContent(content, layout, action);
+        UseMnemonic = false;
+        FlatStyle = FlatStyle.Flat;
+        Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    public void UpdateContent(string content, MemoPreviewLayout updatedLayout, string action)
+    {
+        if (Text == content && ReferenceEquals(layout, updatedLayout) && AccessibleName is not null)
+            return;
+        Text = content;
+        layout = updatedLayout;
         string firstLine = content.Split(['\r', '\n'], 2, StringSplitOptions.None)[0].Trim();
         var textElements = new StringInfo(firstLine);
         if (textElements.LengthInTextElements > 48)
             firstLine = textElements.SubstringByTextElements(0, 48) + "…";
         AccessibleName = firstLine.Length > 0 ? $"{action}，{firstLine}" : action;
-        UseMnemonic = false;
-        FlatStyle = FlatStyle.Flat;
-        Cursor = Cursors.Hand;
-        SetStyle(ControlStyles.OptimizedDoubleBuffer, true);
+        Invalidate();
     }
 
     public void ApplyAppearance(Memo entry, MemoPreviewLayout updatedLayout)

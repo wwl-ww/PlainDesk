@@ -12,12 +12,24 @@ internal readonly record struct EntryActionResult(string Message, bool Success, 
 internal static class EntryActions
 {
     public static EntryActionResult Activate(Memo entry, Action<string> copy, Action<LauncherTarget> open, Action<Guid>? toggleTodo,
-        Action<Memo>? runScript = null)
+        Action<Memo>? runScript = null, Func<Guid, Memo?>? readScript = null, Action<Memo>? reviewScript = null)
     {
         if (entry.Kind == MemoKind.Script)
         {
             try
             {
+                if (readScript is not null)
+                {
+                    Memo? current = readScript(entry.Id);
+                    if (current is null || current.Kind != MemoKind.Script)
+                        return new("脚本已移除或无法读取", false);
+                    entry = current;
+                }
+                if (entry.ScriptNeedsReview)
+                {
+                    reviewScript?.Invoke(entry);
+                    return new("外部修改，请核对脚本", false);
+                }
                 (runScript ?? ScriptRunner.Launch)(entry);
                 return new("已启动", true);
             }

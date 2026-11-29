@@ -75,9 +75,74 @@ internal static partial class Program
             "both conflict versions retain their title, shell and appearance");
         File.WriteAllText(index, "{ invalid");
         Memo[] restored = new TextMemoStore(root).Open(() => [], () => true);
-        Require(restored[^1] == done[^1] && restored[1] == script with { Text = "external edit" }
+        Require(restored[^1] == done[^1] && restored[1] == script with { Text = "external edit", ScriptNeedsReview = true }
             && restored[2] == file, "backup restores type, shell, file path, completion state and appearance");
         Console.WriteLine("PASS entry metadata, appearance, legacy compatibility, rename, concurrent text edit and recovery");
+    }
+
+    private static void CheckTextSaveRecovery(string root)
+    {
+        Memo old = Memo.Create("原文") with { Title = "原标题" };
+        Memo deleted = Memo.Create("删除后仍可恢复");
+        Memo script = Memo.Create("echo reviewed") with { Kind = MemoKind.Script };
+        var store = new TextMemoStore(root);
+        Memo[] loaded = store.Open(() => [old, deleted, script], () => false);
+        string NotePath(Memo memo) => Path.Combine(root, "notes", $"{memo.Id:N}.txt");
+        string index = Path.Combine(root, "notes.index.json");
+        Memo extra = Memo.Create("本次新增");
+        Memo changed = old with { Text = "新正文", Title = "新标题" };
+        using (File.Open(index, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Expect<UnauthorizedAccessException>(() => store.Save(loaded, [changed, extra, script]));
+        Require(new TextMemoStore(root).Open(() => [], () => false).SequenceEqual(loaded),
+            "an index lock rolls back an edit, an addition and a deletion together");
+        Require(!File.Exists(NotePath(extra)) && !Directory.Exists(Path.Combine(root, "recycle")),
+            "an unsuccessful save publishes neither a new file nor a recycle receipt");
+
+        var interrupted = new MemoWriteTransaction(root);
+        interrupted.Replace(Path.GetFileName(NotePath(old)), System.Text.Encoding.UTF8.GetBytes("interrupted"));
+        interrupted.Delete(Path.GetFileName(NotePath(deleted)));
+        store = new TextMemoStore(root);
+        Require(store.Open(() => [], () => false).SequenceEqual(loaded), "opening rolls back an interrupted write");
+        interrupted.Dispose();
+
+        byte[] invalidUtf8 = [0xc4, 0xe3, 0xba, 0xc3]; // “你好” in GBK
+        File.WriteAllBytes(NotePath(old), invalidUtf8);
+        store = new TextMemoStore(root);
+        Memo[] healthy = store.Open(() => [], () => throw new InvalidOperationException("No whole-library recovery expected."));
+        Require(healthy.SequenceEqual([deleted, script]) && File.ReadAllBytes(NotePath(old)).SequenceEqual(invalidUtf8),
+            "an unreadable TXT is isolated in place without dropping the other entries");
+        healthy = store.Save(healthy, [script]).Notes;
+        healthy = store.Save(healthy, [script, extra]).Notes;
+        string recycled = Directory.EnumerateDirectories(Path.Combine(root, "recycle")).Single();
+        Require(File.ReadAllText(Path.Combine(recycled, Path.GetFileName(NotePath(deleted)))) == deleted.Text &&
+            JsonSerializer.Deserialize<Memo>(File.ReadAllText(Path.Combine(recycled, "memo.json"))) == deleted,
+            "a later save preserves the deleted entry's original text and metadata");
+        File.WriteAllText(NotePath(old), old.Text);
+        Require(store.Refresh().First() == old, "fixing a damaged tracked TXT restores its ID, title and list position");
+
+        File.WriteAllText(NotePath(script), "echo external");
+        Memo? launched = null;
+        Memo? offered = null;
+        EntryActionResult blocked = EntryActions.Activate(script, _ => { }, _ => { }, null,
+            runScript: memo => launched = memo, readScript: id => store.Refresh().Single(memo => memo.Id == id),
+            reviewScript: memo => offered = memo);
+        Require(!blocked.Success && launched is null && offered is { ScriptNeedsReview: true, Text: "echo external" },
+            "script activation checks live text before launching a cached row");
+        Memo[] reopened = new TextMemoStore(root).Open(() => [], () => false);
+        Require(reopened.Single(memo => memo.Id == script.Id).ScriptNeedsReview, "script review requirement survives restart");
+        Memo[] approved = store.Save(reopened, reopened.Select(memo => memo with { ScriptNeedsReview = false }).ToArray()).Notes;
+        Require(new TextMemoStore(root).Open(() => [], () => false).SequenceEqual(approved),
+            "explicitly saving the current script approves exactly the saved text");
+
+        var overlap = new MemoWriteTransaction(root);
+        overlap.Replace(Path.GetFileName(NotePath(old)), System.Text.Encoding.UTF8.GetBytes("app write"));
+        File.WriteAllText(NotePath(old), "external write during interruption");
+        overlap.Dispose();
+        Require(store.Refresh().First() == old &&
+            Directory.EnumerateFiles(Path.Combine(root, "notes"), "conflict-*.txt").Any(path =>
+                File.ReadAllText(path) == "external write during interruption"),
+            "rollback preserves a concurrent external write separately from the restored record");
+        Console.WriteLine("PASS locked-index rollback, interrupted write recovery, unreadable TXT, durable recycle and changed-script review");
     }
 
     private static void CheckStore(string folder)

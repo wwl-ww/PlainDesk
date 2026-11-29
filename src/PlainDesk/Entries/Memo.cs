@@ -21,7 +21,8 @@ internal static class MemoKinds
 }
 
 internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo, bool Completed = false, string? Title = null,
-    ScriptShell Shell = ScriptShell.PowerShell, MemoColor Color = MemoColor.Default, bool Emphasized = false)
+    ScriptShell Shell = ScriptShell.PowerShell, MemoColor Color = MemoColor.Default, bool Emphasized = false,
+    bool ScriptNeedsReview = false)
 {
     public static Memo Create(string text) => new(Guid.NewGuid(), text);
 

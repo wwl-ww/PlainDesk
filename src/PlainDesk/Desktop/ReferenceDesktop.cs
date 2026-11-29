@@ -5,9 +5,9 @@ internal sealed class ReferenceDesktop : DesktopSurfaceForm
     private readonly ReferenceRegion region;
     private readonly Font font = new("Microsoft YaHei UI", 11.5f);
 
-    public ReferenceDesktop(Action<Guid> toggleTodo)
+    public ReferenceDesktop(Action<Guid> toggleTodo, Func<Guid, Memo?>? readScript = null, Action<Memo>? reviewScript = null)
     {
-        region = new ReferenceRegion(DesktopPanel.WriteClipboard, toggleTodo);
+        region = new ReferenceRegion(DesktopPanel.WriteClipboard, toggleTodo, readScript: readScript, reviewScript: reviewScript);
         Text = "PlainDesk 资料屏";
         AccessibleName = Text;
         ShowInTaskbar = false;

@@ -19,7 +19,11 @@ PlainDesk 是一个铺满所选 Windows 显示器的纯文本桌面。首次运�
 
 编辑脚本时选择 CMD 或 PowerShell。单击列表中的脚本会打开对应的命令窗口并执行，输出留在该窗口。右侧菜单的复制操作可复制原始命令。此前保存的脚本默认使用 PowerShell，可在编辑时修改。PowerShell 执行遵循系统配置的脚本策略。
 
+脚本正文被外部编辑器改写后，点击运行会先在 PlainDesk 编辑器中打开当前正文。核对后保存，再点击运行。
+
 条目内容保存在 `%LOCALAPPDATA%\PlainDesk\notes` 下的 UTF-8 TXT 文件中，可以用记事本或 Git 管理。稳定 ID、顺序、类型、标题、命令解释器、待办完成状态和条目外观记在 `notes.index.json`。旧条目和从文件夹识别出的新 TXT 默认使用内容作为桌面文字。编辑期间出现外部修改时，保存会保留两份正文。未保存的编辑保存在 `draft.json`，上一份备份保存在 `notes.text.backup.json`。
+
+无法解码的 TXT 会留在原文件夹。另存为 UTF-8 后，PlainDesk 会重新加载该条目。通过三点菜单删除的条目会归档到 `%LOCALAPPDATA%\PlainDesk\recycle`，包含原 TXT 和记录条目属性的 `memo.json`。需要取回时，可将原 TXT 复制到 `notes` 文件夹。PlainDesk 会把它作为新条目载入。
 
 ## 外观
 
@@ -44,7 +48,7 @@ PlainDesk 是一个铺满所选 Windows 显示器的纯文本桌面。首次运�
 
 ## 从源码构建
 
-使用支持 .NET 8 的 .NET SDK。在 Windows 上执行以下命令验证源码可构建。
+在 Windows 上安装 .NET 10 SDK，然后执行以下命令验证源码可构建。
 
 ```powershell
 dotnet build PlainDesk.sln -c Release
@@ -55,3 +59,17 @@ dotnet build PlainDesk.sln -c Release
 ```powershell
 dotnet run --project tests/PlainDesk.Checks -c Release
 ```
+
+## 发布签名
+
+分别为 `win-x64` 和 `win-arm64` 发布自带运行时的单文件应用。将应用、快速开始、.NET 许可和资料卡示例放入各自的暂存目录。使用发布证书及其 RFC 3161 时间戳服务签署暂存的 `PlainDesk.exe`，再生成 ZIP 和安装包。
+
+```powershell
+signtool sign /sha1 $thumbprint /fd SHA256 /tr $timestampUrl /td SHA256 "$stage\PlainDesk.exe"
+$signCommand = 'signtool.exe sign /sha1 {0} /fd SHA256 /tr {1} /td SHA256 $f' -f $thumbprint, $timestampUrl
+ISCC "/DReleaseDir=$stage" "/DReleaseArch=$arch" "/DReleaseVersion=$version" /DReleaseSigning "-splaindesk=$signCommand" installer\PlainDesk.iss
+signtool verify /pa /v "$stage\PlainDesk.exe"
+signtool verify /pa /v $setup
+```
+
+签名验收通过后再生成四个发布文件的 SHA-256。分别在 x64 和 ARM64 Windows 上验证全新安装、从上一版覆盖升级、登录启动和卸载。混合缩放需要在真实 Windows 桌面记录各屏缩放比例和挂接结果。

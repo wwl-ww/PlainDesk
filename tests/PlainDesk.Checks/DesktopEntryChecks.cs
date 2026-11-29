@@ -1,4 +1,6 @@
 using System.Drawing.Imaging;
+using System.Diagnostics;
+using System.Reflection;
 using PlainDesk;
 
 internal static partial class Program
@@ -35,6 +37,68 @@ internal static partial class Program
         CheckIncrementalRendering();
         CheckSearchAndEditor();
         CheckTypedEditor();
+        CheckAuditRegressions();
+
+        void CheckAuditRegressions()
+        {
+            Memo[] previous = saved;
+            saved = Enumerable.Range(0, 250)
+                .Select(index => Memo.Create($"桌面条目 {index}\r\n匹配内容 {index}\r\n{new string('中', 300)}"))
+                .ToArray();
+            try
+            {
+                using var panel = Open();
+                var first = Descendants(panel).OfType<MemoPreview>().First();
+                Control row = first.Parent!;
+                var list = (Panel)row.Parent!;
+                Require(list.Controls.Count < 40, "a 250-entry list only realizes rows near the viewport");
+
+                ActionButton firstAction = OpenRowActions(panel, 0)[0];
+                var dialogKey = typeof(Control).GetMethod("ProcessDialogKey", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                Require(firstAction.Focus() &&
+                    (bool)dialogKey.Invoke(firstAction, [Keys.Shift | Keys.Tab])! &&
+                    row.Controls.OfType<ActionButton>().Single(button => button.Icon == ActionIcon.More).Focused,
+                    "Shift+Tab from the side column returns to the same row trigger");
+                OpenRowActions(panel, 0)[0].PerformClick();
+                Require(PressKey(ContentInput(panel), Keys.Escape) &&
+                    Descendants(panel).OfType<MemoPreview>().First().Focused, "Escape exits full-text view and refocuses its row");
+
+                Click(panel, "全文搜索");
+                var input = Descendants(panel).OfType<TextBox>().Single(control => control.AccessibleName == "全文搜索");
+                first = Descendants(panel).OfType<MemoPreview>().First();
+                var timer = Stopwatch.StartNew();
+                input.Text = "匹配内容";
+                Application.DoEvents();
+                timer.Stop();
+                Require(ReferenceEquals(first, Descendants(panel).OfType<MemoPreview>().First()) &&
+                    first.Text.StartsWith("匹配内容"), "all-match search reuses the row while updating its excerpt");
+                Require(first.Focus(), "focus a search result before scrolling away");
+                SendMessage(list.Handle, 0x0115, 7, 0); // WM_VSCROLL, SB_BOTTOM
+                Application.DoEvents();
+                Require(Descendants(panel).OfType<MemoPreview>().Last().Tag is Memo last && last.Id == saved[^1].Id,
+                    "scrolling to the end materializes the 250th search match");
+
+                Click(panel, "新增");
+                Click(panel, "脚本");
+                var narrow = new Rectangle(0, 0, 640, 800);
+                panel.UpdateWorkspace(panel.Workspace with { DisplaySize = narrow.Size, WorkArea = narrow, Dpi = 192 });
+                ActionButton[] interpreters = Descendants(panel).OfType<ActionButton>()
+                    .Where(button => button.Tag is ScriptShell).ToArray();
+                Require(interpreters.Length == 2 && interpreters.All(button =>
+                    button.Left >= 0 && button.Right <= button.Parent!.ClientSize.Width) &&
+                    !((Panel)interpreters[0].Parent!).HorizontalScroll.Visible,
+                    "CMD and PowerShell fit at 640 pixels and 200% DPI without horizontal scrolling");
+                foreach (MemoColor color in Enum.GetValues<MemoColor>())
+                    foreach (Color background in new[] { DesktopTheme.Background, DesktopTheme.Hover })
+                        Require(Contrast(DesktopTheme.MemoInk(color), background) >= 4.5,
+                            $"memo text in {color} meets 4.5:1 in its normal, hover and focus states");
+                Console.WriteLine($"PASS keyboard, narrow layout, contrast, windowed 250-row search ({timer.ElapsedMilliseconds} ms)");
+            }
+            finally
+            {
+                saved = previous;
+            }
+        }
 
         void CheckIncrementalRendering()
         {
@@ -513,6 +577,25 @@ internal static partial class Program
             return panel;
         }
     }
+
+    private static double Contrast(Color first, Color second)
+    {
+        double a = Luminance(first);
+        double b = Luminance(second);
+        return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+
+        static double Luminance(Color color) =>
+            0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+
+        static double Linear(byte value)
+        {
+            double channel = value / 255.0;
+            return channel <= 0.04045 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
 
     private static void SetPreferences(DesktopPanel panel, DesktopPreferences updated) =>
         panel.UpdateWorkspace(panel.Workspace with { Preferences = updated });

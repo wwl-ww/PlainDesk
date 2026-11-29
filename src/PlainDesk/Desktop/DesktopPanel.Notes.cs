@@ -6,20 +6,30 @@ namespace PlainDesk;
 internal sealed partial class DesktopPanel
 {
     private const int TypeLabelWidth = 60;
+    private const int WindowedListThreshold = 64;
+    private const int OverscanRows = 2;
+    private readonly Dictionary<Guid, CachedPreview> previews = new();
+    private Memo[] listEntries = [];
+    private string listQuery = string.Empty;
+    private int listWidth;
+    private int listToolsWidth;
+    private int listRowHeight;
+    private bool listScrollQueued;
+
+    private sealed record CachedPreview(string Source, int Width, bool Bold, MemoPreviewLayout Layout);
+
     private int BuildNotes(int width, int limit)
     {
-        string query = view == View.Order ? string.Empty : search.Text.Trim();
-        Memo[] visible = query.Length == 0
-            ? notes
-            : notes.Where(note => note.Matches(query)).ToArray();
-        if (rows.Count > 0)
+        listQuery = view == View.Order ? string.Empty : search.Text.Trim();
+        listEntries = listQuery.Length == 0 ? notes : notes.Where(note => note.Matches(listQuery)).ToArray();
+        var entryIds = notes.Select(note => note.Id).ToHashSet();
+        foreach (Guid id in previews.Keys.Where(id => !entryIds.Contains(id)).ToArray())
+            previews.Remove(id);
+
+        if (listEntries.Length == 0)
         {
-            var visibleIds = visible.Select(note => note.Id).ToHashSet();
-            foreach (Guid id in rows.Keys.Where(id => !visibleIds.Contains(id)).ToArray())
+            foreach (Guid id in rows.Keys.ToArray())
                 RemoveNoteRow(id);
-        }
-        if (visible.Length == 0)
-        {
             SetListScroll(0);
             if (emptyNotes is null)
             {
@@ -33,58 +43,145 @@ internal sealed partial class DesktopPanel
             emptyNotes.Text = notes.Length == 0 ? "点「新增」创建条目。" : "没有匹配的条目。";
             return Math.Min(D(73), limit);
         }
+
         emptyNotes?.Dispose();
         emptyNotes = null;
-
-        int toolsWidth = D(TypeLabelWidth) + D(view == View.Order ? 126 : 50);
         using Graphics graphics = CreateGraphics();
-        string[] previews = visible.Select(note => SearchPreview(note, query)).ToArray();
-        MemoPreviewLayout[] layouts = MeasureRows(width - toolsWidth);
-        int total = layouts.Sum(RowHeight);
-        if (total > limit)
+        int regular = MeasureMemo(graphics, listEntries[0] with { Emphasized = false }, " ", width).Height;
+        int bold = MeasureMemo(graphics, listEntries[0] with { Emphasized = true }, " ", width).Height;
+        listRowHeight = Math.Max(D(46), Math.Max(regular, bold) + D(20));
+        int totalHeight = listRowHeight * listEntries.Length;
+        listWidth = Math.Max(1, width - (totalHeight > limit ? SystemInformation.VerticalScrollBarWidth : 0));
+        listToolsWidth = D(TypeLabelWidth) + D(view == View.Order ? 126 : 50);
+        SetListScroll(totalHeight > limit ? totalHeight : 0);
+        return Math.Min(totalHeight, limit);
+    }
+
+    private void RenderListRows()
+    {
+        if (view is not (View.Notes or View.Order) || listEntries.Length == 0)
+            return;
+
+        int offset = -body.AutoScrollPosition.Y;
+        bool windowed = listEntries.Length > WindowedListThreshold;
+        int start = windowed ? Math.Max(0, offset / listRowHeight - OverscanRows) : 0;
+        int end = windowed
+            ? Math.Min(listEntries.Length, (offset + body.ClientSize.Height + listRowHeight - 1) / listRowHeight + OverscanRows)
+            : listEntries.Length;
+        var realized = new HashSet<Guid>();
+        using Graphics graphics = CreateGraphics();
+        body.SuspendLayout();
+        try
         {
-            width -= SystemInformation.VerticalScrollBarWidth;
-            layouts = MeasureRows(width - toolsWidth);
-            total = layouts.Sum(RowHeight);
-        }
+            for (int i = start; i < end; i++)
+            {
+                Memo note = listEntries[i];
+                realized.Add(note.Id);
+                string content = SearchPreview(note, listQuery);
+                int previewWidth = listWidth - listToolsWidth;
+                if (!previews.TryGetValue(note.Id, out CachedPreview? cached)
+                    || cached.Source != content || cached.Width != previewWidth || cached.Bold != note.Emphasized)
+                {
+                    cached = new CachedPreview(content, previewWidth, note.Emphasized,
+                        MeasureMemo(graphics, note, content, previewWidth));
+                    previews[note.Id] = cached;
+                }
 
-        int scrollHeight = total > limit ? total : 0;
-        if (scrollHeight == 0)
-            SetListScroll(0);
-        int top = body.AutoScrollPosition.Y;
-        for (int i = 0; i < visible.Length; i++)
+                Point location = new(0, i * listRowHeight - offset);
+                if (!rows.TryGetValue(note.Id, out EntryRow? row) || row.Entry != note ||
+                    row.Width != listWidth || row.Height != listRowHeight)
+                {
+                    RemoveNoteRow(note.Id);
+                    row = BuildRow(note, content, listWidth, listToolsWidth, listRowHeight, cached.Layout);
+                    row.Location = location;
+                    body.Controls.Add(row);
+                    rows.Add(note.Id, row);
+                }
+                else
+                {
+                    row.Location = location;
+                    row.Preview.UpdateContent(content, cached.Layout, view == View.Order
+                        ? $"复制{note.Kind.Label()}" : note.ActionLabel());
+                }
+                row.TabIndex = i;
+                if (view == View.Order)
+                {
+                    foreach (ActionButton button in row.Controls.OfType<ActionButton>())
+                        button.Enabled = button.Icon == ActionIcon.Down ? i + 1 < listEntries.Length : i > 0;
+                }
+            }
+
+            foreach (Guid id in rows.Keys.Where(id => !realized.Contains(id)).ToArray())
+            {
+                if (expandedMemoId == id)
+                {
+                    expandedMemoId = null;
+                    ClearMemoActions();
+                }
+                RemoveNoteRow(id);
+            }
+            for (int i = start; i < end; i++)
+            {
+                EntryRow row = rows[listEntries[i].Id];
+                if (body.Controls.GetChildIndex(row) != i - start)
+                    body.Controls.SetChildIndex(row, i - start);
+            }
+        }
+        finally
         {
-            Memo note = visible[i];
-            int height = RowHeight(layouts[i]);
-            if (!rows.TryGetValue(note.Id, out EntryRow? row) || row.Entry != note ||
-                row.Width != width || row.Height != height || row.Preview.Text != previews[i])
-            {
-                RemoveNoteRow(note.Id);
-                row = BuildRow(note, previews[i], width, toolsWidth, height, layouts[i]);
-                row.Location = new Point(0, top);
-                body.Controls.Add(row);
-                rows.Add(note.Id, row);
-            }
-            else
-            {
-                row.Location = new Point(0, top);
-            }
-            row.TabIndex = i;
-            if (view == View.Order)
-            {
-                foreach (ActionButton button in row.Controls.OfType<ActionButton>())
-                    button.Enabled = button.Icon == ActionIcon.Down ? i + 1 < visible.Length : i > 0;
-            }
-            if (body.Controls.GetChildIndex(row) != i)
-                body.Controls.SetChildIndex(row, i);
-            top += height;
+            body.ResumeLayout();
         }
+    }
 
-        SetListScroll(scrollHeight);
-        return Math.Min(total, limit);
+    private void QueueListScroll()
+    {
+        if (listScrollQueued || listEntries.Length <= WindowedListThreshold ||
+            view is not (View.Notes or View.Order) || !IsHandleCreated)
+            return;
+        listScrollQueued = true;
+        BeginInvoke(() =>
+        {
+            listScrollQueued = false;
+            RenderListRows();
+        });
+    }
 
-        MemoPreviewLayout[] MeasureRows(int memoWidth) =>
-            visible.Select((note, index) => MeasureMemo(graphics, note, previews[index], memoWidth)).ToArray();
+    private void RevealListEntry(Guid id)
+    {
+        if (!body.AutoScroll || listRowHeight == 0)
+            return;
+        int index = Array.FindIndex(listEntries, entry => entry.Id == id);
+        if (index < 0)
+            return;
+        int offset = -body.AutoScrollPosition.Y;
+        int top = index * listRowHeight;
+        int next = Math.Clamp(offset, Math.Max(0, top + listRowHeight - body.ClientSize.Height), top);
+        if (offset != next)
+            body.AutoScrollPosition = new Point(0, next);
+    }
+
+    private bool FocusNextListRow(bool forward)
+    {
+        if (view is not (View.Notes or View.Order) || listEntries.Length <= WindowedListThreshold ||
+            ActiveControl?.Parent is not EntryRow row || ActiveControl is not Control active)
+            return false;
+        Control[] tabStops = row.Controls.Cast<Control>().Where(control => control.TabStop && control.Enabled)
+            .OrderBy(control => control.TabIndex).ToArray();
+        int next = row.TabIndex + (forward ? 1 : -1);
+        if (next < 0 || next >= listEntries.Length || tabStops.Length == 0 ||
+            active != (forward ? tabStops[^1] : tabStops[0]))
+            return false;
+
+        Guid id = listEntries[next].Id;
+        RevealListEntry(id);
+        RenderListRows();
+        var candidates = rows[id].Controls.Cast<Control>().Where(control => control.TabStop && control.Enabled)
+            .OrderBy(control => control.TabIndex);
+        if (forward)
+            candidates.First().Focus();
+        else
+            candidates.Last().Focus();
+        return true;
     }
 
     private void RemoveNoteRow(Guid id)
@@ -234,7 +331,7 @@ internal sealed partial class DesktopPanel
             MemoPreview preview = row.Preview;
             using Graphics graphics = preview.CreateGraphics();
             MemoPreviewLayout layout = MeasureMemo(graphics, entry, preview.Text, preview.Width);
-            if (RowHeight(layout) == row.Height)
+            if (layout.Height + D(20) <= row.Height)
             {
                 row.UpdateEntry(entry);
                 preview.ApplyAppearance(entry, layout);
@@ -290,10 +387,23 @@ internal sealed partial class DesktopPanel
 
     private void ActivateEntry(Memo entry)
     {
-        EntryActionResult result = EntryActions.Activate(entry, writeClipboard, openTarget, ToggleTodo, runScript);
+        EntryActionResult result = EntryActions.Activate(entry, writeClipboard, openTarget, ToggleTodo, runScript,
+            readScript, ReviewScript);
         ShowRowFeedback(entry.Id, result);
         if (result.Success && entry.Kind == MemoKind.Todo)
             FocusMemo(entry.Id);
+    }
+
+    public void ReviewScript(Memo current)
+    {
+        if (view == View.Editor)
+        {
+            SetStatus("请先完成当前编辑，再核对外部修改的脚本。");
+            return;
+        }
+        notes = notes.Select(note => note.Id == current.Id ? current : note).ToArray();
+        OpenEditor(current.Id);
+        SetStatus("脚本已在外部修改。核对正文后保存，再点击运行。");
     }
 
     private void ToggleTodo(Guid id)
@@ -366,8 +476,8 @@ internal sealed partial class DesktopPanel
         public Memo Entry { get; private set; } = entry;
         public MemoPreview Preview { get; } = preview;
         public EntryTypeLabel TypeLabel { get; } = typeLabel;
-        public Label? Feedback { get; set; }
-        public ActionButton? MenuTrigger { get; set; }
+        public Label? Feedback;
+        public ActionButton? MenuTrigger;
 
         public void UpdateEntry(Memo updated)
         {

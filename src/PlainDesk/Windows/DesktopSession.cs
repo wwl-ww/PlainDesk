@@ -84,7 +84,8 @@ internal sealed class DesktopSession : ApplicationContext
         if (panel is null || panel.IsDisposed || !panel.IsHandleCreated || !WindowsDesktop.IsWindow(panel.Handle))
         {
             panel?.Dispose();
-            panel = new DesktopPanel(notes, Save, store.ReadDraft(), store.SaveDraft, preferences, SavePreferences);
+            panel = new DesktopPanel(notes, Save, store.ReadDraft(), store.SaveDraft, preferences, SavePreferences,
+                readScript: ReadScript);
         }
 
         if (!panel.PlaceOnDesktop(host, displayArea))
@@ -113,10 +114,12 @@ internal sealed class DesktopSession : ApplicationContext
             || !WindowsDesktop.IsWindow(referenceDesktop.Handle))
         {
             referenceDesktop?.Dispose();
-            referenceDesktop = new ReferenceDesktop(ToggleTodo);
+            referenceDesktop = new ReferenceDesktop(ToggleTodo, ReadScript, current => panel?.ReviewScript(current));
         }
         return referenceDesktop.UpdateScreen(host, screen, preferences, notes, extensions);
     }
+
+    private Memo? ReadScript(Guid id) => library.Refresh().FirstOrDefault(memo => memo.Id == id);
 
     private Memo[] Save(Memo[] updated)
     {

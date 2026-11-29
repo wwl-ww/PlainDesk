@@ -41,6 +41,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private readonly Action<string> writeClipboard;
     private readonly Action<LauncherTarget> openTarget;
     private readonly Action<Memo>? runScript;
+    private readonly Func<Guid, Memo?>? readScript;
     private Memo[] notes;
     private DesktopPreferences preferences;
     private MemoDraft? draft;
@@ -66,7 +67,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
 
     public DesktopPanel(Memo[] notes, Func<Memo[], Memo[]> save, MemoDraft? recoveredDraft, Action<MemoDraft?> saveDraft,
         DesktopPreferences preferences, Action<DesktopPreferences> savePreferences, Action<string>? writeClipboard = null,
-        Action<LauncherTarget>? openTarget = null, Action<Memo>? runScript = null)
+        Action<LauncherTarget>? openTarget = null, Action<Memo>? runScript = null, Func<Guid, Memo?>? readScript = null)
     {
         this.notes = notes;
         this.save = save;
@@ -75,7 +76,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         this.writeClipboard = writeClipboard ?? WriteClipboard;
         this.openTarget = openTarget ?? LauncherTarget.Open;
         this.runScript = runScript;
-        reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget) { Visible = false };
+        this.readScript = readScript;
+        reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget, readScript, ReviewScript) { Visible = false };
         this.preferences = preferences;
         memoFont = CreateMonoFont(preferences.TextSize / 10f);
         readingFont = new Font("Microsoft YaHei UI", preferences.TextSize / 10f);
@@ -147,6 +149,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         searchField.Controls.Add(search);
         Controls.AddRange([header, rule, searchField, toolbar, body, memoActions, status, reference]);
         body.Paint += PaintEditorSurface;
+        body.Scroll += (_, _) => QueueListScroll();
+        body.MouseWheel += (_, _) => QueueListScroll();
         statusTimer.Tick += (_, _) =>
         {
             statusTimer.Stop();
@@ -268,6 +272,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         {
             ClearControls(body);
             rows.Clear();
+            previews.Clear();
             emptyNotes = null;
             body.AutoScroll = false;
             body.AutoScrollMinSize = Size.Empty;
@@ -351,9 +356,10 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         if (body.AutoScroll)
         {
             body.AutoScrollPosition = new Point(0, scroll);
-            if (revealId is Guid id && rows.TryGetValue(id, out EntryRow? row))
-                body.ScrollControlIntoView(row);
+            if (revealId is Guid id && view is View.Notes or View.Order)
+                RevealListEntry(id);
         }
+        RenderListRows();
         BuildMemoActions();
         TextBoxBase? newInput = titleFocused ? titleInput : focusedInput is not null ? editor : null;
         if (newInput is not null)
@@ -466,6 +472,11 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
             UpdateMemoActions(null, id);
             return true;
         }
+        if (keyData == Keys.Escape && view == View.Reader)
+        {
+            ReturnToNotes();
+            return true;
+        }
         if (view == View.Notes && searchExpanded && keyData == Keys.Escape)
         {
             ToggleSearch();
@@ -478,6 +489,19 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
             return true;
         }
         return base.ProcessCmdKey(ref message, keyData);
+    }
+
+    protected override bool ProcessDialogKey(Keys keyData)
+    {
+        if (keyData == (Keys.Shift | Keys.Tab) && expandedMemoId is Guid id &&
+            memoActions.Controls.Count > 0 && memoActions.Controls[0].Focused)
+        {
+            UpdateMemoActions(null, id);
+            return true;
+        }
+        if (keyData is Keys.Tab or (Keys.Shift | Keys.Tab) && FocusNextListRow(keyData == Keys.Tab))
+            return true;
+        return base.ProcessDialogKey(keyData);
     }
 
     private void ChangeView(View next)

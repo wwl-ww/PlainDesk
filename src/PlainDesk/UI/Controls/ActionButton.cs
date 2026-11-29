@@ -37,6 +37,7 @@ internal sealed class ActionButton : Button
 
     public ActionIcon Icon { get; }
 
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool Primary
     {
         get => primary;
@@ -49,6 +50,7 @@ internal sealed class ActionButton : Button
         }
     }
 
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool Emphasized
     {
         get => emphasized;
