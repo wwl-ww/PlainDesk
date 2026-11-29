@@ -329,21 +329,22 @@ internal static class Program
 
     private static void CheckStore(string folder)
     {
+        var archive = new LegacyNoteArchive(folder);
         string notesPath = Path.Combine(folder, "notes.json");
         string[] legacy = ["  原始备忘\r\n\t有缩进", "重复", "重复"];
         File.WriteAllText(notesPath, JsonSerializer.Serialize(legacy));
         Memo[] original;
-        using (var store = new NoteStore(folder))
+        using (var store = new SessionStore(folder))
         {
-            original = store.Read(() => throw new InvalidOperationException("Unexpected recovery"));
+            original = archive.Read(() => throw new InvalidOperationException("Unexpected recovery"));
             Require(original.Select(memo => memo.Text).SequenceEqual(legacy), "legacy text and order");
             Require(original.Select(memo => memo.Id).Distinct().Count() == 3, "stable IDs for duplicate bodies");
-            Require(store.Read(() => false).SequenceEqual(original), "IDs persisted during migration");
-            store.Save([original[2], original[0], original[1]]);
+            Require(archive.Read(() => false).SequenceEqual(original), "IDs persisted during migration");
+            archive.Save([original[2], original[0], original[1]]);
             store.SaveDraft(new MemoDraft(original[0].Id, "未保存\n\t草稿  ", Title: "草稿标题"));
             store.SavePreferences(new DesktopPreferences("monitor-test", 160, 520, false, 6));
         }
-        using (var store = new NoteStore(folder))
+        using (var store = new SessionStore(folder))
         {
             Require(store.ReadDraft() is { Text: "未保存\n\t草稿  ", Title: "草稿标题" }, "draft and title survive reopening");
             Require(store.ReadPreferences() == new DesktopPreferences("monitor-test", 160, 520, false, 6), "preferences survive reopening");
@@ -354,14 +355,14 @@ internal static class Program
             string committed = File.ReadAllText(notesPath);
             string blocked = notesPath + ".tmp";
             Directory.CreateDirectory(blocked);
-            Expect<Exception>(() => store.Save([]), error => error is IOException or UnauthorizedAccessException);
+            Expect<Exception>(() => archive.Save([]), error => error is IOException or UnauthorizedAccessException);
             Directory.Delete(blocked);
             Require(File.ReadAllText(notesPath) == committed, "failed save leaves the main file intact");
 
             File.WriteAllText(notesPath, "{ broken");
-            Expect<OperationCanceledException>(() => store.Read(() => false));
+            Expect<OperationCanceledException>(() => archive.Read(() => false));
             Require(File.ReadAllText(notesPath) == "{ broken", "declining recovery preserves the corrupt file");
-            Memo[] restored = store.Read(() => true);
+            Memo[] restored = archive.Read(() => true);
             Require(restored.SequenceEqual(original), "restore previous valid snapshot");
             Require(File.ReadAllText(Path.Combine(folder, "notes.backup.json")) == previous, "recovery preserves the backup");
             Require(Directory.GetFiles(folder, "notes.damaged-*.json").Single() is string damaged &&
@@ -369,7 +370,7 @@ internal static class Program
 
             File.WriteAllText(notesPath, "false");
             File.WriteAllText(Path.Combine(folder, "notes.backup.json"), "false");
-            Expect<InvalidDataException>(() => store.Read(() => throw new InvalidOperationException("Bad backups cannot be offered")));
+            Expect<InvalidDataException>(() => archive.Read(() => throw new InvalidOperationException("Bad backups cannot be offered")));
         }
         Console.WriteLine("PASS migration, stable IDs, draft and settings persistence, failed save and verified backup recovery");
     }

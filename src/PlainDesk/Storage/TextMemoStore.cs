@@ -41,7 +41,7 @@ internal sealed class TextMemoStore(string directory)
             }
             index = migrated.Select(file => file.Entry).ToArray();
             FileMemo[] notes = ReadDisk();
-            WriteJson(backup, notes.Select(file => file.Memo).ToArray());
+            AtomicFile.WriteJson(backup, notes.Select(file => file.Memo).ToArray());
             SaveIndex(notes, force: true);
             return notes.Select(file => file.Memo).ToArray();
         }
@@ -106,7 +106,7 @@ internal sealed class TextMemoStore(string directory)
         var disk = current.ToDictionary(file => file.Memo.Id);
         var result = new List<FileMemo>();
         bool conflict = false;
-        WriteJson(backup, current.Select(file => file.Memo).ToArray());
+        AtomicFile.WriteJson(backup, current.Select(file => file.Memo).ToArray());
 
         foreach (Memo memo in desired)
         {
@@ -139,7 +139,7 @@ internal sealed class TextMemoStore(string directory)
             }
 
             string previous = InLibrary($"{Guid.NewGuid():N}.tmp");
-            WriteBytes(InLibrary(file.Entry.Name), Utf8.GetBytes(memo.Text), previous: previous);
+            AtomicFile.WriteBytes(InLibrary(file.Entry.Name), Utf8.GetBytes(memo.Text), previous: previous);
             string replaced = ReadText(previous);
             result.Add(FromFile(memo, file.Entry.Name));
             if (replaced != file.Memo.Text)
@@ -214,7 +214,7 @@ internal sealed class TextMemoStore(string directory)
             name = $"{prefix}{memo.Id:N}-{Guid.NewGuid():N}.txt";
             path = InLibrary(name);
         }
-        WriteBytes(path, Utf8.GetBytes(memo.Text), overwrite: false);
+        AtomicFile.WriteBytes(path, Utf8.GetBytes(memo.Text), overwrite: false);
         return FromFile(memo, name);
     }
 
@@ -222,7 +222,7 @@ internal sealed class TextMemoStore(string directory)
     {
         Entry[] entries = files.Select(file => file.Entry).ToArray();
         if (force || !index.SequenceEqual(entries))
-            WriteJson(indexFile, entries);
+            AtomicFile.WriteJson(indexFile, entries);
         index = entries;
     }
 
@@ -238,20 +238,4 @@ internal sealed class TextMemoStore(string directory)
         && Path.GetExtension(name).Equals(".txt", StringComparison.OrdinalIgnoreCase);
     private string InLibrary(string name) => Path.Combine(folder, name);
     private static string ReadText(string filename) => File.ReadAllText(filename, Utf8);
-    private static void WriteJson<T>(string filename, T value) => WriteBytes(filename,
-        JsonSerializer.SerializeToUtf8Bytes(value, new JsonSerializerOptions { WriteIndented = true }));
-
-    private static void WriteBytes(string filename, byte[] bytes, bool overwrite = true, string? previous = null)
-    {
-        string temporary = filename + ".tmp";
-        using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
-        {
-            stream.Write(bytes);
-            stream.Flush(flushToDisk: true);
-        }
-        if (previous is null)
-            File.Move(temporary, filename, overwrite);
-        else
-            File.Replace(temporary, filename, previous);
-    }
 }

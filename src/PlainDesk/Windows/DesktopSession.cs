@@ -4,7 +4,7 @@ namespace PlainDesk;
 
 internal sealed class DesktopSession : ApplicationContext
 {
-    private readonly NoteStore store;
+    private readonly SessionStore store;
     private readonly TextMemoStore library;
     private readonly ExtensionCatalog extensionCatalog;
     private readonly NotifyIcon tray;
@@ -16,7 +16,7 @@ internal sealed class DesktopSession : ApplicationContext
     private ExtensionManifest[] extensions;
     private DesktopPreferences preferences;
 
-    public DesktopSession(NoteStore store, TextMemoStore library, Memo[] notes)
+    public DesktopSession(SessionStore store, TextMemoStore library, Memo[] notes)
     {
         this.store = store;
         this.library = library;
