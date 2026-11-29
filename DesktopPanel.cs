@@ -7,7 +7,7 @@ internal sealed class DesktopPanel : Form
 {
     private enum View { Notes, Editor, Order }
 
-    private readonly Font headingFont = CreateMonoFont(20f, FontStyle.Bold);
+    private readonly Font headingFont = CreateMonoFont(14f, FontStyle.Bold);
     private readonly Font interfaceFont = new("Microsoft YaHei UI", 9f);
     private readonly Font memoFont = CreateMonoFont(10.5f);
     private readonly Panel header = new();
@@ -108,20 +108,14 @@ internal sealed class DesktopPanel : Form
 
     private void BuildHeader(int width)
     {
-        var title = new Label
+        string mode = view switch
         {
-            Text = view switch
-            {
-                View.Order => "调整顺序",
-                View.Editor => editingIndex.HasValue ? "编辑备忘" : "新增备忘",
-                _ => "PlainDesk"
-            },
-            Font = headingFont,
-            ForeColor = DesktopTheme.Text,
-            TextAlign = ContentAlignment.MiddleLeft,
-            AutoEllipsis = true
+            View.Order => "调整顺序",
+            View.Editor => editingIndex.HasValue ? "编辑备忘" : "新增备忘",
+            _ => string.Empty
         };
-        title.SetBounds(D(1), 0, width - D(128), header.Height);
+        var title = new PromptCaption(mode, headingFont, interfaceFont, D(12));
+        title.SetBounds(0, 0, width - D(132), header.Height);
         header.Controls.Add(title);
 
         switch (view)

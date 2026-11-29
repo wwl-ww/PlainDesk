@@ -11,6 +11,7 @@ internal static class DesktopTheme
     public static readonly Color Muted = Color.FromArgb(0xad, 0xb8, 0xc8);
     public static readonly Color Divider = Color.FromArgb(0x4b, 0x55, 0x65);
     public static readonly Color AccentInk = Color.FromArgb(0x20, 0x25, 0x2d);
+    public static readonly Color PromptGold = Color.FromArgb(0xf3, 0xae, 0x35);
 
     public static Font CreateMonoFont(float size, FontStyle style = FontStyle.Regular)
     {
