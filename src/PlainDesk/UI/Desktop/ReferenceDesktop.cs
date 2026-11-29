@@ -1,6 +1,6 @@
 namespace PlainDesk;
 
-internal sealed class ReferenceDesktop : Form
+internal sealed class ReferenceDesktop : DesktopSurfaceForm
 {
     private readonly ReferenceRegion region;
     private readonly Font font = new("Microsoft YaHei UI", 11.5f);
@@ -20,8 +20,6 @@ internal sealed class ReferenceDesktop : Form
         Controls.Add(region);
     }
 
-    protected override bool ShowWithoutActivation => true;
-
     public bool UpdateScreen(nint host, Screen screen, DesktopPreferences preferences, Memo[] notes, ExtensionManifest[] extensions)
     {
         bool attaching = WindowsDesktop.GetParent(Handle) != host;
@@ -34,7 +32,6 @@ internal sealed class ReferenceDesktop : Form
             ClientSize = bounds.Size;
             if (!WindowsDesktop.Place(Handle, host, bounds.Location))
                 return false;
-            Show();
             placement = bounds;
         }
 
@@ -48,6 +45,8 @@ internal sealed class ReferenceDesktop : Form
             region.Bounds = area;
         region.ShowMemos(notes, preferences.Favorites);
         region.ShowExtensions(extensions);
+        if (!Visible)
+            Show();
         return true;
     }
 

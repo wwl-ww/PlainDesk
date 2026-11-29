@@ -4,6 +4,7 @@ namespace PlainDesk;
 
 internal static class WindowsDesktop
 {
+    public const int CompositedStyle = 0x02000000;
     private const uint NoSize = 0x0001;
     private const uint NoActivate = 0x0010;
     private const uint LayeredAlpha = 0x0002;

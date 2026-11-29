@@ -2,6 +2,10 @@
 
 PlainDesk 是一个铺满所选 Windows 显示器的纯文本桌面。首次运行默认使用主屏。切回桌面即可查看和操作自己的条目。
 
+## 下载
+
+从 [GitHub Releases](https://github.com/wwl-ww/PlainDesk/releases/latest) 下载适合 Windows x64 或 ARM64 的便携包。解压到固定文件夹后运行 `PlainDesk.exe`，包内已包含 .NET 运行时。
+
 ## 使用
 
 1. 在 Windows 上从仓库根目录运行 `dotnet run --project src/PlainDesk`，然后切回桌面。
@@ -11,9 +15,7 @@ PlainDesk 是一个铺满所选 Windows 显示器的纯文本桌面。首次运�
 5. 右击托盘图标，打开「桌面设置」调整显示器、字号、列表宽度、自动折行和 Tab 显示宽度。托盘菜单也可设置登录 Windows 时启动或退出。
 6. 在「桌面设置」打开常用条目区域，选择左右位置和宽度。右击条目可将它加入常用。
 7. 两屏时可在「桌面设置」指定资料屏，常用区会在该屏单独显示。资料屏断开后，常用区回到当前桌面，重连后恢复分工。
-8. 在任意应用中按 `Ctrl+Alt+K`，搜索条目后按 Enter 执行该类型的动作。也可以从托盘打开浮动条目。
-9. 在浮窗用「管理启动项」添加应用、文件夹或网址。按 F2 切换到文字启动器，搜索后按 Enter 打开。
-10. 从托盘打开「扩展管理」，安装[资料卡示例扩展](samples/extensions/reference-card.json)。可用扩展会作为只读文字区域显示，可在同一入口启用、停用或卸载。
+8. 从托盘打开「扩展管理」，安装[资料卡示例扩展](samples/extensions/reference-card.json)。可用扩展会作为只读文字区域显示，可在同一入口启用、停用或卸载。
 
 编辑脚本时选择 CMD 或 PowerShell。单击列表中的脚本会打开对应的命令窗口并执行，输出留在该窗口。右侧菜单的复制操作可复制原始命令。此前保存的脚本默认使用 PowerShell，可在编辑时修改。PowerShell 执行遵循系统配置的脚本策略。
 

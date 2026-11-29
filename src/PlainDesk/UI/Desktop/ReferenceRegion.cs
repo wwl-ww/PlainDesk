@@ -17,6 +17,7 @@ internal sealed class ReferenceRegion : UserControl
     public ReferenceRegion(Action<string> copy, Action<Guid>? toggleTodo = null, Action<LauncherTarget>? open = null)
     {
         activate = entry => EntryActions.Activate(entry, copy, open ?? LauncherTarget.Open, toggleTodo);
+        DoubleBuffered = true;
         BackColor = DesktopTheme.Surface;
         ForeColor = DesktopTheme.Text;
         Padding = new Padding(12);
@@ -60,6 +61,16 @@ internal sealed class ReferenceRegion : UserControl
         extensionArea.AccessibleName = "扩展文字区域";
         Resize += (_, _) => ArrangeExtensions();
         Controls.AddRange([items, extensionArea, status, title]);
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+            parameters.ExStyle |= WindowsDesktop.CompositedStyle;
+            return parameters;
+        }
     }
 
     public void ShowExtensions(ExtensionManifest[] active)

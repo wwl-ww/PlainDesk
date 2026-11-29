@@ -59,8 +59,13 @@ internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo,
 
     public string ListLabel()
     {
-        string firstLine = PreviewText().Split(['\r', '\n'], 2)[0];
-        return $"[{TypeLabel()}] {(firstLine.Length == 0 ? "（首行空白）" : firstLine)}";
+        using var lines = new StringReader(PreviewText());
+        while (lines.ReadLine() is string line)
+        {
+            if (!string.IsNullOrWhiteSpace(line))
+                return $"[{TypeLabel()}] {line.Trim()}";
+        }
+        return $"[{TypeLabel()}] （无内容）";
     }
 
     public LauncherTarget? GetLauncherTarget() => Kind switch

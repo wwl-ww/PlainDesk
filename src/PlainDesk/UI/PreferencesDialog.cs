@@ -17,6 +17,7 @@ internal sealed class PreferencesDialog : Form
         MinimizeBox = false;
         ClientSize = new Size(460, 393);
         Padding = new Padding(18);
+        DoubleBuffered = true;
         BackColor = DesktopTheme.Background;
         ForeColor = DesktopTheme.Text;
 

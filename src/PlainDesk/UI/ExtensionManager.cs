@@ -19,6 +19,7 @@ internal sealed class ExtensionManager : Form
         MaximizeBox = false;
         BackColor = DesktopTheme.Background;
         ForeColor = DesktopTheme.Text;
+        DoubleBuffered = true;
         Padding = new Padding(14);
         AutoScaleMode = AutoScaleMode.Dpi;
 
@@ -74,9 +75,20 @@ internal sealed class ExtensionManager : Form
         void RefreshList(string? selection = null)
         {
             ExtensionInventory inventory = catalog.Read();
-            list.Items.Clear();
-            list.Items.AddRange(inventory.Installed.Select(extension => new Item(extension)).ToArray());
-            list.SelectedIndex = Array.FindIndex(inventory.Installed, extension => extension.Manifest.Id == selection);
+            int top = list.TopIndex;
+            list.BeginUpdate();
+            try
+            {
+                list.Items.Clear();
+                list.Items.AddRange(inventory.Installed.Select(extension => new Item(extension)).ToArray());
+                if (list.Items.Count > 0)
+                    list.TopIndex = Math.Clamp(top, 0, list.Items.Count - 1);
+                list.SelectedIndex = Array.FindIndex(inventory.Installed, extension => extension.Manifest.Id == selection);
+            }
+            finally
+            {
+                list.EndUpdate();
+            }
             notice.Text = inventory.Errors.Length > 0 ? string.Join(Environment.NewLine, inventory.Errors)
                 : inventory.Installed.Length == 0 ? "请选择一个本地 JSON 扩展。" : string.Empty;
             toggle.Enabled = remove.Enabled = list.SelectedIndex >= 0;
