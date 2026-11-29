@@ -1,6 +1,7 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Globalization;
+using System.Text;
 
 namespace PlainDesk;
 
@@ -15,7 +16,8 @@ internal sealed class MemoPreview : Button
         public int Height => Lines.Length * LineHeight;
     }
 
-    public readonly record struct PreviewLine(string Text, Font Font);
+    public readonly record struct PreviewLine(PreviewRun[] Runs, float Width);
+    public readonly record struct PreviewRun(string Text, Font Font, float Left);
 
     public MemoPreview(string content, ContentLayout layout, int inset)
     {
@@ -40,25 +42,54 @@ internal sealed class MemoPreview : Button
         var lines = new List<PreviewLine>(MaxLines);
         using var reader = new StringReader(content);
 
-        while (reader.ReadLine() is string remaining)
+        while (reader.ReadLine() is string paragraph)
         {
-            Font font = DesktopTheme.HasCjkText(remaining) ? reading : mono;
-            using var format = CreateFormat(graphics, font);
-            do
+            if (lines.Count == MaxLines)
+                return new ContentLayout(lines.ToArray(), lineHeight, true);
+
+            var runs = new List<PreviewRun>();
+            float left = 0;
+            foreach ((string segment, Font font) in SplitByFont(paragraph, mono, reading))
             {
-                if (lines.Count == MaxLines)
-                    return new ContentLayout(lines.ToArray(), lineHeight, true);
+                using var format = CreateFormat(graphics, font);
+                string remaining = segment;
+                while (remaining.Length != 0)
+                {
+                    if (lines.Count == MaxLines)
+                        return new ContentLayout(lines.ToArray(), lineHeight, true);
 
-                graphics.MeasureString(remaining, font, new SizeF(width, lineHeight), format, out int count, out _);
-                if (count > 0 && count < remaining.Length && char.IsLowSurrogate(remaining[count]))
-                    count--;
-                if (count == 0 && remaining.Length > 0)
-                    count = StringInfo.GetNextTextElementLength(remaining);
+                    float available = Math.Max(1, width - left);
+                    SizeF size = graphics.MeasureString(remaining, font, new SizeF(available, lineHeight),
+                        format, out int count, out _);
+                    if (count > 0 && count < remaining.Length && char.IsLowSurrogate(remaining[count]))
+                        count--;
+                    if (count == 0 && runs.Count > 0)
+                    {
+                        FinishLine();
+                        continue;
+                    }
 
-                lines.Add(new PreviewLine(remaining[..count], font));
-                remaining = remaining[count..];
+                    if (count == 0)
+                        count = StringInfo.GetNextTextElementLength(remaining);
+
+                    string text = remaining[..count];
+                    runs.Add(new PreviewRun(text, font, left));
+                    left += count == remaining.Length
+                        ? size.Width
+                        : graphics.MeasureString(text, font, PointF.Empty, format).Width;
+                    remaining = remaining[count..];
+                    if (remaining.Length != 0)
+                        FinishLine();
+                }
             }
-            while (remaining.Length != 0);
+            FinishLine();
+
+            void FinishLine()
+            {
+                lines.Add(new PreviewLine(runs.ToArray(), left));
+                runs.Clear();
+                left = 0;
+            }
         }
 
         return new ContentLayout(lines.ToArray(), lineHeight, false);
@@ -94,15 +125,28 @@ internal sealed class MemoPreview : Button
         for (int i = 0; i < layout.Lines.Length; i++)
         {
             PreviewLine line = layout.Lines[i];
-            string text = layout.IsTruncated && i == layout.Lines.Length - 1
-                ? line.Text.TrimEnd() + "…"
-                : line.Text;
-            using var format = CreateFormat(e.Graphics, line.Font);
-            format.FormatFlags |= StringFormatFlags.NoWrap;
-            format.LineAlignment = StringAlignment.Center;
-            format.Trimming = StringTrimming.EllipsisCharacter;
-            var area = new RectangleF(inset, top + i * layout.LineHeight, width, layout.LineHeight);
-            e.Graphics.DrawString(text, line.Font, brush, area, format);
+            float y = top + i * layout.LineHeight;
+            bool truncated = layout.IsTruncated && i == layout.Lines.Length - 1;
+            float textWidth = width;
+            if (truncated)
+            {
+                Font ellipsisFont = line.Runs.LastOrDefault().Font ?? Font;
+                using var format = CreatePaintFormat(e.Graphics, ellipsisFont);
+                float ellipsis = (float)Math.Ceiling(e.Graphics.MeasureString("…", ellipsisFont, PointF.Empty, format).Width) + 1;
+                textWidth = Math.Max(0, width - ellipsis);
+                float end = Math.Min(line.Width, textWidth);
+                var area = new RectangleF(inset + end, y, width - end, layout.LineHeight);
+                e.Graphics.DrawString("…", ellipsisFont, brush, area, format);
+            }
+
+            foreach (PreviewRun run in line.Runs)
+            {
+                if (run.Left >= textWidth)
+                    break;
+                using var format = CreatePaintFormat(e.Graphics, run.Font);
+                var area = new RectangleF(inset + run.Left, y, textWidth - run.Left, layout.LineHeight);
+                e.Graphics.DrawString(run.Text, run.Font, brush, area, format);
+            }
         }
     }
 
@@ -120,15 +164,46 @@ internal sealed class MemoPreview : Button
 
     private static StringFormat CreateFormat(Graphics graphics, Font font)
     {
-        var format = new StringFormat
+        var format = new StringFormat(StringFormatFlags.FitBlackBox | StringFormatFlags.LineLimit
+            | StringFormatFlags.MeasureTrailingSpaces)
         {
-            FormatFlags = StringFormatFlags.LineLimit | StringFormatFlags.MeasureTrailingSpaces,
+            Alignment = StringAlignment.Near,
             Trimming = StringTrimming.None
         };
-        using var tabMeasure = StringFormat.GenericTypographic;
-        tabMeasure.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+        using var tabMeasure = new StringFormat(StringFormatFlags.FitBlackBox | StringFormatFlags.MeasureTrailingSpaces);
         float tab = Math.Max(1, graphics.MeasureString("    ", font, PointF.Empty, tabMeasure).Width);
         format.SetTabStops(0, [tab]);
         return format;
+    }
+
+    private static StringFormat CreatePaintFormat(Graphics graphics, Font font)
+    {
+        var format = CreateFormat(graphics, font);
+        format.FormatFlags |= StringFormatFlags.NoWrap;
+        format.LineAlignment = StringAlignment.Center;
+        format.Trimming = StringTrimming.Character;
+        return format;
+    }
+
+    private static IEnumerable<(string Text, Font Font)> SplitByFont(string text, Font mono, Font reading)
+    {
+        int start = 0;
+        int index = 0;
+        Font font = mono;
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            Font next = DesktopTheme.IsCjk(rune.Value) ? reading : mono;
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark)
+                next = font;
+            if (next != font && index > start)
+            {
+                yield return (text[start..index], font);
+                start = index;
+            }
+            font = next;
+            index += rune.Utf16SequenceLength;
+        }
+        if (index > start)
+            yield return (text[start..], font);
     }
 }

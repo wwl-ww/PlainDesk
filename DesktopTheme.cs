@@ -22,7 +22,12 @@ internal static class DesktopTheme
 
     public static Font CreateMonoFont(float size, FontStyle style = FontStyle.Regular)
     {
-        foreach (string family in new[] { "JetBrainsMono Nerd Font", "Cascadia Mono", "Consolas" })
+        string[] families =
+        [
+            "JetBrainsMono NFM", "JetBrainsMono Nerd Font Mono", "JetBrainsMono NF",
+            "JetBrainsMono Nerd Font", "JetBrains Mono", "Cascadia Mono", "Consolas"
+        ];
+        foreach (string family in families)
         {
             var font = new Font(family, size, style);
             if (string.Equals(font.Name, family, StringComparison.OrdinalIgnoreCase))
@@ -38,15 +43,17 @@ internal static class DesktopTheme
     {
         foreach (var rune in text.EnumerateRunes())
         {
-            if (rune.Value is >= 0x2e80 and <= 0xd7af
-                or >= 0xf900 and <= 0xfaff
-                or >= 0xff00 and <= 0xffef
-                or >= 0x20000 and <= 0x323af)
+            if (IsCjk(rune.Value))
                 return true;
         }
 
         return false;
     }
+
+    public static bool IsCjk(int codePoint) => codePoint is >= 0x2e80 and <= 0xd7af
+        or >= 0xf900 and <= 0xfaff
+        or >= 0xff00 and <= 0xffef
+        or >= 0x20000 and <= 0x323af;
 
     public static GraphicsPath RoundedRectangle(Rectangle bounds, int radius)
     {

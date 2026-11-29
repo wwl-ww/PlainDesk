@@ -9,6 +9,12 @@ internal sealed class DesktopPanel : Form
 {
     private enum View { Notes, Editor, Order }
 
+    private const int PrimaryActionWidth = 88;
+    private const int SecondaryActionWidth = 76;
+    private const int HeaderActionGap = 8;
+    private const int HeaderActionsWidth = PrimaryActionWidth + SecondaryActionWidth + HeaderActionGap;
+    private const int HeaderStatusWidth = 135;
+
     private readonly Font headingFont = CreateMonoFont(14f, FontStyle.Bold);
     private readonly Font interfaceFont = new("Microsoft YaHei UI", 10f);
     private readonly Font memoFont = CreateMonoFont(11.5f);
@@ -92,12 +98,12 @@ internal sealed class DesktopPanel : Form
         int headerHeight = D(48);
         int bodyTop = headerTop + headerHeight + D(14);
         int bodyLimit = Math.Max(D(38), workArea.Bottom - bodyTop - D(73));
-        bool statusInHeader = view != View.Editor && width >= D(610);
-        int statusLeft = width - D(295);
+        bool statusInHeader = view != View.Editor && width >= D(650);
+        int statusLeft = width - D(HeaderActionsWidth + HeaderStatusWidth + 12);
 
         header.SetBounds(left, headerTop, width, headerHeight);
         rule.SetBounds(left, header.Bottom + D(2), width, 1);
-        BuildHeader(width, statusInHeader ? statusLeft - D(8) : width - D(132));
+        BuildHeader(statusInHeader ? statusLeft - D(8) : width - D(HeaderActionsWidth + 12));
 
         int bodyHeight = view == View.Editor
             ? BuildEditor(bodyLimit, draft)
@@ -106,7 +112,7 @@ internal sealed class DesktopPanel : Form
         status.TextAlign = statusInHeader ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
         if (statusInHeader)
         {
-            status.SetBounds(left + statusLeft, headerTop + D(12), D(159), D(24));
+            status.SetBounds(left + statusLeft, headerTop + D(12), D(HeaderStatusWidth), D(24));
             status.BringToFront();
         }
         else
@@ -125,7 +131,7 @@ internal sealed class DesktopPanel : Form
         }
     }
 
-    private void BuildHeader(int width, int captionWidth)
+    private void BuildHeader(int captionWidth)
     {
         string mode = view switch
         {
@@ -141,23 +147,25 @@ internal sealed class DesktopPanel : Form
         {
             case View.Notes:
                 if (notes.Length > 1)
-                    AddHeaderButton("排序", width - D(121), D(53), () => ChangeView(View.Order));
-                AddHeaderButton("新增", width - D(60), D(60), () => OpenEditor(null), primary: true);
+                    AddHeaderButton("排序", ActionIcon.Sort, () => ChangeView(View.Order));
+                AddHeaderButton("新增", ActionIcon.Add, () => OpenEditor(null), primary: true);
                 break;
             case View.Order:
-                AddHeaderButton("完成", width - D(60), D(60), () => ChangeView(View.Notes), primary: true);
+                AddHeaderButton("完成", ActionIcon.Check, () => ChangeView(View.Notes), primary: true);
                 break;
             case View.Editor:
-                AddHeaderButton("取消", width - D(121), D(53), () => ChangeView(View.Notes));
-                AddHeaderButton("保存", width - D(60), D(60), SaveEditor, primary: true);
+                AddHeaderButton("取消", ActionIcon.Cancel, () => ChangeView(View.Notes));
+                AddHeaderButton("保存", ActionIcon.Check, SaveEditor, primary: true);
                 break;
         }
     }
 
-    private void AddHeaderButton(string text, int left, int width, Action action, bool primary = false)
+    private void AddHeaderButton(string text, ActionIcon icon, Action action, bool primary = false)
     {
-        var button = MakeButton(text, action, primary);
-        button.SetBounds(left, (header.Height - D(34)) / 2, width, D(34));
+        var button = MakeButton(text, icon, action, primary);
+        int width = D(primary ? PrimaryActionWidth : SecondaryActionWidth);
+        int right = primary ? header.Width : header.Width - D(PrimaryActionWidth + HeaderActionGap);
+        button.SetBounds(right - width, (header.Height - D(38)) / 2, width, D(38));
         header.Controls.Add(button);
         if (primary)
             primaryAction = button;
@@ -166,9 +174,11 @@ internal sealed class DesktopPanel : Form
     private int BuildEditor(int limit, string? draft)
     {
         int height = Math.Min(D(250), limit);
-        body.Padding = new Padding(D(13));
+        body.Padding = new Padding(D(18), D(15), D(15), D(15));
         string text = draft ?? (editingIndex.HasValue ? notes[editingIndex.Value] : string.Empty);
         editor = new MemoEditor { Font = text.Length == 0 ? readingFont : NoteFont(text) };
+        editor.GotFocus += (_, _) => body.Invalidate();
+        editor.LostFocus += (_, _) => body.Invalidate();
         body.Controls.Add(editor);
         editor.Text = text;
         return height;
@@ -180,9 +190,14 @@ internal sealed class DesktopPanel : Form
             return;
 
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var outline = RoundedRectangle(body.ClientRectangle, D(10));
+        using var outline = RoundedRectangle(body.ClientRectangle, D(14));
         using var fill = new SolidBrush(Surface);
         e.Graphics.FillPath(fill, outline);
+        if (editor?.Focused == true)
+        {
+            using var indicator = new SolidBrush(Accent);
+            e.Graphics.FillRectangle(indicator, D(8), D(16), D(2), D(23));
+        }
     }
 
     private int BuildNotes(int width, int limit)
@@ -203,7 +218,7 @@ internal sealed class DesktopPanel : Form
             return height;
         }
 
-        int toolsWidth = D(view == View.Order ? 72 : 56);
+        int toolsWidth = D(view == View.Order ? 86 : 76);
         using Graphics graphics = CreateGraphics();
         MemoPreview.ContentLayout[] layouts = MeasureRows(graphics, width - toolsWidth);
         int total = layouts.Sum(RowHeight);
@@ -257,30 +272,30 @@ internal sealed class DesktopPanel : Form
 
         if (view == View.Order)
         {
-            AddRowButton("↑", "上移备忘", width - D(68), D(28), index > 0, () => MoveNote(index, -1));
-            AddRowButton("↓", "下移备忘", width - D(36), D(28), index + 1 < notes.Length, () => MoveNote(index, 1));
+            AddRowButton("↑", "上移备忘", ActionIcon.Up, width - D(80), D(34), index > 0, () => MoveNote(index, -1));
+            AddRowButton("↓", "下移备忘", ActionIcon.Down, width - D(42), D(34), index + 1 < notes.Length, () => MoveNote(index, 1));
         }
         else
         {
-            AddRowButton("编辑", "编辑备忘", width - D(52), D(44), true, () => OpenEditor(index));
+            AddRowButton("编辑", "编辑备忘", ActionIcon.Edit, width - D(72), D(68), true, () => OpenEditor(index));
         }
 
         row.Controls.Add(separator);
         return row;
 
-        void AddRowButton(string text, string name, int left, int buttonWidth, bool enabled, Action action)
+        void AddRowButton(string text, string name, ActionIcon icon, int left, int buttonWidth, bool enabled, Action action)
         {
-            var button = MakeButton(text, action);
+            var button = MakeButton(text, icon, action);
             button.AccessibleName = name;
             button.Enabled = enabled;
-            button.SetBounds(left, (height - D(34)) / 2, buttonWidth, D(34));
+            button.SetBounds(left, (height - D(36)) / 2, buttonWidth, D(36));
             row.Controls.Add(button);
         }
     }
 
-    private ActionButton MakeButton(string text, Action action, bool primary = false)
+    private ActionButton MakeButton(string text, ActionIcon icon, Action action, bool primary = false)
     {
-        var button = new ActionButton(text, primary, D(8), D(2));
+        var button = new ActionButton(text, icon, primary, D(12), D(2), D(16), D(7));
         button.Click += (_, _) => action();
         return button;
     }
@@ -348,8 +363,8 @@ internal sealed class DesktopPanel : Form
         {
             Render(preserveScroll: true, revealIndex: to);
             var row = body.Controls[to];
-            string direction = offset < 0 ? "↑" : "↓";
-            var mover = row.Controls.OfType<ActionButton>().First(button => button.Text == direction);
+            ActionIcon direction = offset < 0 ? ActionIcon.Up : ActionIcon.Down;
+            var mover = row.Controls.OfType<ActionButton>().First(button => button.Icon == direction);
             if (!mover.Focus())
                 FocusMemo(to);
             SetStatus("顺序已保存", transient: true);
