@@ -836,8 +836,11 @@ internal static class Program
                 [ActionIcon.Link, ActionIcon.Code, ActionIcon.Window, ActionIcon.Checkbox, ActionIcon.Bulb, ActionIcon.Paperclip, ActionIcon.Note]),
                 "each type has its own icon and reopening a task clears its checkmark");
             using Graphics graphics = panel.CreateGraphics();
-            var preview = MemoPreview.Measure(graphics, "首行\r\n保留在内容里", 500, 0, panel.Font, panel.Font);
-            Require(preview.Lines.Length == 1 && preview.IsTruncated, "the desktop uses one line even when the content has several");
+            var preview = MemoPreviewLayout.Measure(graphics, "首行\r\n保留在内容里", 500, 0, panel.Font, panel.Font);
+            Require(preview.Line.HasValue && preview.IsTruncated, "the desktop uses one line even when the content has several");
+            var narrowPreview = MemoPreviewLayout.Measure(graphics, "\U0001F642正文", 1, 0, panel.Font, panel.Font);
+            Require(narrowPreview.IsTruncated && narrowPreview.Line?.Runs.Single().Text == "\U0001F642",
+                "a narrow preview truncates after a full first character");
             if (capture is not null)
             {
                 SetPreferences(panel, preferences with { TextSize = 115, ListWidth = 740, Reference = ReferencePlacement.Hidden });

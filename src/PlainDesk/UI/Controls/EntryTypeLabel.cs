@@ -44,7 +44,7 @@ internal sealed class EntryTypeLabel : Label
         int textWidth = Math.Min(measuredWidth + Math.Max(1, iconGap / 2), Math.Max(0, Width - iconSize - iconGap));
         int iconLeft = Math.Max(0, Width - textWidth - iconGap - iconSize);
         int iconTop = Math.Max(0, (Height - iconSize) / 2);
-        ActionButton.DrawIcon(e.Graphics, Icon, new Point(iconLeft, iconTop), iconSize, ForeColor);
+        ActionGlyphs.Draw(e.Graphics, Icon, new Point(iconLeft, iconTop), iconSize, ForeColor);
         var textBounds = new Rectangle(Width - textWidth, 0, textWidth, Height);
         TextRenderer.DrawText(e.Graphics, Text, Font, textBounds, ForeColor, TextFlags | TextFormatFlags.Right);
     }

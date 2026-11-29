@@ -39,7 +39,7 @@ internal sealed partial class DesktopPanel
         int toolsWidth = D(TypeLabelWidth) + D(view == View.Order ? 126 : 50);
         using Graphics graphics = CreateGraphics();
         string[] previews = visible.Select(note => SearchPreview(note, query)).ToArray();
-        MemoPreview.ContentLayout[] layouts = MeasureRows(width - toolsWidth);
+        MemoPreviewLayout[] layouts = MeasureRows(width - toolsWidth);
         int total = layouts.Sum(RowHeight);
         if (total > limit)
         {
@@ -83,7 +83,7 @@ internal sealed partial class DesktopPanel
         SetListScroll(scrollHeight);
         return Math.Min(total, limit);
 
-        MemoPreview.ContentLayout[] MeasureRows(int memoWidth) =>
+        MemoPreviewLayout[] MeasureRows(int memoWidth) =>
             visible.Select((note, index) => MeasureMemo(graphics, note, previews[index], memoWidth)).ToArray();
     }
 
@@ -130,16 +130,16 @@ internal sealed partial class DesktopPanel
         return preview;
     }
 
-    private MemoPreview.ContentLayout MeasureMemo(Graphics graphics, Memo note, string content, int memoWidth) =>
-        MemoPreview.Measure(graphics, content, Math.Max(1, memoWidth - 2 * D(12)), D(3),
+    private MemoPreviewLayout MeasureMemo(Graphics graphics, Memo note, string content, int memoWidth) =>
+        MemoPreviewLayout.Measure(graphics, content, Math.Max(1, memoWidth - 2 * D(12)), D(3),
             note.Emphasized ? boldMemoFont : memoFont, note.Emphasized ? boldReadingFont : readingFont);
 
-    private int RowHeight(MemoPreview.ContentLayout layout) => Math.Max(D(46), layout.Height + D(20));
+    private int RowHeight(MemoPreviewLayout layout) => Math.Max(D(46), layout.Height + D(20));
 
     private Font NoteFont(string text) => HasCjkText(text) ? readingFont : memoFont;
 
     private EntryRow BuildRow(Memo note, string content, int width, int toolsWidth, int contentHeight,
-        MemoPreview.ContentLayout layout)
+        MemoPreviewLayout layout)
     {
         bool ordering = view == View.Order;
         var typeLabel = new EntryTypeLabel(note, D(16), D(5));
@@ -233,7 +233,7 @@ internal sealed partial class DesktopPanel
         {
             MemoPreview preview = row.Preview;
             using Graphics graphics = preview.CreateGraphics();
-            MemoPreview.ContentLayout layout = MeasureMemo(graphics, entry, preview.Text, preview.Width);
+            MemoPreviewLayout layout = MeasureMemo(graphics, entry, preview.Text, preview.Width);
             if (RowHeight(layout) == row.Height)
             {
                 row.UpdateEntry(entry);
