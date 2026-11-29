@@ -29,7 +29,7 @@ internal sealed class EntryTypeLabel : Label
         MemoKind.Script => ActionIcon.Code,
         MemoKind.Link => ActionIcon.Link,
         MemoKind.Software => ActionIcon.Window,
-        MemoKind.File => ActionIcon.Paperclip,
+        MemoKind.File => ActionIcon.Folder,
         MemoKind.Todo when completed => ActionIcon.CheckboxChecked,
         MemoKind.Todo => ActionIcon.Checkbox,
         MemoKind.Tip => ActionIcon.Bulb,

@@ -76,7 +76,7 @@ internal sealed partial class DesktopPanel
     {
         MemoKind.Link => "链接网址",
         MemoKind.Software => "软件或快捷方式路径",
-        MemoKind.File => "文件路径",
+        MemoKind.File => "文件夹路径",
         MemoKind.Script => $"{EditorShell().Label()} 命令",
         MemoKind.Todo => "待办事项",
         MemoKind.Tip => "贴士内容",
@@ -85,20 +85,31 @@ internal sealed partial class DesktopPanel
 
     private void ChooseEntryFile()
     {
-        bool software = EditorKind() == MemoKind.Software;
         using var dialog = new OpenFileDialog
         {
-            Title = software ? "选择软件或 Windows 快捷方式" : "选择文件",
-            Filter = software ? "应用和快捷方式 (*.exe;*.lnk)|*.exe;*.lnk" : "所有文件 (*.*)|*.*",
+            Title = "选择软件或 Windows 快捷方式",
+            Filter = "应用和快捷方式 (*.exe;*.lnk)|*.exe;*.lnk",
             DereferenceLinks = false
         };
-        if (dialog.ShowDialog(this) == DialogResult.OK && editor is not null)
-        {
-            editor.Text = dialog.FileName;
-            if (editor is MemoEditor)
-                Render();
-            editor?.Focus();
-        }
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+            SetPickedPath(dialog.FileName);
+    }
+
+    private void ChooseEntryFolder()
+    {
+        using var dialog = new FolderBrowserDialog { Description = "选择文件夹", UseDescriptionForTitle = true };
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+            SetPickedPath(dialog.SelectedPath);
+    }
+
+    private void SetPickedPath(string path)
+    {
+        if (editor is null)
+            return;
+        editor.Text = path;
+        if (editor is MemoEditor)
+            Render();
+        editor?.Focus();
     }
 
     private int BuildEditor(int width, int limit)
@@ -107,6 +118,9 @@ internal sealed partial class DesktopPanel
         Memo? saved = CurrentMemo();
         string text = draft?.Text ?? saved?.Text ?? string.Empty;
         bool address = kind is MemoKind.Link or MemoKind.Software or MemoKind.File;
+        bool folder = kind == MemoKind.File;
+        bool hasPicker = folder || kind == MemoKind.Software;
+        string fieldName = EditorFieldName();
         bool singleLine = address && !text.Contains('\n') && !text.Contains('\r');
         int labelHeight = D(32);
         int titleHeight = D(38);
@@ -115,9 +129,11 @@ internal sealed partial class DesktopPanel
         int shellGap = D(4);
         int cmdWidth = D(68);
         int powershellWidth = D(122);
+        int pickerWidth = D(folder ? 126 : 104);
+        int fieldCaptionWidth = hasPicker ? TextRenderer.MeasureText(fieldName, Font).Width : 0;
         int shellStep = labelHeight + shellGap;
         int contentLabelTop = shellTop + ShellRows(width) * shellStep;
-        int contentTop = contentLabelTop + labelHeight;
+        int contentTop = contentLabelTop + labelHeight + PickerOffset(width);
         int preferredContentHeight = singleLine ? 40 : kind switch
         {
             MemoKind.Script or MemoKind.Memo => 232,
@@ -130,7 +146,7 @@ internal sealed partial class DesktopPanel
         {
             width = Math.Max(1, width - SystemInformation.VerticalScrollBarWidth);
             contentLabelTop = shellTop + ShellRows(width) * shellStep;
-            contentTop = contentLabelTop + labelHeight;
+            contentTop = contentLabelTop + labelHeight + PickerOffset(width);
             contentHeight = Math.Min(D(preferredContentHeight), Math.Max(D(singleLine ? 40 : 74), limit - contentTop));
             totalHeight = contentTop + contentHeight;
             body.AutoScroll = true;
@@ -156,11 +172,13 @@ internal sealed partial class DesktopPanel
                 shellRows == 3 ? cmdTop + shellStep : cmdTop, powershellWidth);
         }
 
-        string fieldName = EditorFieldName();
         contentCaption = AddFieldLabel(fieldName, contentLabelTop);
-        if (kind is MemoKind.Software or MemoKind.File)
-            AddFieldAction("选择文件", ActionIcon.Paperclip, ChooseEntryFile, contentLabelTop, D(104));
-        editor = singleLine ? CreateLineInput(fieldName, kind == MemoKind.Link ? "https://" : "输入完整路径或选择文件")
+        if (folder)
+            AddFieldAction("选择文件夹", ActionIcon.Folder, ChooseEntryFolder, contentLabelTop + PickerOffset(width), pickerWidth);
+        else if (hasPicker)
+            AddFieldAction("选择文件", ActionIcon.Paperclip, ChooseEntryFile, contentLabelTop + PickerOffset(width), pickerWidth);
+        string placeholder = kind == MemoKind.Link ? "https://" : folder ? "输入或选择文件夹路径" : "输入完整路径或选择文件";
+        editor = singleLine ? CreateLineInput(fieldName, placeholder)
             : new MemoEditor { Font = kind == MemoKind.Script ? memoFont : NoteFont(text), AccessibleName = fieldName };
         AddEditorInput(editor, new Rectangle(0, contentTop, width, contentHeight));
         editor.Text = text;
@@ -183,6 +201,9 @@ internal sealed partial class DesktopPanel
             button.SetBounds(Math.Max(0, width - size), top, size, labelHeight);
             body.Controls.Add(button);
         }
+
+        int PickerOffset(int availableWidth) => hasPicker && availableWidth < fieldCaptionWidth + pickerWidth + D(10)
+            ? labelHeight : 0;
 
         int ShellRows(int availableWidth)
         {

@@ -465,16 +465,21 @@ internal static partial class Program
                 Add(MemoKind.Tip, "检查路径时先复制原文");
                 RunEntry(4);
                 Require(saved[4].Kind == MemoKind.Tip && copied == saved[4].Text, "tip action copies its text");
-                const string filename = "会议资料 example.txt";
-                string path = Path.Combine(directory, filename);
-                File.WriteAllText(path, "文件正文");
+                string path = Directory.CreateDirectory(Path.Combine(directory, "会议资料 example")).FullName;
                 Add(MemoKind.File, path);
                 RunEntry(5);
-                Require(saved[5].Kind == MemoKind.File && opened?.Kind == LauncherKind.File && opened.Resolve() == path,
-                    "clicking a file uses the full, exact path for its associated application");
-                Require(Descendants(panel).OfType<MemoPreview>().ElementAt(5).Text == path, "a blank file title uses the full path");
-                Expect<FileNotFoundException>(() => (opened! with { Address = directory }).Resolve());
-                Expect<FileNotFoundException>(() => (opened! with { Address = path + ".missing" }).Resolve());
+                Require(saved[5].Kind == MemoKind.File && opened?.Kind == LauncherKind.Folder && opened.Resolve() == path,
+                    "clicking a folder entry opens its exact directory");
+                Require(Descendants(panel).OfType<MemoPreview>().ElementAt(5).Text == path, "a blank folder title uses the full path");
+                Expect<DirectoryNotFoundException>(() => (opened! with { Address = path + ".missing" }).Resolve());
+                string legacyFile = Path.Combine(directory, "原有文件.txt");
+                File.WriteAllText(legacyFile, "保留原文件");
+                ClickRowAction(panel, "编辑文件", 5);
+                ContentInput(panel).Text = legacyFile;
+                Click(panel, "保存");
+                Require(saved[5].Text == path && Descendants(panel).OfType<Label>().Any(label => label.Text == "请选择文件夹。"),
+                    "a folder entry rejects a file without replacing the saved path");
+                Click(panel, "取消");
 
                 Click(panel, "全文搜索");
                 var search = Descendants(panel).OfType<TextBox>().Single();
@@ -513,7 +518,7 @@ internal static partial class Program
                 panel.RefreshMemos([.. saved, Memo.Create("会议记录\r\n把下周需要核对的资料列在这里。")]);
                 var typeLabels = Descendants(panel).OfType<EntryTypeLabel>().ToArray();
                 Require(typeLabels.Select(label => label.Icon).SequenceEqual(
-                    [ActionIcon.Link, ActionIcon.Terminal, ActionIcon.Window, ActionIcon.Checkbox, ActionIcon.Bulb, ActionIcon.Paperclip, ActionIcon.Note]),
+                    [ActionIcon.Link, ActionIcon.Terminal, ActionIcon.Window, ActionIcon.Checkbox, ActionIcon.Bulb, ActionIcon.Folder, ActionIcon.Note]),
                     "each type has its own icon and reopening a task clears its checkmark");
                 Require(typeLabels.All(label => label.Text.Length == 0 && !string.IsNullOrWhiteSpace(label.AccessibleName)),
                     "row type indicators use icons with accessible names and no visible text");
@@ -547,7 +552,9 @@ internal static partial class Program
                     Require((ContentInput(panel) is TextBox { Multiline: false }) == (kind is MemoKind.Software or MemoKind.File),
                         "the editor uses an input appropriate to the selected kind");
                     Require(Descendants(panel).OfType<ActionButton>().Any(button => button.Text == "选择文件" && button.Visible)
-                        == (kind is MemoKind.Software or MemoKind.File), "only path-based entries offer a file picker");
+                        == (kind == MemoKind.Software), "only software offers a file picker");
+                    Require(Descendants(panel).OfType<ActionButton>().Any(button => button.Text == "选择文件夹" && button.Visible)
+                        == (kind == MemoKind.File), "only folder entries offer a folder picker");
                     TitleInput(panel).Text = title ?? string.Empty;
                     ContentInput(panel).Text = text;
                     if (capture is not null && kind is MemoKind.Script or MemoKind.File)

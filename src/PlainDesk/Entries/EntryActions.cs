@@ -50,6 +50,10 @@ internal static class EntryActions
                 open(target);
                 return new("已打开", true);
             }
+            catch (Exception error) when (target.Kind == LauncherKind.Folder && error is FormatException or DirectoryNotFoundException)
+            {
+                return new(error.Message, false);
+            }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException
                 or ArgumentException or Win32Exception or InvalidOperationException)
             {

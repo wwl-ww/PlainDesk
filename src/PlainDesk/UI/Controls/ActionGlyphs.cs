@@ -5,7 +5,7 @@ namespace PlainDesk;
 internal enum ActionIcon
 {
     Add, Sort, Check, Cancel, Edit, Up, Down, Top, Read, Copy, Search, More, Star,
-    Code, Link, Window, Note, Checkbox, CheckboxChecked, Bulb, Trash, Paperclip, Palette, Swatch, Bold, Terminal
+    Code, Link, Window, Note, Checkbox, CheckboxChecked, Bulb, Trash, Paperclip, Palette, Swatch, Bold, Terminal, Folder
 }
 
 internal static class ActionGlyphs
@@ -152,6 +152,10 @@ internal static class ActionGlyphs
             case ActionIcon.Window:
                 graphics.DrawRectangle(pen, 2, 3, 12, 10);
                 graphics.DrawLine(pen, 2, 6.5f, 14, 6.5f);
+                break;
+            case ActionIcon.Folder:
+                graphics.DrawPolygon(pen, new PointF[] { new(1.5f, 3.5f), new(6, 3.5f), new(8, 5.5f),
+                    new(14.5f, 5.5f), new(14.5f, 12.5f), new(1.5f, 12.5f) });
                 break;
             case ActionIcon.Note:
                 graphics.DrawPolygon(pen, new Point[] { new(3, 2), new(10, 2), new(13, 5), new(13, 14), new(3, 14) });

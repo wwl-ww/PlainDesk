@@ -43,7 +43,7 @@ internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo,
         MemoKind.Script => $"运行 {Shell.Label()} 脚本",
         MemoKind.Link => "打开链接",
         MemoKind.Software => "打开软件",
-        MemoKind.File => "打开文件",
+        MemoKind.File => "打开文件夹",
         MemoKind.Todo => Completed ? "恢复待办" : "完成待办",
         _ => $"复制{Kind.Label()}"
     };
@@ -73,7 +73,7 @@ internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo,
     {
         MemoKind.Link => new(Kind.Label(), LauncherKind.Website, Text),
         MemoKind.Software => new(Kind.Label(), LauncherKind.Application, Text),
-        MemoKind.File => new(Kind.Label(), LauncherKind.File, Text),
+        MemoKind.File => new(Kind.Label(), LauncherKind.Folder, Text),
         _ => null
     };
 
