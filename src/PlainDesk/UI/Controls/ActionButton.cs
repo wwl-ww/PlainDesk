@@ -66,29 +66,34 @@ internal sealed class ActionButton : Button
         bool hover = Enabled && ClientRectangle.Contains(PointToClient(Cursor.Position));
         bool focus = Focused;
         bool pressed = hover && Capture && (Control.MouseButtons & MouseButtons.Left) != 0;
+        bool tinted = Enabled && tint.HasValue;
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-        if (primary || hover || focus || emphasized)
+        if (primary || hover || focus || emphasized || tinted)
         {
             Color fill = primary
                 ? pressed ? AccentPressed : hover ? AccentHover : Accent
-                : tint is Color actionColor ? Blend(Background, actionColor, pressed ? 23 : hover ? 16 : 11)
+                : tint is Color actionColor && tinted
+                    ? Blend(Background, actionColor, pressed ? 42 : hover ? 33 : emphasized ? 29 : 20)
                 : pressed ? Surface : Hover;
             using var brush = new SolidBrush(fill);
             using var path = RoundedRectangle(face, radius);
             graphics.FillPath(brush, path);
         }
 
-        if (focus)
+        if (focus || emphasized && tinted)
         {
-            using var pen = new Pen(primary ? DesktopTheme.Text : tint ?? Accent, focusStroke);
+            Color outline = primary ? DesktopTheme.Text : tint ?? Accent;
+            if (!focus)
+                outline = Blend(Background, outline, 60);
+            using var pen = new Pen(outline, focusStroke);
             using var path = RoundedRectangle(face, radius);
             graphics.DrawPath(pen, path);
         }
 
         bool highlighted = hover || focus || emphasized;
         Color ink = primary ? AccentInk : !Enabled ? Dimmed
-            : tint is Color glyphColor ? (highlighted ? glyphColor : Blend(Muted, glyphColor, 72))
+            : tint is Color glyphColor ? glyphColor
             : highlighted ? DesktopTheme.Text : Muted;
         int labelWidth = iconOnly ? 0 : TextRenderer.MeasureText(Text, Font, Size.Empty, LabelFlags).Width;
         int gap = iconOnly ? 0 : iconGap;

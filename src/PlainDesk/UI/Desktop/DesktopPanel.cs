@@ -388,9 +388,10 @@ internal sealed partial class DesktopPanel : Form
             primaryAction = button;
     }
 
-    private ActionButton MakeButton(string text, ActionIcon icon, Action? action = null, bool primary = false, bool iconOnly = false)
+    private ActionButton MakeButton(string text, ActionIcon icon, Action? action = null, bool primary = false,
+        bool iconOnly = false, Color? tint = null)
     {
-        var button = new ActionButton(text, icon, primary, D(12), D(2), D(16), D(7), iconOnly);
+        var button = new ActionButton(text, icon, primary, D(12), D(2), D(16), D(7), iconOnly, tint);
         if (action is not null)
             button.Click += (_, _) => action();
         if (iconOnly)

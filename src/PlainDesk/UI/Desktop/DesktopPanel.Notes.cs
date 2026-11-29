@@ -126,8 +126,10 @@ internal sealed partial class DesktopPanel
             rowMetadata.Add(note.Id, labels);
             if (feedbackId == note.Id)
                 LayoutRowMetadata(labels, rowFeedback);
-            var more = MakeButton(expandedMemoId == note.Id ? "收起条目操作" : "更多条目操作",
-                ActionIcon.More, () => ToggleMemoActions(note.Id), iconOnly: true);
+            bool expanded = expandedMemoId == note.Id;
+            var more = MakeButton(MemoActionLabel(expanded), ActionIcon.More, () => ToggleMemoActions(note.Id),
+                iconOnly: true, tint: Accent);
+            more.Emphasized = expanded;
             more.Tag = note;
             more.SetBounds(width - D(MemoActionInset), (contentHeight - D(MemoActionSize)) / 2,
                 D(MemoActionSize), D(MemoActionSize));
@@ -155,31 +157,32 @@ internal sealed partial class DesktopPanel
         }
 
         int size = D(MemoActionSize);
+        int spacing = D(4);
         int top = 0;
         bool favorite = preferences.Favorites?.Contains(note.Id) == true;
-        AddAction("只读查看全文", ActionIcon.Read, () => OpenReader(note.Id));
-        AddAction($"编辑{note.Kind.Label()}", ActionIcon.Edit, () => OpenEditor(note.Id));
-        AddAction($"复制整条{note.Kind.Label()}", ActionIcon.Copy, () =>
+        AddAction("只读查看全文", ActionIcon.Read, Accent, () => OpenReader(note.Id));
+        AddAction($"编辑{note.Kind.Label()}", ActionIcon.Edit, Lavender, () => OpenEditor(note.Id));
+        AddAction($"复制整条{note.Kind.Label()}", ActionIcon.Copy, Success, () =>
         {
             UpdateMemoActions(null, note.Id);
             Copy(note);
         });
         AddAction(favorite ? "从常用移除" : note.Kind == MemoKind.Memo ? "加入常用备忘" : "加入常用条目",
-            ActionIcon.Star, () => ToggleFavorite(note.Id), favorite);
-        AddAction($"删除{note.Kind.Label()}", ActionIcon.Trash, () => DeleteMemo(note.Id));
-        memoActions.Size = new Size(size, top);
+            ActionIcon.Star, Warning, () => ToggleFavorite(note.Id), favorite);
+        AddAction($"删除{note.Kind.Label()}", ActionIcon.Trash, Danger, () => DeleteMemo(note.Id));
+        memoActions.Size = new Size(size, top - spacing);
         memoActionsAnchor = row;
         row.LocationChanged += RepositionMemoActions;
         RepositionMemoActions(row, EventArgs.Empty);
 
-        void AddAction(string label, ActionIcon icon, Action invoke, bool selected = false)
+        void AddAction(string label, ActionIcon icon, Color tint, Action invoke, bool selected = false)
         {
-            var button = MakeButton(label, icon, invoke, primary: selected, iconOnly: true);
+            var button = MakeButton(label, icon, invoke, iconOnly: true, tint: tint);
+            button.Emphasized = selected;
             button.SetBounds(0, top, size, size);
             memoActions.Controls.Add(button);
-            top = button.Bottom;
+            top = button.Bottom + spacing;
         }
-
     }
 
     private void RepositionMemoActions(object? sender, EventArgs e)
@@ -229,12 +232,12 @@ internal sealed partial class DesktopPanel
     private void UpdateMemoActions(Guid? expanded, Guid focusId)
     {
         if (expandedMemoId is Guid previous)
-            SetMemoActionLabel(previous, "更多条目操作");
+            SetMemoActionExpanded(previous, false);
         expandedMemoId = expanded;
         ClearMemoActions();
         BuildMemoActions();
         if (expandedMemoId is Guid opened)
-            SetMemoActionLabel(opened, "收起条目操作");
+            SetMemoActionExpanded(opened, true);
         if (expanded.HasValue && memoActions.Controls.Count > 0 && memoActions.Controls[0].Focus())
             return;
         if (MemoActionTrigger(focusId)?.Focus() == true)
@@ -247,10 +250,14 @@ internal sealed partial class DesktopPanel
             ? row.Controls.OfType<ActionButton>().FirstOrDefault(button => button.Icon == ActionIcon.More)
             : null;
 
-    private void SetMemoActionLabel(Guid id, string label)
+    private static string MemoActionLabel(bool expanded) => expanded ? "收起条目操作" : "更多条目操作";
+
+    private void SetMemoActionExpanded(Guid id, bool expanded)
     {
         if (MemoActionTrigger(id) is not ActionButton button)
             return;
+        string label = MemoActionLabel(expanded);
+        button.Emphasized = expanded;
         button.Text = label;
         button.AccessibleName = label;
         iconTips.SetToolTip(button, label);
