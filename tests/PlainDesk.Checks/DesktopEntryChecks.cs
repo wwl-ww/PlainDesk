@@ -420,8 +420,9 @@ internal static partial class Program
             {
                 ClickRowAction(panel, "编辑备忘");
                 var types = Descendants(panel).OfType<ActionButton>().Where(button => button.Tag is MemoKind).ToArray();
-                Require(types.Length == 7 && types.Single(button => button.AccessibleDescription == "当前类型").Tag is MemoKind.Memo
-                    && types.Any(button => button.AccessibleName == "软件（快捷方式）"), "show seven named type buttons and select the existing type");
+                Require(types.Length == 8 && types.Single(button => button.AccessibleDescription == "当前类型").Tag is MemoKind.Memo
+                    && types.Any(button => button.AccessibleName == "软件（快捷方式）")
+                    && types.Any(button => button.AccessibleName == "文件夹"), "show eight named type buttons and select the existing type");
                 Click(panel, "链接");
                 Require(ContentInput(panel) is TextBox { Multiline: false, AccessibleName: "链接网址" }, "link uses a dedicated single-line URL field");
                 TitleInput(panel).Text = "项目资料";

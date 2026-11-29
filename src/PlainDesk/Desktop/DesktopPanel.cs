@@ -78,7 +78,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         this.openTarget = openTarget ?? LauncherTarget.Open;
         this.runScript = runScript;
         this.readScript = readScript;
-        reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget, readScript, ReviewScript, runScript) { Visible = false };
+        reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget, readScript, ReviewScript, runScript,
+            SaveReferenceFolders) { Visible = false };
         this.preferences = preferences;
         memoFont = CreateMonoFont(preferences.TextSize / 10f);
         readingFont = new Font("Microsoft YaHei UI", preferences.TextSize / 10f);
@@ -88,7 +89,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         if (recoveredDraft is { Text: not null })
         {
             Memo? saved = notes.FirstOrDefault(note => note.Id == (recoveredDraft.MemoId ?? recoveredDraft.NewMemoId));
-            if (saved is not null && Normalize(saved.Text) == Normalize(recoveredDraft.Text)
+            string recoveredText = recoveredDraft.Kind == MemoKind.Folder ? recoveredDraft.FolderContent ?? string.Empty : recoveredDraft.Text;
+            if (saved is not null && Normalize(saved.Text) == Normalize(recoveredText)
                 && (recoveredDraft.Kind is null || recoveredDraft.Kind == saved.Kind)
                 && (recoveredDraft.Title is null || recoveredDraft.Title.Trim() == (saved.Title ?? string.Empty))
                 && (recoveredDraft.Shell is null || recoveredDraft.Shell == saved.Shell)
@@ -225,8 +227,9 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         {
             if (placement != ReferencePlacement.Hidden)
             {
-                if (!(previous.Preferences.Favorites ?? []).SequenceEqual(preferences.Favorites ?? []))
-                    reference.ShowMemos(notes, preferences.Favorites);
+                if (!(previous.Preferences.Favorites ?? []).SequenceEqual(preferences.Favorites ?? [])
+                    || !(previous.Preferences.OpenReferenceFolders ?? []).SequenceEqual(preferences.OpenReferenceFolders ?? []))
+                    reference.ShowMemos(notes, preferences.Favorites, preferences.OpenReferenceFolders);
                 if (!previous.Extensions.SequenceEqual(extensions))
                     reference.ShowExtensions(extensions);
             }
@@ -259,8 +262,11 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         TextBoxBase? focusedInput = titleFocused ? titleInput : editor?.Focused == true ? editor : null;
         int caret = focusedInput?.SelectionStart ?? 0;
         int selectionLength = focusedInput?.SelectionLength ?? 0;
+        int? pickedIndex = folderPicker?.Focused == true ? folderPicker.SelectedIndex : null;
         int scroll = preserveScroll ? -body.AutoScrollPosition.Y : 0;
         editor = null;
+        folderPicker = null;
+        folderMembers = null;
         titleInput = null;
         contentCaption = null;
 
@@ -288,7 +294,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         if (!arrangement.Reference.IsEmpty)
         {
             reference.Bounds = arrangement.Reference;
-            reference.ShowMemos(notes, preferences.Favorites);
+            reference.ShowMemos(notes, preferences.Favorites, preferences.OpenReferenceFolders);
             reference.ShowExtensions(extensions);
         }
         int width = arrangement.Notes.Width;
@@ -368,6 +374,11 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         {
             newInput.Select(caret, selectionLength);
             newInput.Focus();
+        }
+        else if (pickedIndex is int selected && folderPicker is not null)
+        {
+            folderPicker.SelectedIndex = Math.Min(selected, folderPicker.Items.Count - 1);
+            folderPicker.Focus();
         }
     }
 

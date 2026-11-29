@@ -4,6 +4,97 @@ using PlainDesk;
 
 internal static partial class Program
 {
+    private static void CheckFolderEntries(string directory)
+    {
+        using var session = new SessionStore(directory);
+        var library = new TextMemoStore(directory);
+        Memo memo = Memo.Create("完整正文");
+        var todo = Memo.Create("安排一次发布") with { Kind = MemoKind.Todo, Title = "发布准备" };
+        var tip = Memo.Create("休息一下") with { Kind = MemoKind.Tip };
+        Memo[] saved = library.Save(library.Open(() => [], () => false), [memo, todo, tip]).Notes;
+        var preferences = new DesktopPreferences(Reference: ReferencePlacement.Right);
+        string? copied = null;
+        using var host = new OffscreenHost
+        {
+            StartPosition = FormStartPosition.Manual, FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false,
+            Location = new Point(Screen.AllScreens.Max(screen => screen.Bounds.Right) + 120, 60), Size = new Size(1300, 850)
+        };
+        using var panel = new DesktopPanel(saved, updated => saved = library.Save(saved, updated).Notes,
+            null, session.SaveDraft, preferences, update => { preferences = update; session.SavePreferences(update); },
+            text => copied = text);
+        host.Controls.Add(panel);
+        host.Show();
+        panel.Show();
+        panel.UpdateWorkspace(panel.Workspace with { DisplaySize = host.ClientSize, WorkArea = host.ClientRectangle, Dpi = panel.DeviceDpi });
+        Application.DoEvents();
+
+        Click(panel, "新增");
+        Click(panel, "文件夹");
+        var picker = Descendants(panel).OfType<CheckedListBox>().Single();
+        Require(picker.Items.Count == 3, "folder editor offers original entries");
+        picker.SetItemChecked(1, true);
+        picker.SetItemChecked(0, true);
+        Require(panel.FlushDraft() && EntryFolders.ReadMembers(session.ReadDraft()?.FolderContent).SequenceEqual([todo.Id, memo.Id]),
+            "folder drafts keep the selected entries in order");
+        Click(panel, "保存");
+        Memo folder = saved.Single(note => note.Kind == MemoKind.Folder);
+        Require(Reopen().Single(note => note.Id == folder.Id) == folder && folder.Title is null
+            && Row(folder.Id)?.Text == todo.Title && Row(memo.Id) is null && Row(todo.Id) is null,
+            "saving a collapsed folder keeps its content and uses its first member as the title");
+
+        Click(panel, "排序");
+        Require(Descendants(panel).OfType<MemoPreview>().First().Tag is Memo { Kind: MemoKind.Folder },
+            "the default order puts the new folder ahead of the existing standalone entry");
+        Row(folder.Id)!.Parent!.Controls.OfType<ActionButton>().Single(button => button.Icon == ActionIcon.Down).PerformClick();
+        Click(panel, "完成");
+        Click(panel, "排序");
+        Require(Descendants(panel).OfType<MemoPreview>().First().Tag is Memo first && first.Id == tip.Id
+            && Reopen()[^1].Id == folder.Id, "a manual order still takes precedence after reopening the order view");
+        Click(panel, "完成");
+
+        Row(folder.Id)!.PerformClick();
+        Require(Row(todo.Id)?.Left > 0 && Row(memo.Id)?.Left > 0 && session.ReadPreferences().OpenFolders?.Contains(folder.Id) == true,
+            "opening a folder inserts its indented members and saves the open state");
+        Row(todo.Id)!.PerformClick();
+        Row(memo.Id)!.PerformClick();
+        Require(copied == memo.Text && Reopen().Single(note => note.Id == todo.Id).Completed,
+            "entries inside a folder keep their own actions");
+
+        preferences = preferences with { Favorites = [folder.Id, memo.Id] };
+        SetPreferences(panel, preferences);
+        var reference = Descendants(panel).OfType<ReferenceRegion>().Single();
+        var list = Descendants(reference).OfType<ListBox>().Single();
+        Require(list.Items.Count == 1, "a separately favorited member stays inside its favorite folder");
+        list.SelectedIndex = 0;
+        typeof(Control).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(list, [new KeyEventArgs(Keys.Enter)]);
+        Require(list.Items.Count == 3 && session.ReadPreferences().OpenReferenceFolders?.Contains(folder.Id) == true,
+            "the reference list expands the folder without duplicating its members");
+
+        UseFolderAction("编辑文件夹");
+        picker = Descendants(panel).OfType<CheckedListBox>().Single();
+        Require(picker.CheckedItems.Count == 2 && picker.Items[0]?.ToString()?.Contains(todo.Title!) == true,
+            "editing a folder restores the member order");
+        picker.SetItemChecked(0, false);
+        TitleInput(panel).Text = "发布";
+        Click(panel, "保存");
+        Require(Row(todo.Id)?.Left == 0 && Row(memo.Id)?.Left > 0, "removing a member makes its original row available again");
+
+        UseFolderAction("删除文件夹");
+        Require(Reopen().Select(note => note.Id).SequenceEqual([memo.Id, todo.Id, tip.Id])
+            && Row(memo.Id)?.Left == 0 && session.ReadPreferences().Favorites?.Contains(memo.Id) == true,
+            "deleting a folder keeps its original entries");
+        Console.WriteLine("PASS folder editor, default and manual order, persistence, desktop and favorites disclosure, and member actions");
+
+        Memo[] Reopen() => new TextMemoStore(directory).Open(() => [], () => false);
+        MemoPreview? Row(Guid id) => Descendants(panel).OfType<MemoPreview>().FirstOrDefault(row => row.Tag is Memo note && note.Id == id);
+        void UseFolderAction(string name)
+        {
+            Row(folder.Id)!.Parent!.Controls.OfType<ActionButton>().Single(button => button.Icon == ActionIcon.More).PerformClick();
+            Click(panel, name);
+        }
+    }
+
     private static void CheckEntryActions(string directory, string? capture)
     {
         Directory.CreateDirectory(directory);

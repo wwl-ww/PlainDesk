@@ -5,10 +5,18 @@ namespace PlainDesk;
 
 internal sealed partial class DesktopPanel
 {
+    private CheckedListBox? folderPicker;
+    private List<Guid>? folderMembers;
+
+    private sealed record FolderCandidate(Memo Entry)
+    {
+        public override string ToString() => Entry.ListLabel();
+    }
+
     private int BuildEditorToolbar(int width)
     {
         MemoKind[] kinds = [MemoKind.Script, MemoKind.Link, MemoKind.Software, MemoKind.File,
-            MemoKind.Memo, MemoKind.Todo, MemoKind.Tip];
+            MemoKind.Memo, MemoKind.Todo, MemoKind.Tip, MemoKind.Folder];
         MemoKind current = EditorKind();
         int left = D(44);
         int buttonWidth = D(72);
@@ -80,6 +88,7 @@ internal sealed partial class DesktopPanel
         MemoKind.Script => $"{EditorShell().Label()} 命令",
         MemoKind.Todo => "待办事项",
         MemoKind.Tip => "生活贴士",
+        MemoKind.Folder => "选入已有条目",
         _ => "备忘正文"
     };
 
@@ -116,7 +125,8 @@ internal sealed partial class DesktopPanel
     {
         MemoKind kind = EditorKind();
         Memo? saved = CurrentMemo();
-        string text = draft?.Text ?? saved?.Text ?? string.Empty;
+        string text = draft?.Text ?? (saved?.Kind != MemoKind.Folder ? saved?.Text : null) ?? string.Empty;
+        bool collection = kind == MemoKind.Folder;
         bool address = kind is MemoKind.Link or MemoKind.Software or MemoKind.File;
         bool folder = kind == MemoKind.File;
         bool hasPicker = folder || kind == MemoKind.Software;
@@ -136,7 +146,7 @@ internal sealed partial class DesktopPanel
         int contentTop = contentLabelTop + labelHeight + PickerOffset(width);
         int preferredContentHeight = singleLine ? 40 : kind switch
         {
-            MemoKind.Script or MemoKind.Memo => 232,
+            MemoKind.Script or MemoKind.Memo or MemoKind.Folder => 232,
             MemoKind.Todo or MemoKind.Tip => 104,
             _ => 92
         };
@@ -154,9 +164,9 @@ internal sealed partial class DesktopPanel
         }
 
         AddFieldLabel("标题（可选）", 0);
-        if (openId.HasValue)
+        if (openId.HasValue && !collection)
             AddFieldAction("复制为新条目", ActionIcon.Add, DuplicateMemo, 0, D(126));
-        titleInput = CreateLineInput("标题", "留空时在桌面显示内容");
+        titleInput = CreateLineInput("标题", collection ? "留空时显示第一条的标题" : "留空时在桌面显示内容");
         titleInput.Text = draft?.Title ?? saved?.Title ?? string.Empty;
         AddEditorInput(titleInput, new Rectangle(0, labelHeight, width, titleHeight));
         titleInput.TextChanged += (_, _) => UpdateEditorDraft();
@@ -173,6 +183,13 @@ internal sealed partial class DesktopPanel
         }
 
         contentCaption = AddFieldLabel(fieldName, contentLabelTop);
+        if (collection)
+        {
+            var bounds = new Rectangle(0, contentTop, width, contentHeight);
+            string? members = draft?.FolderContent ?? (saved?.Kind == MemoKind.Folder ? saved.Text : null);
+            BuildFolderPicker(bounds, members);
+            return Math.Min(totalHeight, limit);
+        }
         if (folder)
             AddFieldAction("选择文件夹", ActionIcon.Folder, ChooseEntryFolder, contentLabelTop + PickerOffset(width), pickerWidth);
         else if (hasPicker)
@@ -223,6 +240,48 @@ internal sealed partial class DesktopPanel
             button.SetBounds(left, top, Math.Min(size, width - left), labelHeight);
             body.Controls.Add(button);
         }
+    }
+
+    private void BuildFolderPicker(Rectangle bounds, string? contents)
+    {
+        Memo[] candidates = notes.Where(note => note.Kind != MemoKind.Folder && note.Id != openId).ToArray();
+        if (candidates.Length == 0)
+        {
+            folderMembers = [];
+            body.Controls.Add(new Label
+            {
+                Bounds = bounds, ForeColor = Muted, Text = "创建其他条目后，可以把它们选入文件夹。",
+                Padding = new Padding(D(12), D(8), D(8), 0)
+            });
+            return;
+        }
+
+        var byId = candidates.ToDictionary(note => note.Id);
+        var selectedOrder = EntryFolders.ReadMembers(contents).Where(byId.ContainsKey).ToList();
+        var selected = selectedOrder.ToHashSet();
+        folderMembers = selectedOrder;
+        var picker = new CheckedListBox
+        {
+            Bounds = bounds, BackColor = Surface, ForeColor = DesktopTheme.Text, BorderStyle = BorderStyle.None,
+            IntegralHeight = false, CheckOnClick = true, AccessibleName = "选入已有条目",
+            AccessibleDescription = "如果条目已经在另一个文件夹里，保存后会移到这里。"
+        };
+        foreach (Guid id in selectedOrder)
+            picker.Items.Add(new FolderCandidate(byId[id]), true);
+        foreach (Memo note in candidates)
+            if (!selected.Contains(note.Id))
+                picker.Items.Add(new FolderCandidate(note), false);
+        picker.ItemCheck += (_, e) =>
+        {
+            Guid id = ((FolderCandidate)picker.Items[e.Index]).Entry.Id;
+            if (e.NewValue == CheckState.Checked)
+                selectedOrder.Add(id);
+            else
+                selectedOrder.Remove(id);
+            UpdateEditorDraft();
+        };
+        folderPicker = picker;
+        body.Controls.Add(picker);
     }
 
     private static TextBox CreateLineInput(string label, string placeholder) => new()
@@ -306,6 +365,8 @@ internal sealed partial class DesktopPanel
             editor.SelectionStart = editor.TextLength;
             editor.Focus();
         }
+        else if (folderPicker?.Focus() != true)
+            titleInput?.Focus();
     }
 
     private void OpenReader(Guid id)
@@ -336,13 +397,15 @@ internal sealed partial class DesktopPanel
 
     private void UpdateEditorDraft(MemoKind? kind = null, ScriptShell? shell = null)
     {
-        if (editor is not null)
+        if (editor is not null || folderMembers is not null)
         {
             MemoKind currentKind = kind ?? EditorKind();
-            UpdateDraft(new MemoDraft(openId, editor.Text, openId.HasValue ? null : draft?.NewMemoId ?? Guid.NewGuid(),
+            string text = editor?.Text ?? draft?.Text ?? string.Empty;
+            string? folderContent = folderMembers is null ? draft?.FolderContent : EntryFolders.WriteMembers(folderMembers);
+            UpdateDraft(new MemoDraft(openId, text, openId.HasValue ? null : draft?.NewMemoId ?? Guid.NewGuid(),
                 openId.HasValue ? draft?.OriginalText ?? CurrentMemo()?.Text : null,
                 currentKind, titleInput?.Text ?? string.Empty, currentKind == MemoKind.Script ? shell ?? EditorShell() : null,
-                draft?.Color, draft?.Emphasized));
+                draft?.Color, draft?.Emphasized, folderContent));
         }
     }
 
@@ -403,14 +466,15 @@ internal sealed partial class DesktopPanel
 
     private void SaveEditor()
     {
-        if (editor is null)
+        MemoKind kind = EditorKind();
+        if (editor is null && folderMembers is null)
             return;
 
-        string text = editor.Text;
-        if (string.IsNullOrWhiteSpace(text))
+        string text = kind == MemoKind.Folder ? EntryFolders.WriteMembers(folderMembers ?? []) : editor!.Text;
+        if (kind != MemoKind.Folder && string.IsNullOrWhiteSpace(text))
         {
             SetStatus($"请输入{EditorFieldName()}。");
-            editor.Focus();
+            editor?.Focus();
             return;
         }
         string? title = titleInput?.Text.Trim();
@@ -428,16 +492,28 @@ internal sealed partial class DesktopPanel
             ? notes[index].Text
             : text.Replace("\n", "\r\n");
         Guid newId = draft?.NewMemoId is Guid id && id != Guid.Empty ? id : Guid.NewGuid();
-        MemoKind kind = EditorKind();
         Memo? original = index >= 0 ? notes[index] : null;
         Memo memo = new(original?.Id ?? newId, text, kind, kind == MemoKind.Todo && original?.Completed == true,
             string.IsNullOrEmpty(title) ? null : title, kind == MemoKind.Script ? EditorShell() : ScriptShell.PowerShell,
             original?.Color ?? draft?.Color ?? MemoColor.Default, original?.Emphasized ?? draft?.Emphasized ?? false);
         if (!ValidateTarget(memo) || !FlushDraft())
             return;
-        Memo[] updated = index >= 0 ? (Memo[])notes.Clone() : [.. notes, memo];
-        if (index >= 0)
-            updated[index] = memo;
+        Memo[] updated;
+        if (kind == MemoKind.Folder && original?.Kind != MemoKind.Folder)
+        {
+            var ordered = notes.Where(entry => entry.Id != memo.Id).ToList();
+            int firstRegular = ordered.FindIndex(entry => entry.Kind != MemoKind.Folder);
+            ordered.Insert(firstRegular >= 0 ? firstRegular : ordered.Count, memo);
+            updated = ordered.ToArray();
+        }
+        else
+        {
+            updated = index >= 0 ? (Memo[])notes.Clone() : [.. notes, memo];
+            if (index >= 0)
+                updated[index] = memo;
+        }
+        if (kind == MemoKind.Folder)
+            EntryFolders.RemoveFromOtherFolders(updated, memo.Id, EntryFolders.ReadMembers(memo.Text).Append(memo.Id).ToHashSet());
         if (!TrySave(updated))
             return;
 

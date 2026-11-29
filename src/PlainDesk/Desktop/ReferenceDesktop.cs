@@ -5,9 +5,11 @@ internal sealed class ReferenceDesktop : DesktopSurfaceForm
     private readonly ReferenceRegion region;
     private readonly Font font = new("Microsoft YaHei UI", 11.5f);
 
-    public ReferenceDesktop(Action<Guid> toggleTodo, Func<Guid, Memo?>? readScript = null, Action<Memo>? reviewScript = null)
+    public ReferenceDesktop(Action<Guid> toggleTodo, Func<Guid, Memo?>? readScript = null, Action<Memo>? reviewScript = null,
+        Action<Guid[]>? saveOpenFolders = null)
     {
-        region = new ReferenceRegion(DesktopPanel.WriteClipboard, toggleTodo, readScript: readScript, reviewScript: reviewScript);
+        region = new ReferenceRegion(DesktopPanel.WriteClipboard, toggleTodo, readScript: readScript, reviewScript: reviewScript,
+            saveOpenFolders: saveOpenFolders);
         Text = "PlainDesk 资料屏";
         AccessibleName = Text;
         ShowInTaskbar = false;
@@ -33,7 +35,7 @@ internal sealed class ReferenceDesktop : DesktopSurfaceForm
             Math.Max(1, work.Height - 2 * inset));
         if (region.Bounds != area)
             region.Bounds = area;
-        region.ShowMemos(notes, preferences.Favorites);
+        region.ShowMemos(notes, preferences.Favorites, preferences.OpenReferenceFolders);
         region.ShowExtensions(extensions);
         if (!Visible)
             Show();

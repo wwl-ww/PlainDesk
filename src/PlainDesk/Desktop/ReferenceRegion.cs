@@ -3,6 +3,7 @@ namespace PlainDesk;
 internal sealed class ReferenceRegion : UserControl
 {
     private readonly Func<Memo, Action<EntryActionResult>, EntryActionResult> activate;
+    private readonly Action<Guid[]>? saveOpenFolders;
     private readonly ListBox items = new();
     private readonly Label title = new();
     private readonly Label status = new();
@@ -14,14 +15,29 @@ internal sealed class ReferenceRegion : UserControl
     private Guid? scriptFeedbackId;
     private Memo? readingTip;
     private ExtensionManifest[] extensions = [];
-    private sealed record Entry(Memo Memo)
+    private Memo[] sourceNotes = [];
+    private Guid[]? favorites;
+    private Guid[]? openFolders;
+    private EntryFolders folders = new([]);
+
+    private sealed record Entry(EntryListRow Row)
     {
-        public override string ToString() => Memo.ListLabel();
+        public Memo Memo => Row.Memo;
+
+        public override string ToString()
+        {
+            if (Row.FolderTitle is string title)
+                return $"{(Row.Expanded ? "▾" : "▸")} {title}";
+            string label = Memo.ListLabel();
+            return Row.IsMember ? $"    {label}" : label;
+        }
     }
 
     public ReferenceRegion(Action<string> copy, Action<Guid>? toggleTodo = null, Action<LauncherTarget>? open = null,
-        Func<Guid, Memo?>? readScript = null, Action<Memo>? reviewScript = null, Func<Memo, Task<int?>>? runScript = null)
+        Func<Guid, Memo?>? readScript = null, Action<Memo>? reviewScript = null, Func<Memo, Task<int?>>? runScript = null,
+        Action<Guid[]>? saveOpenFolders = null)
     {
+        this.saveOpenFolders = saveOpenFolders;
         activate = (entry, finished) => EntryActions.Activate(entry, copy, open ?? LauncherTarget.Open, toggleTodo,
             runScript, readScript, reviewScript, finished);
         DoubleBuffered = true;
@@ -51,7 +67,7 @@ internal sealed class ReferenceRegion : UserControl
         };
         items.KeyDown += (_, e) =>
         {
-            if (e.KeyCode == Keys.Enter)
+            if (e.KeyCode == Keys.Enter || (e.KeyCode == Keys.Space && items.SelectedItem is Entry { Memo.Kind: MemoKind.Folder }))
             {
                 e.SuppressKeyPress = true;
                 ActivateSelected();
@@ -74,6 +90,7 @@ internal sealed class ReferenceRegion : UserControl
         extensionArea.AccessibleName = "扩展文字区域";
         Resize += (_, _) => ArrangeExtensions();
         Controls.AddRange([items, tipPanel, extensionArea, status, title]);
+        ResetFeedback();
     }
 
     protected override CreateParams CreateParams
@@ -118,31 +135,49 @@ internal sealed class ReferenceRegion : UserControl
             region.Width = Math.Max(1, ClientSize.Width - Padding.Horizontal - SystemInformation.VerticalScrollBarWidth);
     }
 
-    public void ShowMemos(IEnumerable<Memo> notes, Guid[]? favorites)
+    public void ShowMemos(Memo[] notes, Guid[]? favorites, Guid[]? opened = null)
     {
-        var selected = favorites?.ToHashSet() ?? [];
-        var updated = notes.Where(note => selected.Contains(note.Id)).ToArray();
-        if (items.Items.Cast<Entry>().Select(item => item.Memo).SequenceEqual(updated))
-        {
-            if (scriptFeedbackId is null && !feedback.Enabled)
-                ResetFeedback();
+        if (sourceNotes == notes && this.favorites == favorites && openFolders == opened)
             return;
+        if (sourceNotes != notes)
+        {
+            sourceNotes = notes;
+            folders = new EntryFolders(notes);
         }
+        this.favorites = favorites;
+        openFolders = opened;
+        UpdateRows();
+    }
+
+    private void UpdateRows()
+    {
+        EntryListRow[] updated = folders.List(openFolders, favorites, onlyFavorites: true);
+        if (items.Items.Cast<Entry>().Select(item => item.Row).SequenceEqual(updated))
+            return;
         Guid? focused = (items.SelectedItem as Entry)?.Memo.Id;
+        int top = items.TopIndex;
         items.BeginUpdate();
-        items.Items.Clear();
-        items.Items.AddRange(updated.Select(note => new Entry(note)).ToArray());
-        items.SelectedIndex = Array.FindIndex(updated, note => note.Id == focused);
-        items.EndUpdate();
+        try
+        {
+            items.Items.Clear();
+            items.Items.AddRange(updated.Select(row => new Entry(row)).ToArray());
+            items.SelectedIndex = Array.FindIndex(updated, row => row.Memo.Id == focused);
+            if (items.Items.Count > 0)
+                items.TopIndex = Math.Clamp(top, 0, items.Items.Count - 1);
+        }
+        finally
+        {
+            items.EndUpdate();
+        }
         if (readingTip is Memo current)
         {
-            Memo? updatedTip = updated.FirstOrDefault(note => note.Id == current.Id && note.Kind == MemoKind.Tip);
+            Memo? updatedTip = updated.FirstOrDefault(row => row.Memo.Id == current.Id && row.Memo.Kind == MemoKind.Tip).Memo;
             if (updatedTip is null)
                 CloseTip(restoreFocus: tipPanel.ContainsFocus);
             else if (updatedTip != current)
                 ShowTip(updatedTip);
         }
-        if (scriptFeedbackId is Guid id && !updated.Any(note => note.Id == id && note.Kind == MemoKind.Script))
+        if (scriptFeedbackId is Guid id && !updated.Any(row => row.Memo.Id == id && row.Memo.Kind == MemoKind.Script))
         {
             scriptFeedbackId = null;
             activation++;
@@ -162,6 +197,23 @@ internal sealed class ReferenceRegion : UserControl
     {
         if (items.SelectedItem is not Entry item)
             return;
+        if (item.Memo.Kind == MemoKind.Folder)
+        {
+            Guid id = item.Memo.Id;
+            Guid[] opened = openFolders ?? [];
+            Guid[] next = item.Row.Expanded ? opened.Where(folder => folder != id).ToArray() : [.. opened, id];
+            try
+            {
+                saveOpenFolders?.Invoke(next);
+                openFolders = next;
+                UpdateRows();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                SetFeedback(new("无法保存文件夹状态。", false));
+            }
+            return;
+        }
         int current = ++activation;
         scriptFeedbackId = item.Memo.Kind == MemoKind.Script ? item.Memo.Id : null;
         if (item.Memo.Kind == MemoKind.Tip)
