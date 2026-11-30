@@ -1,6 +1,5 @@
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
-use plaindesk_windows::Rect;
 use slint::winit_030::{SlintEvent, winit};
 use slint::{ComponentHandle, Model};
 use winit::platform::windows::EventLoopBuilderExtWindows;
@@ -10,6 +9,7 @@ use super::*;
 
 #[test]
 fn slint_branch_edit_persists_through_clean_exit() {
+    let desktop_mode = std::env::var_os("PLAINDESK_TEST_EXPLORER").is_some();
     let mut builder = winit::event_loop::EventLoop::<SlintEvent>::with_user_event();
     builder.with_any_thread(true);
     slint::BackendSelector::new()
@@ -33,7 +33,7 @@ fn slint_branch_edit_persists_through_clean_exit() {
         saved_revision: loaded.revision,
         pending_revision: None,
         exiting: false,
-        windowed: true,
+        windowed: !desktop_mode,
         status: SharedString::default(),
         status_error: false,
         feedback_serial: 0,
@@ -43,21 +43,33 @@ fn slint_branch_edit_persists_through_clean_exit() {
 
     let result = Rc::new(RefCell::new(None));
     let callback_result = result.clone();
-    let window = session.borrow().surfaces[""].window.as_weak();
+    let window = session
+        .borrow()
+        .surfaces
+        .values()
+        .find(|surface| surface.spec.primary)
+        .expect("a primary display or standalone view")
+        .window
+        .as_weak();
     Timer::single_shot(Duration::from_millis(250), move || {
         let result = catch_unwind(AssertUnwindSafe(|| {
             let window = window.upgrade().unwrap();
-            let native = native_of(&window).expect("Slint should create a real Windows HWND");
-            if std::env::var_os("PLAINDESK_TEST_EXPLORER").is_some() {
-                let monitor = plaindesk_windows::monitors().unwrap().remove(0);
-                let bounds = Rect {
-                    width: monitor.work_area.width.min(560),
-                    height: monitor.work_area.height.min(420),
-                    ..monitor.work_area
-                };
-                let host = DesktopHost::attach(native, bounds).expect("attach real Slint HWND");
-                assert!(host.is_attached());
-                host.detach().unwrap();
+            assert!(
+                native_of(&window).is_some(),
+                "Slint should have a real Windows HWND"
+            );
+            if desktop_mode {
+                let attached = with_session(|session| {
+                    session.surfaces.values().any(|surface| {
+                        surface.spec.primary
+                            && surface.host.as_ref().is_some_and(DesktopHost::is_attached)
+                    })
+                })
+                .unwrap();
+                assert!(
+                    attached && window.get_surface_ready(),
+                    "display was presented as an Explorer child"
+                );
             }
             assert!(window.invoke_layout_enabled_changed(true));
             assert!(window.invoke_create_branch(partition.as_str().into(), "发布".into()));

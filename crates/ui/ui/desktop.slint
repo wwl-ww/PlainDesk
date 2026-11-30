@@ -110,6 +110,7 @@ export component DesktopWindow inherits Window {
     in property <string> reference-placement: "hidden";
     in property <int> list-width: 740;
     in property <bool> frameless;
+    in property <bool> surface-ready: true;
     in property <bool> has-settings;
     in property <bool> layout-enabled;
     in property <[LayoutPaneView]> layout-panes;
@@ -274,7 +275,7 @@ export component DesktopWindow inherits Window {
 
     title: "PlainDesk";
     no-frame: root.frameless;
-    background: DeskTheme.background;
+    background: root.surface-ready ? DeskTheme.background : transparent;
     default-font-family: DeskTheme.ui-font;
     default-font-size: 13.33px;
     preferred-width: 1120px;
@@ -284,6 +285,7 @@ export component DesktopWindow inherits Window {
     init => { desktop-keys.focus(); }
 
     desktop-keys := FocusScope {
+        visible: root.surface-ready;
         x: 0px;
         y: 0px;
         width: root.width;

@@ -16,6 +16,7 @@ use std::time::Duration;
 use plaindesk_core::{Application, Command, Effect, LayoutEdit, MemoKind, ReferencePlacement};
 use plaindesk_storage::WorkspaceStore;
 use plaindesk_windows::{DesktopHost, Monitor, SystemEvent};
+use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
 use slint::{Model, SharedString, Timer};
 
 use crate::persistence::{SaveFinished, SaveWorker};
@@ -51,10 +52,18 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 .ok_or("当前 Windows 会话已有 PlainDesk 桌面实例，请从系统托盘打开。")?,
         )
     };
-    slint::BackendSelector::new()
+    let backend = slint::BackendSelector::new()
         .backend_name("winit".into())
-        .renderer_name("software".into())
-        .select()?;
+        .renderer_name("software".into());
+    if options.windowed {
+        backend.select()?;
+    } else {
+        backend
+            .with_winit_window_attributes_hook(|attributes| {
+                attributes.with_skip_taskbar(true).with_active(false)
+            })
+            .select()?;
+    }
 
     let store = WorkspaceStore::new(options.data.clone(), options.legacy.clone());
     let loaded = store.load()?;
@@ -80,25 +89,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let events = if options.windowed {
         None
     } else {
-        match plaindesk_windows::start_events(|event| enqueue(move |session| session.event(event)))
-        {
-            Ok(events) => {
-                if !events.tray_registered() {
-                    session.borrow_mut().windowed = true;
-                    session
-                        .borrow_mut()
-                        .say("系统托盘不可用，已切换到普通窗口。", true);
-                }
-                Some(events)
-            }
-            Err(error) => {
-                session.borrow_mut().windowed = true;
-                session
-                    .borrow_mut()
-                    .say(format!("系统托盘不可用，已切换到普通窗口：{error}"), true);
-                None
-            }
-        }
+        Some(plaindesk_windows::start_events(|event| {
+            enqueue(move |session| session.event(event))
+        })?)
     };
     {
         session.borrow_mut().reconcile()?;
@@ -132,12 +125,7 @@ impl Session {
                 monitors.swap(0, primary);
             }
             self.ensure_layouts(&monitors)?;
-            let specs = desktop_specs(self.app.workspace(), &monitors);
-            if specs.is_empty() {
-                vec![windowed_spec(self.app.workspace())]
-            } else {
-                specs
-            }
+            desktop_specs(self.app.workspace(), &monitors)
         };
         self.surfaces.retain(|id, surface| {
             specs.iter().any(|spec| spec.id == *id)
@@ -288,10 +276,20 @@ impl Session {
                     with_session(|session| session.place(&id, retries - 1));
                 });
             }
-            Ok(false) => self.say("无法取得窗口句柄。", true),
+            Ok(false) => {
+                surface.suspend_desktop();
+                self.say("桌面视图未就绪，正在等待系统恢复。", true);
+            }
             Err(error) => {
-                surface.restore_frame();
-                self.say(format!("桌面挂载不可用，已切换到普通窗口：{error}"), true);
+                surface.suspend_desktop();
+                if retries > 0 {
+                    let id = id.to_owned();
+                    Timer::single_shot(Duration::from_millis(350), move || {
+                        with_session(|session| session.place(&id, retries - 1));
+                    });
+                } else {
+                    self.say(format!("无法挂载到 Windows 桌面：{error}"), true);
+                }
             }
         }
     }

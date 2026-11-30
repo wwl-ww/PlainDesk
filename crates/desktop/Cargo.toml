@@ -14,7 +14,5 @@ url = "2"
 
 [target.'cfg(windows)'.dependencies]
 plaindesk-windows.workspace = true
-tempfile = "3"
-
-[target.'cfg(windows)'.dev-dependencies]
 slint = { workspace = true, features = ["unstable-winit-030"] }
+tempfile = "3"

@@ -25,15 +25,16 @@ pub(super) struct Surface {
     pub(super) query: SharedString,
     pub(super) script_under_review: Option<(String, ScriptShell)>,
     pub(super) feedback_generation: u64,
+    shown: bool,
 }
 
 impl Surface {
     pub(super) fn create(spec: SurfaceSpec) -> Result<Self, slint::PlatformError> {
         let window = DesktopWindow::new()?;
         window.set_frameless(spec.bounds.is_some());
+        window.set_surface_ready(spec.bounds.is_none());
         window.window().set_size(LogicalSize::new(960.0, 700.0));
         connect(&window, &spec.id);
-        window.show()?;
         Ok(Self {
             host: None,
             native: None,
@@ -42,10 +43,15 @@ impl Surface {
             query: SharedString::default(),
             script_under_review: None,
             feedback_generation: 0,
+            shown: false,
         })
     }
 
     pub(super) fn update_host(&mut self) -> io::Result<bool> {
+        if !self.shown {
+            self.window.show().map_err(io::Error::other)?;
+            self.shown = true;
+        }
         let Some(native) = native_of(&self.window) else {
             return Ok(false);
         };
@@ -58,17 +64,29 @@ impl Surface {
                 self.window.set_frameless(true);
                 self.host = Some(DesktopHost::attach(native, bounds)?);
             }
+            self.window.set_surface_ready(true);
             self.window.window().request_redraw();
         }
         Ok(true)
     }
 
-    pub(super) fn restore_frame(&mut self) {
+    pub(super) fn suspend_desktop(&mut self) {
+        if self.spec.bounds.is_none() {
+            return;
+        }
+        self.window.set_surface_ready(false);
+        if self.shown {
+            let _ = self.window.hide();
+            self.shown = false;
+        }
         self.host.take();
-        self.window.set_frameless(false);
-        self.window
-            .window()
-            .set_size(LogicalSize::new(960.0, 700.0));
+        self.native = None;
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        self.suspend_desktop();
     }
 }
 
