@@ -361,6 +361,71 @@ internal static partial class Program
         }
     }
 
+    private static void CheckPartitionBranches(string directory)
+    {
+        DisplayTarget display = DisplayTarget.List().First(item => item.Screen.Primary);
+        DesktopPartition pane = DesktopPartition.Create("日常备忘");
+        var project = new PartitionBranch(Guid.NewGuid(), "项目命令");
+        Memo original = Memo.Create("原有条目");
+        using var store = new SessionStore(directory);
+        store.SavePartitions(new DisplayPartitions(true, new() { [display.Id] = pane }, pane.Id));
+        var library = new TextMemoStore(directory);
+        Memo[] notes = library.Open(() => [original], () => false);
+        using var host = new OffscreenHost
+        {
+            StartPosition = FormStartPosition.Manual, FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false,
+            Location = new Point(Screen.AllScreens.Max(screen => screen.Bounds.Right) + 120, 60),
+            Size = new Size(1200, 800)
+        };
+        host.Show();
+        using var session = new DesktopSession(store, library, notes, () => host.Handle);
+        DesktopPanel main = OwnedPanel();
+        var title = Descendants(main).OfType<PromptCaption>().Single();
+        Require(title.Text == "PlainDesk 日常备忘 main" && title.TabStop &&
+            title.AccessibilityObject.DefaultAction == "切换分支" && VisibleNotes(main).SequenceEqual([original]),
+            "show the three-part switchable caption and preserve legacy notes in main");
+        Click(main, "新增");
+        Descendants(main).OfType<MemoEditor>().Single().Text = "默认分支草稿";
+        Require(main.FlushDraft(), "save the old branch's draft before switching");
+
+        Require(session.UpdatePartitionBranch(display.Id, pane.Id,
+            current => current with { Branches = [project], ActiveBranchId = project.Id }), "save and activate a new branch");
+        DesktopPanel branch = OwnedPanel();
+        Require(Descendants(branch).OfType<PromptCaption>().Single().Text == "PlainDesk 日常备忘 项目命令" &&
+            !branch.HasEditor && !VisibleNotes(branch).Any(), "open the new branch without mixing main's entries or draft");
+        Click(branch, "新增");
+        Descendants(branch).OfType<MemoEditor>().Single().Text = "分支条目";
+        Click(branch, "保存");
+        Memo saved = VisibleNotes(branch).Single();
+        Require(saved.Text == "分支条目" && saved.PartitionId == pane.Id && saved.BranchId == project.Id &&
+            store.ReadPartitions().Layouts![display.Id].CurrentBranch() == project &&
+            new TextMemoStore(directory).Open(() => [], () => false).SequenceEqual([original, saved]),
+            "persist the active branch and save the new entry under its own ID");
+
+        Require(session.UpdatePartitionBranch(display.Id, pane.Id, current => current with { ActiveBranchId = null }),
+            "switch back to main");
+        DesktopPanel restored = OwnedPanel();
+        Require(restored.HasEditor && Descendants(restored).OfType<MemoEditor>().Single().Text == "默认分支草稿" &&
+            store.ReadDraft(pane.Id, project.Id) is null, "restore the correct independent draft after switching back");
+        Click(restored, "取消");
+        Require(VisibleNotes(restored).SequenceEqual([original]), "keep the other branch's entries out of main");
+        Console.WriteLine("PASS partition branch title, independent entries and drafts, and persisted branch switching");
+
+        DesktopPanel OwnedPanel()
+        {
+            nint handle = 0;
+            while ((handle = FindDesktopWindow(host.Handle, handle, null, WindowsDesktop.MainSurfaceTitle)) != 0)
+                if (Control.FromHandle(handle) is DisplayWorkspace workspace &&
+                    Descendants(workspace).OfType<DesktopPanel>()
+                        .FirstOrDefault(panel => panel.Workspace.PartitionTitle == pane.Name) is DesktopPanel panel)
+                    return panel;
+            throw new InvalidOperationException("The partition for branch switching is missing.");
+        }
+
+        static IEnumerable<Memo> VisibleNotes(DesktopPanel panel) =>
+            Descendants(panel).OfType<MemoPreview>().Select(preview => preview.Tag).OfType<Memo>();
+    }
+
     [DllImport("user32.dll", EntryPoint = "FindWindowExW", CharSet = CharSet.Unicode)]
     private static extern nint FindDesktopWindow(nint parent, nint after, string? className, string? title);
 }

@@ -25,5 +25,6 @@ internal static partial class Program
         CheckPanel(args.FirstOrDefault(), storage.Path);
         CheckEntryActions(Path.Combine(storage.Path, "entry-actions"), args.FirstOrDefault());
         CheckFolderEntries(Path.Combine(storage.Path, "folders"));
+        CheckPartitionBranches(Path.Combine(storage.Path, "partition-branches"));
     }
 }
