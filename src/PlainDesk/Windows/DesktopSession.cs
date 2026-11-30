@@ -6,6 +6,7 @@ internal sealed class DesktopSession : ApplicationContext
 {
     private readonly SessionStore store;
     private readonly TextMemoStore library;
+    private readonly Func<nint> findDesktopHost;
     private readonly ExtensionCatalog extensionCatalog;
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu;
@@ -20,10 +21,11 @@ internal sealed class DesktopSession : ApplicationContext
     private PartitionMemos partitionMemos;
     private bool workspaceLayoutOpen;
 
-    public DesktopSession(SessionStore store, TextMemoStore library, Memo[] notes)
+    public DesktopSession(SessionStore store, TextMemoStore library, Memo[] notes, Func<nint>? findDesktopHost = null)
     {
         this.store = store;
         this.library = library;
+        this.findDesktopHost = findDesktopHost ?? WindowsDesktop.FindHost;
         this.notes = notes;
         extensionCatalog = new ExtensionCatalog(store.DataDirectory);
         extensions = extensionCatalog.Read().Active;
@@ -75,7 +77,7 @@ internal sealed class DesktopSession : ApplicationContext
 
     private void UpdateDesktop()
     {
-        nint host = WindowsDesktop.FindHost();
+        nint host = findDesktopHost();
         if (host == 0)
             return;
 
@@ -137,8 +139,9 @@ internal sealed class DesktopSession : ApplicationContext
         UpdateDesktop();
     }
 
-    private bool ApplyWorkspaceSettings(DisplayPartitions original, DisplayPartitions edited)
+    internal bool ApplyWorkspaceSettings(DisplayPartitions original, DisplayPartitions edited, out string? warning)
     {
+        warning = null;
         bool enabled = edited.Enabled == original.Enabled ? partitions.Enabled : edited.Enabled;
         var layouts = new Dictionary<string, DesktopPartition>(partitions.Layouts ?? [], StringComparer.OrdinalIgnoreCase);
         var changes = edited.Layouts ?? [];
@@ -148,14 +151,12 @@ internal sealed class DesktopSession : ApplicationContext
             DesktopPartition? current = layouts.GetValueOrDefault(display);
             if (current != previous && layout != current)
             {
-                MessageBox.Show("显示器布局在打开设置后发生了变化。请重新打开设置后再编辑。", "分屏布局",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                warning = "显示器布局在打开设置后发生了变化。请重新打开设置后再编辑。";
                 return false;
             }
-            if (enabled && workspaces.TryGetValue(display, out DisplayWorkspace? workspace) && !workspace.CanApplyLayout(layout))
+            if (workspaces.TryGetValue(display, out DisplayWorkspace? workspace) && !workspace.CanApplyLayout(layout))
             {
-                MessageBox.Show("要移动或删除的分区正在编辑备忘。请先保存或取消编辑。", "分屏布局",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                warning = "要移动或删除的分区正在编辑备忘。请先保存或取消编辑。";
                 return false;
             }
             layouts[display] = layout;
@@ -360,12 +361,20 @@ internal sealed class DesktopSession : ApplicationContext
         {
             DisplayTarget[] displays = DisplayTarget.List();
             DisplayPartitions original = partitions;
-            var editor = new WorkspaceLayoutEditor(original, displays, preferences.DisplayId,
-                updated => ApplyWorkspaceSettings(original, updated), layoutDisplay);
+            var editor = new WorkspaceLayoutEditor(original, displays, preferences.DisplayId, ApplyLayout, layoutDisplay);
             DisplayTarget? target = DisplayTarget.Select(displays, layoutDisplay);
             using var dialog = new WorkspaceLayoutDialog(editor, target?.Screen);
             using var owner = new DesktopDialogOwner();
             dialog.ShowDialog(owner);
+
+            bool ApplyLayout(DisplayPartitions updated)
+            {
+                if (ApplyWorkspaceSettings(original, updated, out string? warning))
+                    return true;
+                if (warning is not null)
+                    MessageBox.Show(warning, "分屏布局", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return false;
+            }
         }
         finally
         {

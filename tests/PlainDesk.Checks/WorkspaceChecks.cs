@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
 using PlainDesk;
 
 internal static partial class Program
@@ -11,6 +12,12 @@ internal static partial class Program
         {
             var area = new Rectangle(-1600, 0, 1600, 1100);
             var geometry = new PartitionLayout(area, dpi);
+            Size minimumPane = geometry.MinimumLeaf;
+            var workAfterVerticalShrink = new Rectangle(0, 0, area.Width, minimumPane.Height - 1);
+            var workAfterHorizontalShrink = new Rectangle(0, 0, minimumPane.Width - 1, area.Height);
+            Require(!geometry.CanSplit(workAfterVerticalShrink, PartitionDirection.Left)
+                && !geometry.CanSplit(workAfterHorizontalShrink, PartitionDirection.Below),
+                $"do not offer splits that produce unusable panes after the display shrinks at {dpi} DPI");
             foreach (PartitionDirection direction in Enum.GetValues<PartitionDirection>())
             {
                 var panes = new Dictionary<Guid, Rectangle>();
@@ -144,6 +151,27 @@ internal static partial class Program
         DesktopPreferences changedPrefs = current.ApplyEntryChanges(snapshot, snapshot with { Favorites = [], OpenFolders = [] });
         Require(changedPrefs.TextSize == 130 && changedPrefs.Favorites!.SequenceEqual([newMemo.Id]) &&
             changedPrefs.OpenFolders!.SequenceEqual([other.Id]), "stale pane settings do not overwrite another pane's favorites or folder state");
+
+        DesktopPartition split = main.Divide(PartitionDirection.Right);
+        DesktopPartition independent = DesktopPartition.Create("独立分区");
+        var invalid = DesktopPartition.Create().Divide(PartitionDirection.Below) with
+        {
+            Split = new PartitionSplit(false, 0.5, independent, main)
+        };
+        reopened.SavePartitions(loaded with
+        {
+            MainPane = split.Id,
+            Layouts = new Dictionary<string, DesktopPartition>
+            {
+                ["MAIN"] = split,
+                ["DUPLICATE"] = invalid,
+                ["THIRD"] = independent
+            }
+        });
+        var repaired = reopened.ReadPartitions();
+        Require(repaired.Layouts!.Count == 2 && repaired.Layouts["MAIN"] == split &&
+            repaired.Layouts["THIRD"] == independent && repaired.MainPane is null,
+            "reject a display with duplicated pane identities without dropping a later valid display or keeping a divider as the main pane");
         Console.WriteLine("PASS per-pane drafts, TXT ownership, concurrent memo edit, removal fallback and shared entry settings");
     }
 
@@ -198,4 +226,53 @@ internal static partial class Program
         }
         Console.WriteLine("PASS partition title, original outer margin and action clearance on the desktop host");
     }
+
+    private static void CheckPartitionModeSwitch(string directory)
+    {
+        DisplayTarget primary = DisplayTarget.List().First(display => display.Screen.Primary);
+        DesktopPartition main = DesktopPartition.Create("主区");
+        DesktopPartition root = main.Divide(PartitionDirection.Right);
+        DesktopPartition other = root.Leaves().Single(pane => pane.Id != main.Id);
+        var draft = new MemoDraft(null, "切换布局后恢复的草稿", Guid.NewGuid());
+        using var store = new SessionStore(directory);
+        store.SavePartitions(new DisplayPartitions(true, new() { [primary.Id] = root }, main.Id));
+        store.SaveDraft(other.Id, draft);
+        var library = new TextMemoStore(directory);
+        Memo[] notes = library.Open(() => [], () => false);
+        using var host = new OffscreenHost
+        {
+            StartPosition = FormStartPosition.Manual, FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false,
+            Location = new Point(Screen.AllScreens.Max(screen => screen.Bounds.Right) + 120, 60),
+            Size = new Size(1200, 800)
+        };
+        host.Show();
+        using var session = new DesktopSession(store, library, notes, () => host.Handle);
+        Require(RereadEditor().Text == draft.Text, "open a pane draft on the native desktop host");
+
+        DisplayPartitions original = store.ReadPartitions();
+        var removeWhileDisabling = new DisplayPartitions(false, new() { [primary.Id] = main });
+        Require(!session.ApplyWorkspaceSettings(original, removeWhileDisabling, out string? warning) &&
+            warning is not null && store.ReadPartitions().Layouts![primary.Id] == root && store.ReadDraft(other.Id) == draft,
+            "reject removing a pane with an active draft even when the same change disables split mode");
+
+        Require(session.ApplyWorkspaceSettings(original, new DisplayPartitions(false, []), out _) &&
+            Control.FromHandle(FindDesktopWindow(host.Handle, 0, null, WindowsDesktop.MainSurfaceTitle)) is DesktopPanel,
+            "switch to the ordinary desktop while saving active drafts");
+        Require(session.ApplyWorkspaceSettings(store.ReadPartitions(), new DisplayPartitions(true, []), out _) &&
+            RereadEditor().Text == draft.Text, "reattach all partition panes and reopen the draft after turning split mode back on");
+        Console.WriteLine("PASS draft protection when removing a pane and switching between ordinary and partition desktops");
+
+        MemoEditor RereadEditor()
+        {
+            nint window = 0;
+            while ((window = FindDesktopWindow(host.Handle, window, null, WindowsDesktop.MainSurfaceTitle)) != 0)
+                if (Control.FromHandle(window) is DisplayWorkspace workspace &&
+                    Descendants(workspace).OfType<MemoEditor>().FirstOrDefault() is MemoEditor input)
+                    return input;
+            throw new InvalidOperationException("The desktop host has no restored partition editor.");
+        }
+    }
+
+    [DllImport("user32.dll", EntryPoint = "FindWindowExW", CharSet = CharSet.Unicode)]
+    private static extern nint FindDesktopWindow(nint parent, nint after, string? className, string? title);
 }

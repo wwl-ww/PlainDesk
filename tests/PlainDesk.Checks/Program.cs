@@ -17,6 +17,7 @@ internal static partial class Program
         CheckSplitLayout();
         CheckPartitionPersistence(Path.Combine(storage.Path, "partitions"));
         CheckSplitPanelPresentation();
+        CheckPartitionModeSwitch(Path.Combine(storage.Path, "partition-mode"));
         CheckWorkspacePresentation();
         CheckPreferences();
         CheckDesktopTargets();

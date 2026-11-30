@@ -90,8 +90,8 @@ internal sealed class PartitionLayout(Rectangle area, int dpi)
     {
         Size minimum = MinimumLeaf;
         return direction is PartitionDirection.Left or PartitionDirection.Right
-            ? bounds.Width >= 2 * minimum.Width + Gutter
-            : bounds.Height >= 2 * minimum.Height + Gutter;
+            ? bounds.Width >= 2 * minimum.Width + Gutter && bounds.Height >= minimum.Height
+            : bounds.Height >= 2 * minimum.Height + Gutter && bounds.Width >= minimum.Width;
     }
 
     public void Arrange(DesktopPartition root, Action<DesktopPartition, Rectangle> placePane,

@@ -53,13 +53,20 @@ internal sealed class SessionStore : IDisposable
     {
         var partitions = ReadOptional<DisplayPartitions>("workspaces.json") ?? new();
         if (partitions.Layouts is null)
-            return partitions;
+            return partitions with { MainPane = null };
 
         var layouts = new Dictionary<string, DesktopPartition>(StringComparer.OrdinalIgnoreCase);
+        var assignedIds = new HashSet<Guid>();
         foreach (var (display, root) in partitions.Layouts)
-            if (!string.IsNullOrWhiteSpace(display) && ValidPartition(root, []))
-                layouts.TryAdd(display, root);
-        partitions = partitions with { Layouts = layouts };
+        {
+            var ids = new HashSet<Guid>();
+            if (!string.IsNullOrWhiteSpace(display) && ValidPartition(root, ids) && !assignedIds.Overlaps(ids)
+                && layouts.TryAdd(display, root))
+                assignedIds.UnionWith(ids);
+        }
+        Guid? main = layouts.Values.SelectMany(root => root.Leaves()).Any(pane => pane.Id == partitions.MainPane)
+            ? partitions.MainPane : null;
+        partitions = partitions with { Layouts = layouts, MainPane = main };
         return partitions.LegacyGroupPanes is null ? ImportLegacyPartitions(partitions, layouts) : partitions;
     }
 
