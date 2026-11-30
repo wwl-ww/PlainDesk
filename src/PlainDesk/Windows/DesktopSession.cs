@@ -163,7 +163,10 @@ internal sealed class DesktopSession : ApplicationContext
         }
         if (enabled != partitions.Enabled && !FlushAllDrafts())
             return false;
-        Guid? mainPane = ChooseMainPane(layouts, DisplayTarget.List());
+        DisplayTarget[] displays = DisplayTarget.List();
+        if (enabled)
+            AddMissingLayouts(layouts, displays);
+        Guid? mainPane = ChooseMainPane(layouts, displays);
         if (!TrySavePartitions(partitions with { Enabled = enabled, Layouts = layouts, MainPane = mainPane }))
             return false;
         if (enabled)
@@ -205,16 +208,8 @@ internal sealed class DesktopSession : ApplicationContext
                 workspace.IsHandleCreated && WindowsDesktop.GetParent(workspace.Handle) == host))
             return;
 
-        DisplayTarget? main = DisplayTarget.Select(displays, preferences.DisplayId);
         var layouts = new Dictionary<string, DesktopPartition>(partitions.Layouts ?? [], StringComparer.OrdinalIgnoreCase);
-        bool added = false;
-        foreach (DisplayTarget display in displays)
-        {
-            if (layouts.ContainsKey(display.Id))
-                continue;
-            layouts.Add(display.Id, DesktopPartition.Create(display == main ? "备忘" : null));
-            added = true;
-        }
+        bool added = AddMissingLayouts(layouts, displays);
         Guid? mainPane = ChooseMainPane(layouts, displays);
         if ((added || partitions.MainPane != mainPane) && !TrySavePartitions(partitions with { Layouts = layouts, MainPane = mainPane }))
             return;
@@ -232,6 +227,20 @@ internal sealed class DesktopSession : ApplicationContext
             }
             workspace.UpdateScreen(host, display.Screen, preferences, notes);
         }
+    }
+
+    private bool AddMissingLayouts(Dictionary<string, DesktopPartition> layouts, DisplayTarget[] displays)
+    {
+        DisplayTarget? main = DisplayTarget.Select(displays, preferences.DisplayId);
+        bool added = false;
+        foreach (DisplayTarget display in displays)
+        {
+            if (layouts.ContainsKey(display.Id))
+                continue;
+            layouts.Add(display.Id, DesktopPartition.Create(display == main ? "备忘" : null));
+            added = true;
+        }
+        return added;
     }
 
     private Guid? ChooseMainPane(Dictionary<string, DesktopPartition> layouts, DisplayTarget[] displays)
