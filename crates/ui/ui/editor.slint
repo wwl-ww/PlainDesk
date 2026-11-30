@@ -230,6 +230,16 @@ export component BranchEditor inherits Rectangle {
                 root.cancel();
                 return accept;
             }
+            if (close-button.has-focus && (event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift))) {
+                if (create-button.enabled) { create-button.focus(); }
+                else { cancel-button.focus(); }
+                return accept;
+            }
+            if ((create-button.has-focus || (!create-button.enabled && cancel-button.has-focus))
+                && event.text == Key.Tab && !event.modifiers.shift) {
+                close-button.focus();
+                return accept;
+            }
             return reject;
         }
         VerticalLayout {
@@ -246,7 +256,7 @@ export component BranchEditor inherits Rectangle {
                         horizontal-stretch: 1;
                         height: 30px;
                     }
-                    ClassicSettingsButton {
+                    close-button := ClassicSettingsButton {
                         width: 42px;
                         height: 30px;
                         icon: "cancel";
@@ -291,8 +301,8 @@ export component BranchEditor inherits Rectangle {
                     height: 35px;
                     alignment: end;
                     spacing: 6px;
-                    ClassicSettingsButton { width: 76px; height: 35px; text: "取消"; icon: "cancel"; clicked => { root.cancel(); } }
-                    ClassicSettingsButton {
+                    cancel-button := ClassicSettingsButton { width: 76px; height: 35px; text: "取消"; icon: "cancel"; clicked => { root.cancel(); } }
+                    create-button := ClassicSettingsButton {
                         width: 84px;
                         height: 35px;
                         text: "创建";

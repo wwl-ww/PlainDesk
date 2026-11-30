@@ -207,17 +207,7 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
         .unwrap_or(false)
     });
     let surface = id.to_owned();
-    window.on_layout_renamed(move |id, name| {
-        with_session(|session| {
-            session.update_partition(&surface, &id, |pane| {
-                pane.name = string_id(name.trim());
-                Ok(())
-            })
-        })
-        .unwrap_or(false)
-    });
-    let surface = id.to_owned();
-    window.on_layout_updated(move |id, kind, source, image, picture| {
+    window.on_layout_updated(move |id, name, kind, source, image, picture| {
         with_session(|session| {
             let Some(kind) = settings::parse_kind(&kind) else {
                 return false;
@@ -231,28 +221,38 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
                 return false;
             };
             let image_path = string_id(image.trim());
+            let Some(original) = session.app.workspace().partition(&id) else {
+                session.say("找不到该分区。", true);
+                return false;
+            };
+            let image_changed = original.kind != kind || original.image_path != image_path;
             if let Some(path) = image_path.as_ref().filter(|_| kind == PartitionKind::Image)
+                && image_changed
                 && let Err(error) = session.projection.preview_image(path)
             {
                 session.say(format!("无法读取图片：{error}"), true);
                 return false;
             }
-            session.update_partition(&surface, &id, |pane| {
-                pane.kind = kind;
-                pane.source = settings::parse_source(&source).unwrap_or_default();
-                pane.image_path = image_path;
-                pane.image_presentation = ImagePresentation {
-                    fit: if picture.cover {
-                        ImageFit::Cover
-                    } else {
-                        ImageFit::Contain
+            session.dispatch(
+                &surface,
+                Command::EditLayout(LayoutEdit::SetPartition {
+                    partition_id: id.to_string(),
+                    name: string_id(name.trim()),
+                    kind,
+                    source: settings::parse_source(&source).unwrap_or_default(),
+                    image_path,
+                    image_presentation: ImagePresentation {
+                        fit: if picture.cover {
+                            ImageFit::Cover
+                        } else {
+                            ImageFit::Contain
+                        },
+                        zoom_percent,
+                        crop_x,
+                        crop_y,
                     },
-                    zoom_percent,
-                    crop_x,
-                    crop_y,
-                };
-                Ok(())
-            })
+                }),
+            )
         })
         .unwrap_or(false)
     });

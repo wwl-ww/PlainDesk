@@ -29,6 +29,7 @@ export component ClassicLineField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> label;
     in property <string> placeholder;
+    in property <string> error-message;
     in property <length> inset: 12px;
     in property <color> fill: DeskTheme.surface;
     callback accepted();
@@ -40,7 +41,7 @@ export component ClassicLineField inherits Rectangle {
     horizontal-stretch: 1;
     border-width: 1px;
     border-radius: 10px;
-    border-color: input.has-focus ? FormTheme.accent : DeskTheme.divider;
+    border-color: input.has-focus ? FormTheme.accent : root.error-message != "" ? FormTheme.danger : DeskTheme.divider;
     background: fill;
     clip: true;
     forward-focus: input;
@@ -70,6 +71,7 @@ export component ClassicLineField inherits Rectangle {
         single-line: true;
         vertical-alignment: center;
         accessible-label: root.label;
+        accessible-description: root.error-message;
         accessible-placeholder-text: root.placeholder;
         accepted => { root.accepted(); }
         edited => { root.edited(); }
@@ -141,6 +143,7 @@ export component ClassicSettingsButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <color> tint: DeskTheme.text;
     in property <color> base: DeskTheme.background;
+    out property <bool> has-focus: keyboard.has-focus;
     callback clicked();
 
     min-height: 34px;

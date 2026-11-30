@@ -20,14 +20,14 @@ cargo run --locked -p plaindesk
 cargo run --locked -p plaindesk -- --windowed --no-import --data-dir "$env:TEMP\PlainDesk-preview"
 ```
 
-已有签名安装包和便携包可以在发布页下载，页面会标明各版本的文件。 [PlainDesk Releases](https://github.com/wwl-ww/PlainDesk/releases)
+Windows x64 和 ARM64 的安装包与便携包可在发布页下载。 [PlainDesk Releases](https://github.com/wwl-ww/PlainDesk/releases)
 
 ## 使用桌面
 
 - 点击条目执行默认动作。备忘复制完整正文，链接打开浏览器，软件或路径条目交给 Windows 打开，待办切换完成状态，脚本先展示正文供确认。
 - 点击编辑按钮修改条目、调整顺序或加入收藏。收藏和已启用的本地文字扩展可在参考区查看。 [文字扩展格式](docs/extensions.md)
 - 用搜索框或 `Ctrl+F` 按标题、正文和类型查找条目。
-- 在「设置」中打开分屏桌面。普通分区存放独立条目，视图分区收集指定类型或收藏，空白分区与邻区之间留白。图片分区可通过「浏览…」选取本地图片。普通分区可以新建并切换分支。
+- 在「设置」中打开分屏桌面。普通分区存放独立条目并支持分支，视图分区收集指定类型或收藏。空白分区和图片分区都没有分界线。图片可从本地选取，支持透明 PNG、缩放裁切和按图片比例调整分区。
 - 在「设置」中调整列表字号和换行。显示器连接变化时，应用会按已保存的显示器布局更新桌面。
 
 ## 迁移和备份
@@ -56,3 +56,5 @@ cargo build --locked --release -p plaindesk
 | `installer` | Inno Setup 安装脚本 |
 
 模块接口和 Explorer 集成测试见 [重构.md](重构.md)。
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev/)

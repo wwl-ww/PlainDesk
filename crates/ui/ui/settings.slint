@@ -252,10 +252,9 @@ export component LayoutSettings inherits Rectangle {
     in property <length> viewport-height;
     callback close();
     callback toggle(bool) -> bool;
-    callback rename(string, string) -> bool;
     callback split(string, string, string) -> bool;
     callback remove(string) -> bool;
-    callback update(string, string, string, string, PicturePlacement) -> bool;
+    callback update(string, string, string, string, string, PicturePlacement) -> bool;
     callback select-image() -> string;
     callback preview-image(string) -> image;
     callback fit-image(string) -> bool;
@@ -277,6 +276,8 @@ export component LayoutSettings inherits Rectangle {
     private property <PicturePlacement> original-picture;
     private property <image> draft-image;
     private property <string> preview-path;
+    private property <image> empty-image;
+    private property <string> image-error;
     private property <bool> draft-cover;
     private property <int> draft-zoom: 100;
     private property <int> draft-crop-x;
@@ -322,14 +323,16 @@ export component LayoutSettings inherits Rectangle {
         root.selected-index = index;
         root.selected-kind = LayoutChoices.kind-index(pane.kind);
         root.original-kind = root.selected-kind;
-        root.original-name = pane.title;
-        root.draft-name = pane.title;
+        root.original-name = pane.name;
+        root.draft-name = pane.name;
         root.draft-source = LayoutChoices.source-index(pane.source);
         root.original-source = root.draft-source;
         root.draft-image-path = pane.image-path;
         root.original-image-path = pane.image-path;
         root.draft-image = pane.image;
         root.preview-path = pane.image-path;
+        root.image-error = pane.kind == "image" && pane.image-path != "" && pane.image.width <= 0
+            ? "无法读取此图片，请检查路径或重新选择。" : "";
         root.original-picture = pane.picture;
         root.draft-cover = pane.picture.cover;
         root.draft-zoom = max(pane.picture.zoom, pane.picture.cover ? 100 : 25);
@@ -338,34 +341,27 @@ export component LayoutSettings inherits Rectangle {
         root.confirm-remove = false;
     }
 
-    function load-preview() {
-        if (root.draft-image-path != "") {
-            root.draft-image = root.preview-image(root.draft-image-path);
-            root.preview-path = root.draft-image-path;
-        }
+    function load-preview() -> bool {
+        root.preview-path = root.draft-image-path;
+        root.draft-image = root.preview-path == "" ? root.empty-image : root.preview-image(root.preview-path);
+        let valid = root.preview-path == "" || root.have-image;
+        root.image-error = valid ? "" : "无法读取此图片，请检查路径或重新选择。";
+        return valid;
     }
 
     function save-pane() -> bool {
         if (!root.pending-edits) { return true; }
-        if (root.appearance-changed) {
-            let picture = { cover: root.draft-cover, zoom: root.draft-zoom,
-                crop-x: root.draft-crop-x, crop-y: root.draft-crop-y };
-            if (!root.update(root.selected-id, LayoutChoices.kind-keys[root.selected-kind],
-                LayoutChoices.source-keys[root.draft-source], root.draft-image-path, picture)) {
-                return false;
-            }
-            root.original-kind = root.selected-kind;
-            root.original-source = root.draft-source;
-            root.original-image-path = root.draft-image-path;
-            root.original-picture = picture;
-            if (root.selected-kind == 3 && root.draft-image-path != "" && !root.have-image) {
-                root.load-preview();
-            }
+        if (root.selected-kind == 3 && (root.selected-kind != root.original-kind
+            || root.draft-image-path != root.original-image-path) && !root.have-image && !root.load-preview()) {
+            return false;
         }
-        if (root.draft-name != root.original-name) {
-            if (!root.rename(root.selected-id, root.draft-name)) { return false; }
-            root.original-name = root.draft-name;
+        let picture = { cover: root.draft-cover, zoom: root.draft-zoom,
+            crop-x: root.draft-crop-x, crop-y: root.draft-crop-y };
+        if (!root.update(root.selected-id, root.draft-name, LayoutChoices.kind-keys[root.selected-kind],
+            LayoutChoices.source-keys[root.draft-source], root.draft-image-path, picture)) {
+            return false;
         }
+        root.select-pane(root.selected-index);
         return true;
     }
 
@@ -381,6 +377,14 @@ export component LayoutSettings inherits Rectangle {
             if (event.text == Key.Escape) {
                 if (root.confirm-remove) { root.confirm-remove = false; }
                 else { root.close(); }
+                return accept;
+            }
+            if (close-button.has-focus && (event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift))) {
+                done-button.focus();
+                return accept;
+            }
+            if (done-button.has-focus && event.text == Key.Tab && !event.modifiers.shift) {
+                close-button.focus();
                 return accept;
             }
             return reject;
@@ -399,7 +403,7 @@ export component LayoutSettings inherits Rectangle {
                     font-weight: 700;
                     horizontal-stretch: 1;
                 }
-                ClassicButton {
+                close-button := ClassicButton {
                     width: 38px;
                     height: 38px;
                     radius: 8px;
@@ -486,7 +490,7 @@ export component LayoutSettings inherits Rectangle {
                                 padding: 14px;
                                 spacing: 10px;
                                 SettingsLabel {
-                                    text: root.selected-id == "" ? "分区" : root.original-name;
+                                    text: root.selected-id == "" ? "分区" : root.selected-geometry.title;
                                     height: 24px;
                                     font-size: 17px;
                                     font-weight: 650;
@@ -552,6 +556,7 @@ export component LayoutSettings inherits Rectangle {
                                             border-radius: 6px;
                                             fill: DeskTheme.accent-ink;
                                             label: "分区名称";
+                                            placeholder: root.selected-geometry.title;
                                             text <=> root.draft-name;
                                             accepted => { root.save-pane(); }
                                         }
@@ -583,8 +588,10 @@ export component LayoutSettings inherits Rectangle {
                                             fill: DeskTheme.accent-ink;
                                             label: "分区图片路径";
                                             placeholder: "选择图片";
+                                            error-message: root.image-error;
                                             text <=> root.draft-image-path;
                                             accepted => { root.load-preview(); }
+                                            edited => { root.image-error = ""; }
                                         }
                                         DeskButton {
                                             text: "浏览…";
@@ -599,6 +606,12 @@ export component LayoutSettings inherits Rectangle {
                                             }
                                         }
                                     }
+                                    if root.selected-kind == 3 && root.image-error != "": SettingsLabel {
+                                        height: 24px;
+                                        text: root.image-error;
+                                        color: DeskTheme.danger;
+                                        accessible-live-region: polite;
+                                    }
                                     if root.selected-kind == 3 && root.have-image: VerticalLayout {
                                         spacing: 9px;
                                         Rectangle {
@@ -608,7 +621,7 @@ export component LayoutSettings inherits Rectangle {
                                             clip: true;
                                             image-preview := PictureFrame {
                                                 property <float> safe-aspect: clamp(root.pane-aspect, 0.05, 20);
-                                                width: min(parent.width - 12px, (parent.height - 12px) * self.safe-aspect);
+                                                width: max(0px, min(parent.width - 12px, (parent.height - 12px) * self.safe-aspect));
                                                 height: self.width / self.safe-aspect;
                                                 x: (parent.width - self.width) / 2;
                                                 y: (parent.height - self.height) / 2;
@@ -652,9 +665,9 @@ export component LayoutSettings inherits Rectangle {
                                                 horizontal-alignment: right;
                                             }
                                         }
-                                        if root.draft-cover || root.draft-zoom > 100: SettingsLabel {
+                                        if image-preview.can-pan: SettingsLabel {
                                             height: 20px;
-                                            text: "拖动预览可调整裁切位置";
+                                            text: "拖动预览或用方向键调整裁切";
                                             color: DeskTheme.subtle;
                                             font-size: 12px;
                                         }
@@ -767,7 +780,7 @@ export component LayoutSettings inherits Rectangle {
                     horizontal-stretch: 1;
                     accessible-live-region: polite;
                 }
-                DeskButton {
+                done-button := DeskButton {
                     width: 82px;
                     text: "完成";
                     primary: true;

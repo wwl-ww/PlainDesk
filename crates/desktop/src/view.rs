@@ -173,17 +173,22 @@ impl Projection {
         }
     }
     pub fn preview_image(&mut self, path: &str) -> Result<Image, String> {
-        if let Some(image) = self
-            .images
-            .get(path)
-            .filter(|image| image.size().width != 0)
-            && Path::new(path).is_file()
-        {
-            return Ok(image.clone());
-        }
         let image = Image::load_from_path(Path::new(path)).map_err(|error| error.to_string())?;
-        self.images.insert(path.to_owned(), image.clone());
+        if let Some(cached) = self.images.get_mut(path) {
+            *cached = image.clone();
+        }
         Ok(image)
+    }
+
+    pub fn retain_partition_images(&mut self, workspace: &Workspace) {
+        let paths: HashSet<_> = workspace
+            .layouts
+            .values()
+            .flat_map(Partition::leaves)
+            .filter(|partition| partition.kind == PartitionKind::Image)
+            .filter_map(|partition| partition.image_path.as_deref())
+            .collect();
+        self.images.retain(|path, _| paths.contains(path.as_str()));
     }
 
     pub fn partition_image(&mut self, partition: &Partition) -> Image {
@@ -206,6 +211,7 @@ impl Projection {
                 rows.push(LayoutPaneView {
                     id: pane.id.as_str().into(),
                     title: pane.caption().into(),
+                    name: pane.name.as_deref().unwrap_or_default().into(),
                     kind: crate::settings::kind_name(pane.kind).into(),
                     source: crate::settings::source_name(pane.source).into(),
                     image_path: pane.image_path.as_deref().unwrap_or_default().into(),

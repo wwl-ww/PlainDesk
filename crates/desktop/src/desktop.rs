@@ -135,6 +135,8 @@ impl Session {
             self.ensure_layouts(&monitors)?;
             desktop_specs(self.app.workspace(), &monitors)
         };
+        self.projection
+            .retain_partition_images(self.app.workspace());
         self.surfaces.retain(|id, surface| {
             specs.iter().any(|spec| spec.id == *id)
                 && surface.host.as_ref().map_or_else(
@@ -196,6 +198,12 @@ impl Session {
         surface
             .window
             .set_partition_dividers(view::model(view::dividers(&partitions)));
+        surface.window.set_first_searchable_pane(
+            partitions
+                .iter()
+                .position(|pane| matches!(pane.kind.as_str(), "notes" | "view"))
+                .map_or(-1, |index| index as i32),
+        );
         surface.window.set_partitions(view::model(partitions));
         let workspace = self.app.workspace();
         let candidate = match &surface.spec.source {
@@ -208,7 +216,7 @@ impl Session {
         };
         surface
             .window
-            .set_has_settings(candidate.is_some() && workspace.partitions_enabled);
+            .set_has_settings(surface.spec.primary || candidate.is_some());
         surface
             .window
             .set_layout_enabled(workspace.partitions_enabled);
@@ -419,33 +427,6 @@ impl Session {
                 }
             });
         });
-    }
-
-    fn update_partition(
-        &mut self,
-        surface: &str,
-        id: &str,
-        edit: impl FnOnce(&mut plaindesk_core::Partition) -> Result<(), &'static str>,
-    ) -> bool {
-        let Some(mut pane) = self.app.workspace().partition(id).cloned() else {
-            self.say("找不到该分区。", true);
-            return false;
-        };
-        if let Err(error) = edit(&mut pane) {
-            self.say(error, true);
-            return false;
-        }
-        self.dispatch(
-            surface,
-            Command::EditLayout(LayoutEdit::SetPartition {
-                partition_id: pane.id,
-                name: pane.name,
-                kind: pane.kind,
-                source: pane.source,
-                image_path: pane.image_path,
-                image_presentation: pane.image_presentation,
-            }),
-        )
     }
 
     fn fit_partition_to_image(

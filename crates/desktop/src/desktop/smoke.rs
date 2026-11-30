@@ -1,5 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
+use plaindesk_ui::PicturePlacement;
 use slint::winit_030::{SlintEvent, winit};
 use slint::{ComponentHandle, Model};
 use winit::platform::windows::EventLoopBuilderExtWindows;
@@ -20,6 +21,7 @@ fn slint_branch_edit_persists_through_clean_exit() {
         .unwrap();
 
     let data = tempfile::tempdir().unwrap();
+    let data_path = data.path().to_owned();
     let store = WorkspaceStore::new(data.path().into(), None);
     let loaded = store.load().unwrap();
     let partition = loaded.workspace.main_partition_id.clone();
@@ -72,6 +74,41 @@ fn slint_branch_edit_persists_through_clean_exit() {
                 );
             }
             assert!(window.invoke_layout_enabled_changed(true));
+            assert!(window.invoke_layout_split(
+                partition.as_str().into(),
+                "right".into(),
+                "image".into()
+            ));
+            let image = window.get_layout_panes().row_data(1).unwrap();
+            let picture = PicturePlacement {
+                cover: true,
+                zoom: 125,
+                crop_x: 25,
+                crop_y: 0,
+            };
+            assert!(
+                !window.invoke_layout_updated(
+                    image.id.clone(),
+                    "不可保存".into(),
+                    "image".into(),
+                    "memo".into(),
+                    data_path
+                        .join("missing.png")
+                        .to_string_lossy()
+                        .as_ref()
+                        .into(),
+                    picture.clone(),
+                )
+            );
+            assert_eq!(window.get_layout_panes().row_data(1).unwrap().name, "");
+            assert!(window.invoke_layout_updated(
+                image.id.clone(),
+                "预览图".into(),
+                "image".into(),
+                "memo".into(),
+                SharedString::default(),
+                picture,
+            ));
             assert!(window.invoke_create_branch(partition.as_str().into(), "发布".into()));
             let pane = window.get_partitions().row_data(0).unwrap();
             let branch = pane.branches.row_data(pane.active_branch as usize).unwrap();
@@ -124,7 +161,7 @@ fn slint_branch_edit_persists_through_clean_exit() {
                 1
             );
             with_session(Session::exit);
-            (partition, branch.id, entry.id)
+            (partition, branch.id, entry.id, image.id)
         }));
         if result.is_err() {
             let _ = slint::quit_event_loop();
@@ -140,7 +177,7 @@ fn slint_branch_edit_persists_through_clean_exit() {
     });
     slint::run_event_loop_until_quit().unwrap();
     assert!(!*timeout.borrow(), "window never completed its exit save");
-    let (partition, branch, memo) = result
+    let (partition, branch, memo, image) = result
         .borrow_mut()
         .take()
         .unwrap()
@@ -152,6 +189,9 @@ fn slint_branch_edit_persists_through_clean_exit() {
         .unwrap();
     let pane = reopened.workspace.partition(&partition).unwrap();
     assert_eq!(pane.active_branch_id.as_deref(), Some(branch.as_str()));
+    let picture_pane = reopened.workspace.partition(&image).unwrap();
+    assert_eq!(picture_pane.name.as_deref(), Some("预览图"));
+    assert_eq!(picture_pane.image_presentation.zoom_percent, 125);
     let entry = reopened.workspace.memo(&memo).unwrap();
     assert_eq!(entry.text, "第一行\nSecond line");
     assert!(entry.completed);

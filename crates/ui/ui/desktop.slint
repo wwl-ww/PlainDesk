@@ -115,6 +115,7 @@ export component DesktopWindow inherits Window {
     in property <bool> layout-enabled;
     in property <[LayoutPaneView]> layout-panes;
     in property <[PartitionDivider]> partition-dividers;
+    in property <int> first-searchable-pane: -1;
     in property <int> layout-preview-width;
     in property <int> layout-preview-height;
     in property <string> layout-preview-label: "分区预览";
@@ -141,10 +142,9 @@ export component DesktopWindow inherits Window {
     callback entry-emphasis-toggled(string) -> bool;
     callback script-confirmed(string, string);
     callback layout-enabled-changed(bool) -> bool;
-    callback layout-renamed(string, string) -> bool;
     callback layout-split(string, string, string) -> bool;
     callback layout-removed(string) -> bool;
-    callback layout-updated(string, string, string, string, PicturePlacement) -> bool;
+    callback layout-updated(string, string, string, string, string, PicturePlacement) -> bool;
     callback select-partition-image() -> string;
     callback preview-partition-image(string) -> image;
     callback fit-partition-image(string, float, float) -> bool;
@@ -161,7 +161,8 @@ export component DesktopWindow inherits Window {
     private property <int> search-pane-index: -1;
     private property <length> search-header-height: root.pane-header-height(root.search-pane);
     private property <PartitionView> active-pane: root.partitions[root.active-pane-index];
-    private property <PartitionView> search-pane: root.partitions[root.search-pane-index];
+    private property <PartitionView> search-pane: root.search-pane-index >= 0 && root.search-pane-index < root.partitions.length
+        ? root.partitions[root.search-pane-index] : {};
     private property <length> desktop-margin: clamp(floor(root.width / 24px) * 1px, 20px, 44px);
     private property <length> pane-gutter: 12.5px;
     private property <bool> pane-view: root.editor-mode == "entry" || root.editor-mode == "reader" || root.editor-mode == "script";
@@ -174,9 +175,10 @@ export component DesktopWindow inherits Window {
     );
 
     public function focus-search() {
-        if (root.editor-mode == "" && root.partitions.length > 0) {
-            if (root.search-pane-index < 0) {
-                root.search-pane-index = min(root.active-pane-index, root.partitions.length - 1);
+        if (root.editor-mode == "" && root.first-searchable-pane >= 0) {
+            if (root.search-pane.kind != "notes" && root.search-pane.kind != "view") {
+                root.search-pane-index = root.active-pane.kind == "notes" || root.active-pane.kind == "view"
+                    ? root.active-pane-index : root.first-searchable-pane;
             }
             search.focus();
             search.select-all();
@@ -227,6 +229,7 @@ export component DesktopWindow inherits Window {
     }
 
     function close-editor() {
+        let was-settings = root.editor-mode == "layout";
         root.editor-mode = "";
         root.editor-partition-id = "";
         root.editor-entry-id = "";
@@ -235,7 +238,9 @@ export component DesktopWindow inherits Window {
         root.original-entry = {};
         branch-form.name = "";
         entry-reader.body = "";
-        if (root.search-pane-index >= 0) { search.focus(); }
+        if (was-settings && root.has-settings) { settings-button.focus(); }
+        else if (root.search-pane-index >= 0) { search.focus(); }
+        else { desktop-keys.focus(); }
     }
 
     function clear-search() {
@@ -445,7 +450,8 @@ export component DesktopWindow inherits Window {
                 edit-entry(entry) => { root.edit-entry("", entry); }
             }
 
-            if root.has-settings && root.editor-mode == "": ClassicButton {
+            settings-button := ClassicButton {
+                visible: root.has-settings && root.editor-mode == "";
                 x: max(0px, parent.width - 46px);
                 y: root.desktop-margin + 5px;
                 width: 38px;
@@ -459,7 +465,8 @@ export component DesktopWindow inherits Window {
         }
 
         search-frame := Rectangle {
-            visible: root.search-pane-index >= 0 && !root.pane-view && !root.modal-view;
+            visible: (root.search-pane.kind == "notes" || root.search-pane.kind == "view")
+                && !root.pane-view && !root.modal-view;
             x: workspace.x + root.pane-left(root.search-pane) + root.pane-width(root.search-pane) - self.width;
             y: workspace.y + root.pane-top(root.search-pane) + root.search-header-height + 14px;
             width: min(520px, root.pane-width(root.search-pane));
@@ -615,7 +622,7 @@ export component DesktopWindow inherits Window {
         branch-form := BranchEditor {
             visible: root.editor-mode == "branch";
             width: min(360px, max(0px, root.width - 32px));
-            height: min(156px, max(0px, root.height - 32px));
+            height: min(178px, max(0px, root.height - 32px));
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             error-message: root.status-error ? root.status : "";
@@ -645,10 +652,9 @@ export component DesktopWindow inherits Window {
             status-error: root.status-error;
             close => { root.close-editor(); }
             toggle(enabled) => { root.layout-enabled-changed(enabled) }
-            rename(id, name) => { root.layout-renamed(id, name) }
             split(id, direction, kind) => { root.layout-split(id, direction, kind) }
             remove(id) => { root.layout-removed(id) }
-            update(id, kind, source, path, picture) => { root.layout-updated(id, kind, source, path, picture) }
+            update(id, name, kind, source, path, picture) => { root.layout-updated(id, name, kind, source, path, picture) }
             select-image => { root.select-partition-image() }
             preview-image(path) => { root.preview-partition-image(path) }
             fit-image(id) => {

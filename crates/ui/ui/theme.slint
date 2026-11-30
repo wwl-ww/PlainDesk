@@ -79,6 +79,7 @@ export component ClassicButton inherits Rectangle {
     in property <color> tint: DeskTheme.subtle;
     in property <length> radius: 12px;
     in property <length> icon-size: 16px;
+    out property <bool> has-focus: keyboard.has-focus;
     callback clicked();
     forward-focus: keyboard;
 
@@ -163,6 +164,7 @@ export component DeskButton inherits Rectangle {
     in property <bool> primary;
     in property <bool> destructive;
     in property <bool> quiet;
+    out property <bool> has-focus: keyboard.has-focus;
     callback clicked();
     forward-focus: keyboard;
 
