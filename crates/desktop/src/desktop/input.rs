@@ -228,6 +228,30 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
         .unwrap_or(false)
     });
     let surface = id.to_owned();
+    window.on_select_partition_image(move || {
+        let owner =
+            with_session(|session| session.surfaces.get(&surface).and_then(|s| s.native)).flatten();
+        let result = owner
+            .ok_or_else(|| std::io::Error::other("窗口尚未就绪"))
+            .and_then(plaindesk_windows::pick_partition_image)
+            .and_then(|path| {
+                path.map(|path| {
+                    path.into_os_string()
+                        .into_string()
+                        .map_err(|_| std::io::Error::other("图片路径无法用 Unicode 表示"))
+                })
+                .transpose()
+            });
+        match result {
+            Ok(Some(path)) => path.into(),
+            Ok(None) => Default::default(),
+            Err(error) => {
+                with_session(|session| session.say(format!("无法打开图片：{error}"), true));
+                Default::default()
+            }
+        }
+    });
+    let surface = id.to_owned();
     window.on_layout_split(move |id, direction, kind| {
         with_session(|session| {
             let direction = match direction.as_str() {

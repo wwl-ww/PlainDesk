@@ -1,11 +1,11 @@
 import { ListView, TextEdit } from "std-widgets.slint";
 import { BranchEditor, EntryEditor, EntryReader } from "editor.slint";
-import { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionView } from "models.slint";
+import { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView } from "models.slint";
 import { PartitionPane, PromptCaption } from "partition.slint";
 import { LayoutSettings } from "settings.slint";
 import { ClassicButton, DeskTheme } from "theme.slint";
 
-export { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionView }
+export { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView }
 
 component References inherits Rectangle {
     in property <[ExtensionView]> extensions;
@@ -113,6 +113,10 @@ export component DesktopWindow inherits Window {
     in property <bool> has-settings;
     in property <bool> layout-enabled;
     in property <[LayoutPaneView]> layout-panes;
+    in property <[PartitionDivider]> partition-dividers;
+    in property <int> layout-preview-width;
+    in property <int> layout-preview-height;
+    in property <string> layout-preview-label: "分区预览";
     in property <int> entry-text-size: 115;
     in property <bool> entry-wrap: true;
     in-out property <string> mono-font <=> DeskTheme.mono-font;
@@ -140,6 +144,7 @@ export component DesktopWindow inherits Window {
     callback layout-split(string, string, string) -> bool;
     callback layout-removed(string) -> bool;
     callback layout-updated(string, string, string, string) -> bool;
+    callback select-partition-image() -> string;
     callback text-preferences-changed(int, bool) -> bool;
     callback reference-placement-changed(string) -> bool;
     callback list-width-changed(int) -> bool;
@@ -409,21 +414,12 @@ export component DesktopWindow inherits Window {
                 }
                 if root.layout-enabled: Rectangle {
                     z: -1;
-                    for partition in root.partitions: Rectangle {
-                        if partition.left > 0.001: Rectangle {
-                            x: round(workspace.width * partition.left / 1px) * 1px;
-                            y: workspace.height * partition.top;
-                            width: 1px;
-                            height: workspace.height * partition.height;
-                            background: DeskTheme.divider;
-                        }
-                        if partition.top > 0.001: Rectangle {
-                            x: workspace.width * partition.left;
-                            y: round(workspace.height * partition.top / 1px) * 1px;
-                            width: workspace.width * partition.width;
-                            height: 1px;
-                            background: DeskTheme.divider;
-                        }
+                    for divider in root.partition-dividers: Rectangle {
+                        x: round(workspace.width * divider.left / 1px) * 1px;
+                        y: round(workspace.height * divider.top / 1px) * 1px;
+                        width: divider.vertical ? 1px : workspace.width * divider.length;
+                        height: divider.vertical ? workspace.height * divider.length : 1px;
+                        background: DeskTheme.divider;
                     }
                 }
             }
@@ -630,6 +626,9 @@ export component DesktopWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             panes: root.layout-panes;
+            display-role: root.layout-preview-label;
+            display-width: root.layout-preview-width;
+            display-height: root.layout-preview-height;
             layout-enabled: root.layout-enabled;
             entry-text-size: root.entry-text-size;
             entry-wrap: root.entry-wrap;
@@ -643,6 +642,7 @@ export component DesktopWindow inherits Window {
             split(id, direction, kind) => { root.layout-split(id, direction, kind) }
             remove(id) => { root.layout-removed(id) }
             update(id, kind, source, path) => { root.layout-updated(id, kind, source, path) }
+            select-image => { root.select-partition-image() }
             text-preferences-changed(size, wrap) => { root.text-preferences-changed(size, wrap) }
             reference-placement-changed(placement) => { root.reference-placement-changed(placement) }
             list-width-changed(width) => { root.list-width-changed(width) }

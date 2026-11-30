@@ -197,6 +197,9 @@ impl Session {
         let partitions =
             self.projection
                 .render(self.app.workspace(), &surface.spec.source, &surface.query);
+        surface
+            .window
+            .set_partition_dividers(view::model(view::dividers(&partitions)));
         surface.window.set_partitions(view::model(partitions));
         let workspace = self.app.workspace();
         let candidate = match &surface.spec.source {
@@ -235,6 +238,18 @@ impl Session {
         surface
             .window
             .set_layout_panes(view::layout_panes(candidate));
+        if let Some(bounds) = surface.spec.bounds {
+            surface.window.set_layout_preview_width(bounds.width);
+            surface.window.set_layout_preview_height(bounds.height);
+            surface.window.set_layout_preview_label(
+                (if surface.spec.primary {
+                    "主屏"
+                } else {
+                    "副屏"
+                })
+                .into(),
+            );
+        }
         let reference_visible = surface.spec.extensions
             && !matches!(&surface.spec.source, Source::Layout(_))
             && (workspace.preferences.reference != ReferencePlacement::Hidden

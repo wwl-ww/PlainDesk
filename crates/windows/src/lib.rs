@@ -4,11 +4,13 @@ mod desktop;
 mod events;
 mod fonts;
 mod monitors;
+mod pictures;
 
 pub use desktop::{DesktopHost, focus, is_window_alive};
 pub use events::{SystemEvent, SystemEvents, start_events};
 pub use fonts::preferred_mono_font;
 pub use monitors::{Monitor, Rect, monitors};
+pub use pictures::pick_partition_image;
 
 use std::ffi::OsString;
 use std::io;
@@ -205,31 +207,39 @@ pub fn open_target(target: &str) -> io::Result<()> {
 }
 
 pub fn show_desktop() -> io::Result<()> {
-    use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-        CoUninitialize,
-    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
     use windows::Win32::UI::Shell::{IShellDispatch, Shell};
 
     if desktop::desktop_is_foreground() {
         return Ok(());
     }
 
-    struct Apartment;
-    impl Drop for Apartment {
-        fn drop(&mut self) {
-            // SAFETY: each guard represents one successful STA initialization on this thread.
-            unsafe { CoUninitialize() };
-        }
-    }
+    let _apartment = Apartment::initialize()?;
     // SAFETY: the shell object is created and used on the initialized apartment thread.
     unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED)
-            .ok()
-            .map_err(io::Error::other)?;
-        let _apartment = Apartment;
         let shell: IShellDispatch =
             CoCreateInstance(&Shell, None, CLSCTX_INPROC_SERVER).map_err(io::Error::other)?;
         shell.MinimizeAll().map_err(io::Error::other)
+    }
+}
+
+struct Apartment(std::marker::PhantomData<std::rc::Rc<()>>);
+
+impl Apartment {
+    fn initialize() -> io::Result<Self> {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+
+        // SAFETY: this initializes an STA on the current thread with no reserved argument.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+            .ok()
+            .map_err(io::Error::other)?;
+        Ok(Self(std::marker::PhantomData))
+    }
+}
+
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        // SAFETY: this thread performed one successful initialization for this guard.
+        unsafe { windows::Win32::System::Com::CoUninitialize() };
     }
 }

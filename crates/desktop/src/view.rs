@@ -5,7 +5,9 @@ use std::rc::Rc;
 use plaindesk_core::{
     FolderRow, Memo, MemoColor, MemoKind, Partition, PartitionKind, ScriptShell, Workspace,
 };
-use plaindesk_ui::{BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionView};
+use plaindesk_ui::{
+    BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView,
+};
 use slint::{Color, Image, ModelRc, SharedString, VecModel};
 
 pub fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
@@ -166,6 +168,59 @@ pub fn layout_panes(root: Option<&Partition>) -> ModelRc<LayoutPaneView> {
         });
     }
     model(rows)
+}
+
+pub fn dividers(panes: &[PartitionView]) -> Vec<PartitionDivider> {
+    let occupied: Vec<_> = panes.iter().filter(|pane| pane.kind != "blank").collect();
+    let mut dividers = Vec::new();
+    for (index, first) in occupied.iter().enumerate() {
+        let first_x = (first.left, first.left + first.width);
+        let first_y = (first.top, first.top + first.height);
+        for second in &occupied[index + 1..] {
+            let second_x = (second.left, second.left + second.width);
+            let second_y = (second.top, second.top + second.height);
+            if let Some(left) = shared_edge(first_x, second_x)
+                && let Some((top, length)) = intersection(first_y, second_y)
+            {
+                dividers.push(PartitionDivider {
+                    left,
+                    top,
+                    length,
+                    vertical: true,
+                });
+            }
+            if let Some(top) = shared_edge(first_y, second_y)
+                && let Some((left, length)) = intersection(first_x, second_x)
+            {
+                dividers.push(PartitionDivider {
+                    left,
+                    top,
+                    length,
+                    vertical: false,
+                });
+            }
+        }
+    }
+    dividers
+}
+
+// Split coordinates are expressed as fractions, so adjacent edges can differ by roundoff.
+const EDGE_TOLERANCE: f32 = 8.0 * f32::EPSILON;
+
+fn shared_edge(first: (f32, f32), second: (f32, f32)) -> Option<f32> {
+    if (first.1 - second.0).abs() <= EDGE_TOLERANCE {
+        Some(second.0)
+    } else if (second.1 - first.0).abs() <= EDGE_TOLERANCE {
+        Some(first.0)
+    } else {
+        None
+    }
+}
+
+fn intersection(first: (f32, f32), second: (f32, f32)) -> Option<(f32, f32)> {
+    let start = first.0.max(second.0);
+    let length = first.1.min(second.1) - start;
+    (length > EDGE_TOLERANCE).then_some((start, length))
 }
 
 fn layout_areas(partition: &Partition, area: Area, place: &mut impl FnMut(&Partition, Area)) {
@@ -348,5 +403,52 @@ fn memo_preview(memo: &Memo, query: &str) -> SharedString {
         format!("{heading}…").into()
     } else {
         heading.into()
+    }
+}
+
+#[cfg(test)]
+mod divider_tests {
+    use super::*;
+
+    fn pane(kind: &str, left: f32, top: f32, width: f32, height: f32) -> PartitionView {
+        PartitionView {
+            kind: kind.into(),
+            left,
+            top,
+            width,
+            height,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn blank_pane_does_not_leave_a_line_on_either_side() {
+        let blank = pane("blank", 0.25, 0.0, 0.5, 1.0);
+        let left = pane("notes", 0.0, 0.0, 0.25, 1.0);
+        let right = pane("image", 0.75, 0.0, 0.25, 1.0);
+        assert!(dividers(&[left, blank, right]).is_empty());
+    }
+
+    #[test]
+    fn divider_stops_at_the_edge_of_a_blank_neighbor() {
+        let left = pane("notes", 0.0, 0.0, 0.5, 1.0);
+        let top_right = pane("blank", 0.5, 0.0, 0.5, 0.5);
+        let bottom_right = pane("view", 0.5, 0.5, 0.5, 0.5);
+        let result = dividers(&[left, top_right, bottom_right]);
+        assert_eq!(result.len(), 1);
+        let line = &result[0];
+        assert!(line.vertical);
+        assert_eq!((line.left, line.top, line.length), (0.5, 0.5, 0.5));
+    }
+
+    #[test]
+    fn ordinary_horizontal_divider_is_preserved() {
+        let top = pane("image", 0.0, 0.0, 1.0, 0.5);
+        let bottom = pane("notes", 0.0, 0.5, 1.0, 0.5);
+        let result = dividers(&[top, bottom]);
+        assert_eq!(result.len(), 1);
+        let line = &result[0];
+        assert!(!line.vertical);
+        assert_eq!((line.left, line.top, line.length), (0.0, 0.5, 1.0));
     }
 }
