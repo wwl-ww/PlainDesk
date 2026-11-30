@@ -1,0 +1,75 @@
+import { DeskTheme } from "theme.slint";
+
+// The image can be larger than this viewport. All rendering is clipped here.
+export component PictureFrame inherits Rectangle {
+    in property <image> source;
+    in property <string> label;
+    in property <bool> cover;
+    in property <int> zoom: 100;
+    in property <bool> interactive;
+    in-out property <int> crop-x;
+    in-out property <int> crop-y;
+    out property <bool> can-pan: root.overflow-x > 0.5px || root.overflow-y > 0.5px;
+
+    private property <float> width-scale: root.width / (max(1, root.source.width) * 1px);
+    private property <float> height-scale: root.height / (max(1, root.source.height) * 1px);
+    private property <float> zoom-scale: (root.cover ? max(root.width-scale, root.height-scale)
+        : min(root.width-scale, root.height-scale)) * clamp(root.zoom, root.cover ? 100 : 25, 400) / 100;
+    private property <length> image-width: root.source.width * root.zoom-scale * 1px;
+    private property <length> image-height: root.source.height * root.zoom-scale * 1px;
+    private property <length> overflow-x: max(0px, root.image-width - root.width);
+    private property <length> overflow-y: max(0px, root.image-height - root.height);
+
+    clip: true;
+    border-width: keys.has-focus ? 1px : 0px;
+    border-color: DeskTheme.accent;
+    forward-focus: keys;
+
+    Image {
+        source: root.source;
+        image-fit: fill;
+        x: (root.width - root.image-width) / 2 - root.overflow-x * root.crop-x / 200;
+        y: (root.height - root.image-height) / 2 - root.overflow-y * root.crop-y / 200;
+        width: root.image-width;
+        height: root.image-height;
+        accessible-role: image;
+        accessible-label: root.label;
+    }
+
+    keys := FocusScope {
+        enabled: root.interactive && root.can-pan;
+        key-pressed(event) => {
+            if (root.overflow-x > 0.5px && (event.text == Key.LeftArrow || event.text == Key.RightArrow)) {
+                root.crop-x = clamp(root.crop-x + (event.text == Key.LeftArrow ? -10 : 10), -100, 100);
+                return accept;
+            }
+            if (root.overflow-y > 0.5px && (event.text == Key.UpArrow || event.text == Key.DownArrow)) {
+                root.crop-y = clamp(root.crop-y + (event.text == Key.UpArrow ? -10 : 10), -100, 100);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    TouchArea {
+        enabled: root.interactive && root.can-pan;
+        mouse-cursor: MouseCursor.move;
+        property <int> initial-x;
+        property <int> initial-y;
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                initial-x = root.crop-x;
+                initial-y = root.crop-y;
+                keys.focus();
+            }
+        }
+        moved => {
+            if (self.pressed && root.overflow-x > 0.5px) {
+                root.crop-x = round(clamp(initial-x - 200 * (self.mouse-x - self.pressed-x) / root.overflow-x, -100, 100));
+            }
+            if (self.pressed && root.overflow-y > 0.5px) {
+                root.crop-y = round(clamp(initial-y - 200 * (self.mouse-y - self.pressed-y) / root.overflow-y, -100, 100));
+            }
+        }
+    }
+}

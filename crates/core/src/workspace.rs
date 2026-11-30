@@ -1,0 +1,494 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoKind {
+    #[default]
+    Memo,
+    Script,
+    Link,
+    Software,
+    Todo,
+    Tip,
+    File,
+    Folder,
+}
+
+impl MemoKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Memo => "备忘",
+            Self::Script => "脚本",
+            Self::Link => "链接",
+            Self::Software => "软件",
+            Self::Todo => "待办",
+            Self::Tip => "贴士",
+            Self::File => "文件",
+            Self::Folder => "文件夹",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptShell {
+    #[default]
+    PowerShell,
+    Cmd,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoColor {
+    #[default]
+    Default,
+    Blue,
+    Purple,
+    Green,
+    Gold,
+    Red,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Memo {
+    pub id: String,
+    pub text: String,
+    pub kind: MemoKind,
+    pub title: Option<String>,
+    pub completed: bool,
+    pub shell: ScriptShell,
+    pub color: MemoColor,
+    pub emphasized: bool,
+    pub script_needs_review: bool,
+    pub group: Option<String>,
+    pub partition_id: Option<String>,
+    pub branch_id: Option<String>,
+}
+
+impl Memo {
+    pub fn new(text: String) -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            text,
+            kind: MemoKind::Memo,
+            title: None,
+            completed: false,
+            shell: ScriptShell::PowerShell,
+            color: MemoColor::Default,
+            emphasized: false,
+            script_needs_review: false,
+            group: None,
+            partition_id: None,
+            branch_id: None,
+        }
+    }
+
+    pub fn preview(&self) -> &str {
+        let source = self
+            .title
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(if self.kind == MemoKind::Folder {
+                self.kind.label()
+            } else {
+                &self.text
+            });
+        source
+            .split(['\r', '\n'])
+            .find(|line| !line.trim().is_empty())
+            .map(str::trim)
+            .unwrap_or("（无内容）")
+    }
+
+    pub fn folder_member_ids(&self) -> impl Iterator<Item = String> + '_ {
+        self.text
+            .lines()
+            .filter_map(|line| Uuid::parse_str(line.trim()).ok())
+            .filter(|id| !id.is_nil())
+            .map(|id| id.to_string())
+    }
+
+    pub(crate) fn matches(&self, query: &str) -> bool {
+        query.is_empty()
+            || self
+                .title
+                .as_ref()
+                .is_some_and(|title| contains_lowercase(title, query))
+            || (self.kind != MemoKind::Folder && contains_lowercase(&self.text, query))
+            || self.kind.label().contains(query)
+            || (self.kind == MemoKind::Script
+                && match self.shell {
+                    ScriptShell::Cmd => "cmd",
+                    ScriptShell::PowerShell => "powershell",
+                }
+                .contains(query))
+    }
+}
+
+pub(crate) fn contains_lowercase(text: &str, query: &str) -> bool {
+    text.contains(query) || text.to_lowercase().contains(query)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartitionKind {
+    #[default]
+    Notes,
+    View,
+    Blank,
+    Image,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartitionContent {
+    #[default]
+    Own,
+    Memo,
+    Script,
+    Link,
+    Software,
+    File,
+    Todo,
+    Tip,
+    Favorites,
+}
+
+impl PartitionContent {
+    fn memo_kind(self) -> Option<MemoKind> {
+        match self {
+            Self::Own | Self::Memo => Some(MemoKind::Memo),
+            Self::Script => Some(MemoKind::Script),
+            Self::Link => Some(MemoKind::Link),
+            Self::Software => Some(MemoKind::Software),
+            Self::File => Some(MemoKind::File),
+            Self::Todo => Some(MemoKind::Todo),
+            Self::Tip => Some(MemoKind::Tip),
+            Self::Favorites => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Branch {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFit {
+    #[default]
+    Contain,
+    Cover,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImagePresentation {
+    pub fit: ImageFit,
+    pub zoom_percent: u16,
+    pub crop_x: i16,
+    pub crop_y: i16,
+}
+
+impl Default for ImagePresentation {
+    fn default() -> Self {
+        Self {
+            fit: ImageFit::Contain,
+            zoom_percent: 100,
+            crop_x: 0,
+            crop_y: 0,
+        }
+    }
+}
+
+impl ImagePresentation {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn is_valid(self) -> bool {
+        (25..=400).contains(&self.zoom_percent)
+            && (-100..=100).contains(&self.crop_x)
+            && (-100..=100).contains(&self.crop_y)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Partition {
+    pub id: String,
+    pub name: Option<String>,
+    pub kind: PartitionKind,
+    pub source: PartitionContent,
+    pub image_path: Option<String>,
+    #[serde(default, skip_serializing_if = "ImagePresentation::is_default")]
+    pub image_presentation: ImagePresentation,
+    pub branches: Vec<Branch>,
+    pub active_branch_id: Option<String>,
+    pub split: Option<PartitionSplit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartitionSplit {
+    pub side_by_side: bool,
+    pub ratio: f64,
+    pub first: Box<Partition>,
+    pub second: Box<Partition>,
+}
+
+impl Partition {
+    pub fn new(kind: PartitionKind) -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            name: None,
+            kind,
+            source: match kind {
+                PartitionKind::View => PartitionContent::Memo,
+                _ => PartitionContent::Own,
+            },
+            image_path: None,
+            image_presentation: ImagePresentation::default(),
+            branches: Vec::new(),
+            active_branch_id: None,
+            split: None,
+        }
+    }
+
+    pub fn caption(&self) -> &str {
+        self.name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| match self.kind {
+                PartitionKind::Notes => MemoKind::Memo.label(),
+                PartitionKind::View => self
+                    .source
+                    .memo_kind()
+                    .map(MemoKind::label)
+                    .unwrap_or("收藏"),
+                PartitionKind::Blank => "空白分区",
+                PartitionKind::Image => "图片分区",
+            })
+    }
+
+    pub fn active_branch(&self) -> Option<&Branch> {
+        let active = self.active_branch_id.as_deref()?;
+        self.branches.iter().find(|branch| branch.id == active)
+    }
+
+    pub fn leaves(&self) -> impl Iterator<Item = &Self> {
+        let mut pending = vec![self];
+        std::iter::from_fn(move || {
+            while let Some(partition) = pending.pop() {
+                if let Some(split) = &partition.split {
+                    pending.push(&split.second);
+                    pending.push(&split.first);
+                } else {
+                    return Some(partition);
+                }
+            }
+            None
+        })
+    }
+
+    fn find_leaf_mut(&mut self, id: &str) -> Option<&mut Self> {
+        match self.split {
+            Some(ref mut split) => split
+                .first
+                .find_leaf_mut(id)
+                .or_else(|| split.second.find_leaf_mut(id)),
+            None if self.id == id => Some(self),
+            None => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReferencePlacement {
+    #[default]
+    Hidden,
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preferences {
+    pub display_id: Option<String>,
+    pub text_size: i32,
+    pub list_width: i32,
+    pub wrap: bool,
+    pub tab_width: i32,
+    pub reference: ReferencePlacement,
+    pub reference_width: i32,
+    pub favorites: Vec<String>,
+    pub reference_display_id: Option<String>,
+    pub open_folders: Vec<String>,
+    pub open_reference_folders: Vec<String>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            display_id: None,
+            text_size: 115,
+            list_width: 740,
+            wrap: true,
+            tab_width: 4,
+            reference: ReferencePlacement::Hidden,
+            reference_width: 320,
+            favorites: Vec::new(),
+            reference_display_id: None,
+            open_folders: Vec::new(),
+            open_reference_folders: Vec::new(),
+        }
+    }
+}
+
+impl Preferences {
+    pub fn normalize(&mut self) {
+        self.text_size = self.text_size.clamp(90, 180);
+        self.list_width = self.list_width.clamp(420, 1200);
+        self.tab_width = self.tab_width.clamp(2, 8);
+        self.reference_width = self.reference_width.clamp(220, 520);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub layouts: BTreeMap<String, Partition>,
+    pub main_partition_id: String,
+    pub partitions_enabled: bool,
+    pub legacy_group_panes: BTreeMap<String, String>,
+    pub preferences: Preferences,
+    pub memos: Vec<Memo>,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        let partition = Partition::new(PartitionKind::Notes);
+        let main_partition_id = partition.id.clone();
+        Self {
+            layouts: BTreeMap::from([(String::new(), partition)]),
+            main_partition_id,
+            partitions_enabled: false,
+            legacy_group_panes: BTreeMap::new(),
+            preferences: Preferences::default(),
+            memos: Vec::new(),
+        }
+    }
+}
+
+impl Workspace {
+    pub fn partitions(&self) -> impl Iterator<Item = &Partition> {
+        self.layouts.values().flat_map(Partition::leaves)
+    }
+
+    pub fn partition(&self, id: &str) -> Option<&Partition> {
+        self.partitions().find(|p| p.id == id)
+    }
+
+    pub(crate) fn partition_mut(&mut self, id: &str) -> Option<&mut Partition> {
+        self.layouts
+            .values_mut()
+            .find_map(|root| root.find_leaf_mut(id))
+    }
+
+    pub fn memo(&self, id: &str) -> Option<&Memo> {
+        self.memos.iter().find(|memo| memo.id == id)
+    }
+
+    pub fn entries_without_partitions(&self, query: &str) -> Vec<&Memo> {
+        let query = query.trim().to_lowercase();
+        self.memos
+            .iter()
+            .filter(|memo| memo.matches(&query))
+            .collect()
+    }
+
+    pub fn owner_of(&self, memo: &Memo) -> &str {
+        if let Some(owner) = self
+            .recorded_owner(memo)
+            .and_then(|recorded| self.partition(recorded))
+            && owner.kind == PartitionKind::Notes
+        {
+            return &owner.id;
+        }
+        &self.main_partition_id
+    }
+
+    fn recorded_owner<'a>(&'a self, memo: &'a Memo) -> Option<&'a str> {
+        memo.partition_id.as_deref().or_else(|| {
+            let group = memo.group.as_deref()?.to_lowercase();
+            self.legacy_group_panes.get(&group).map(String::as_str)
+        })
+    }
+
+    pub fn branch_of<'a>(&self, memo: &'a Memo, partition: &Partition) -> Option<&'a str> {
+        let branch = memo.branch_id.as_deref()?;
+        (memo.partition_id.as_deref() == Some(&partition.id)
+            && partition
+                .branches
+                .iter()
+                .any(|candidate| candidate.id == branch))
+        .then_some(branch)
+    }
+
+    pub(crate) fn entries_in_branch<'a>(
+        &'a self,
+        partition: &'a Partition,
+        branch: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a Memo> {
+        let owned: HashSet<&str> = self
+            .partitions()
+            .filter(|pane| pane.kind == PartitionKind::Notes)
+            .map(|pane| pane.id.as_str())
+            .collect();
+        self.memos.iter().filter(move |memo| {
+            let owner = self
+                .recorded_owner(memo)
+                .filter(|id| owned.contains(id))
+                .unwrap_or(&self.main_partition_id);
+            owner == partition.id && self.branch_of(memo, partition) == branch
+        })
+    }
+
+    /// Selects entries matching the pane and current branch or its collection source.
+    pub fn entries_for<'a>(&'a self, partition: &'a Partition, query: &str) -> Vec<&'a Memo> {
+        let query = query.trim().to_lowercase();
+        let active = partition.active_branch().map(|branch| branch.id.as_str());
+        let basics = self.memos.iter().filter(|memo| memo.matches(&query));
+        match partition.kind {
+            PartitionKind::Notes => self
+                .entries_in_branch(partition, active)
+                .filter(|memo| memo.matches(&query))
+                .collect(),
+            PartitionKind::View if partition.source == PartitionContent::Favorites => {
+                let ids: HashSet<&str> = self
+                    .preferences
+                    .favorites
+                    .iter()
+                    .map(String::as_str)
+                    .collect();
+                let members: HashSet<String> = self
+                    .memos
+                    .iter()
+                    .filter(|memo| memo.kind == MemoKind::Folder && ids.contains(memo.id.as_str()))
+                    .flat_map(Memo::folder_member_ids)
+                    .collect();
+                basics
+                    .filter(|memo| {
+                        ids.contains(memo.id.as_str())
+                            || (memo.kind != MemoKind::Folder && members.contains(&memo.id))
+                    })
+                    .collect()
+            }
+            PartitionKind::View => basics
+                .filter(|memo| Some(memo.kind) == partition.source.memo_kind())
+                .collect(),
+            PartitionKind::Blank | PartitionKind::Image => Vec::new(),
+        }
+    }
+}

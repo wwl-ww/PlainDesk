@@ -1,0 +1,668 @@
+import { ListView, TextEdit } from "std-widgets.slint";
+import { BranchEditor, EntryEditor, EntryReader } from "editor.slint";
+import { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView, PicturePlacement } from "models.slint";
+import { PartitionPane, PromptCaption } from "partition.slint";
+import { LayoutSettings } from "settings.slint";
+import { ClassicButton, DeskTheme } from "theme.slint";
+
+export { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView }
+
+component References inherits Rectangle {
+    in property <[ExtensionView]> extensions;
+    in property <[EntryView]> entries;
+    in property <length> text-size;
+    in property <string> status;
+    in property <bool> status-error;
+    callback activate-entry(string);
+    callback edit-entry(EntryView);
+    background: DeskTheme.surface;
+    clip: true;
+
+    VerticalLayout {
+        padding: 12px;
+
+        Text {
+            text: "常用条目";
+            color: DeskTheme.text;
+            font-size: 13.33px;
+            height: 32px;
+            vertical-alignment: center;
+        }
+        ListView {
+            vertical-stretch: 1;
+            for entry in root.entries: Rectangle {
+                height: max(18px, root.text-size * 1.2);
+                background: keys.has-focus || pointer.has-hover ? DeskTheme.hover : transparent;
+                accessible-role: button;
+                accessible-label: entry.label + "：" + entry.preview;
+                accessible-action-default => { root.activate-entry(entry.id); }
+                Text {
+                    x: entry.folder-member ? 12px : 0px;
+                    width: max(0px, parent.width - self.x);
+                    text: entry.kind == "folder"
+                        ? (entry.folder-expanded ? "▾ " : "▸ ") + entry.preview
+                        : "[" + entry.label + "] " + entry.preview;
+                    color: DeskTheme.text;
+                    overflow: elide;
+                    font-size: root.text-size;
+                    vertical-alignment: center;
+                }
+                keys := FocusScope {
+                    key-pressed(event) => {
+                        if (event.text == Key.Return || event.text == Key.Space) {
+                            root.activate-entry(entry.id);
+                            return accept;
+                        }
+                        if (event.modifiers.shift && event.text == Key.F10) {
+                            root.edit-entry(entry);
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+                pointer := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { keys.focus(); root.activate-entry(entry.id); }
+                }
+            }
+        }
+        if root.extensions.length > 0: ListView {
+            height: min(root.height / 2, 134px * root.extensions.length);
+            for item in root.extensions: VerticalLayout {
+                padding-top: 6px;
+                padding-bottom: 8px;
+                Text {
+                    height: 26px;
+                    text: item.title;
+                    color: DeskTheme.accent;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                TextEdit {
+                    height: 94px;
+                    accessible-label: item.title;
+                    read-only: true;
+                    text: item.body;
+                    font-size: 13.33px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        Text {
+            height: 30px;
+            color: root.status-error ? DeskTheme.danger : DeskTheme.accent;
+            text: root.status;
+            font-size: 13.33px;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-live-region: polite;
+        }
+    }
+}
+
+export component DesktopWindow inherits Window {
+    in property <[PartitionView]> partitions;
+    in property <[ExtensionView]> extensions;
+    in property <[EntryView]> reference-entries;
+    in property <bool> reference-on-left;
+    in property <bool> reference-visible;
+    in property <int> reference-width: 320;
+    in property <string> reference-placement: "hidden";
+    in property <int> list-width: 740;
+    in property <bool> frameless;
+    in property <bool> surface-ready: true;
+    in property <bool> has-settings;
+    in property <bool> layout-enabled;
+    in property <[LayoutPaneView]> layout-panes;
+    in property <[PartitionDivider]> partition-dividers;
+    in property <int> first-searchable-pane: -1;
+    in property <int> layout-preview-width;
+    in property <int> layout-preview-height;
+    in property <string> layout-preview-label: "分区预览";
+    in property <int> entry-text-size: 115;
+    in property <bool> entry-wrap: true;
+    in-out property <string> mono-font <=> DeskTheme.mono-font;
+    in-out property <string> status;
+    in property <bool> status-error;
+    in property <string> feedback-entry;
+    in property <string> feedback-kind;
+    in-out property <string> search-query;
+
+    callback branch-selected(string, string);
+    callback search-edited(string);
+    callback settings-requested();
+    callback entry-activated(string, string);
+    callback copy-entry(string);
+    callback create-branch(string, string) -> bool;
+    callback entry-saved(string, string, string, string, string, string) -> bool;
+    callback entry-deleted(string) -> bool;
+    callback favorite-toggled(string) -> bool;
+    callback entry-moved(string, string) -> bool;
+    callback entry-color-changed(string, string) -> bool;
+    callback entry-emphasis-toggled(string) -> bool;
+    callback script-confirmed(string, string);
+    callback layout-enabled-changed(bool) -> bool;
+    callback layout-split(string, string, string) -> bool;
+    callback layout-removed(string) -> bool;
+    callback layout-updated(string, string, string, string, string, PicturePlacement) -> bool;
+    callback select-partition-image() -> string;
+    callback preview-partition-image(string) -> image;
+    callback fit-partition-image(string, float, float) -> bool;
+    callback text-preferences-changed(int, bool) -> bool;
+    callback reference-placement-changed(string) -> bool;
+    callback list-width-changed(int) -> bool;
+
+    private property <string> editor-mode;
+    private property <string> editor-partition-id;
+    private property <string> editor-entry-id;
+    private property <EntryView> original-entry;
+    private property <length> entry-font-size: clamp(root.entry-text-size, 90, 180) * 2px / 15;
+    private property <int> active-pane-index: 0;
+    private property <int> search-pane-index: -1;
+    private property <length> search-header-height: root.pane-header-height(root.search-pane);
+    private property <PartitionView> active-pane: root.partitions[root.active-pane-index];
+    private property <PartitionView> search-pane: root.search-pane-index >= 0 && root.search-pane-index < root.partitions.length
+        ? root.partitions[root.search-pane-index] : {};
+    private property <length> desktop-margin: clamp(floor(root.width / 24px) * 1px, 20px, 44px);
+    private property <length> pane-gutter: 12.5px;
+    private property <bool> pane-view: root.editor-mode == "entry" || root.editor-mode == "reader" || root.editor-mode == "script";
+    private property <bool> modal-view: root.editor-mode == "branch" || root.editor-mode == "layout";
+    out property <bool> has-unsaved-entry: root.editor-mode == "entry" && (
+        entry-form.draft-title != root.original-entry.title
+        || entry-form.body != root.original-entry.body
+        || entry-form.kind != root.original-entry.kind
+        || entry-form.script-shell != root.original-entry.script-shell
+    );
+
+    public function focus-search() {
+        if (root.editor-mode == "" && root.first-searchable-pane >= 0) {
+            if (root.search-pane.kind != "notes" && root.search-pane.kind != "view") {
+                root.search-pane-index = root.active-pane.kind == "notes" || root.active-pane.kind == "view"
+                    ? root.active-pane-index : root.first-searchable-pane;
+            }
+            search.focus();
+            search.select-all();
+        }
+    }
+
+    public function show-entry(id: string, heading: string, body: string) {
+        root.status = "";
+        root.editor-entry-id = id;
+        entry-reader.heading = heading;
+        entry-reader.body = body;
+        entry-reader.show-heading = heading != "";
+        root.editor-mode = "reader";
+        entry-reader.focus-reader();
+    }
+
+    public function review-script(id: string, heading: string, body: string) {
+        root.show-entry(id, heading, body);
+        root.editor-mode = "script";
+        entry-reader.show-heading = false;
+    }
+
+    public function open-settings() {
+        if (root.editor-mode == "") {
+            root.status = "";
+            root.editor-mode = "layout";
+            root.settings-requested();
+            layout-form.focus-settings();
+        }
+    }
+
+    function edit-entry(partition-id: string, entry: EntryView) {
+        root.status = "";
+        root.editor-partition-id = partition-id;
+        root.editor-entry-id = entry.id;
+        entry-form.draft-title = entry.title;
+        entry-form.body = entry.body;
+        entry-form.kind = entry.kind == "" ? "memo" : entry.kind;
+        entry-form.script-shell = entry.script-shell == "cmd" ? "cmd" : "powershell";
+        root.original-entry = {
+            title: entry-form.draft-title,
+            body: entry-form.body,
+            kind: entry-form.kind,
+            script-shell: entry-form.script-shell,
+        };
+        root.editor-mode = "entry";
+        entry-form.focus-editor();
+    }
+
+    function close-editor() {
+        let was-settings = root.editor-mode == "layout";
+        root.editor-mode = "";
+        root.editor-partition-id = "";
+        root.editor-entry-id = "";
+        entry-form.draft-title = "";
+        entry-form.body = "";
+        root.original-entry = {};
+        branch-form.name = "";
+        entry-reader.body = "";
+        if (was-settings && root.has-settings) { settings-button.focus(); }
+        else if (root.search-pane-index >= 0) { search.focus(); }
+        else { desktop-keys.focus(); }
+    }
+
+    function clear-search() {
+        root.search-pane-index = -1;
+        root.search-query = "";
+        root.search-edited("");
+    }
+
+    pure function edge-margin(kind: string, edge: bool) -> length {
+        root.layout-enabled && kind != "image" ? (edge ? root.desktop-margin : root.pane-gutter) : 0px
+    }
+
+    pure function pane-left(pane: PartitionView) -> length {
+        workspace.width * pane.left + root.edge-margin(pane.kind, pane.left <= 0.001)
+    }
+
+    pure function pane-top(pane: PartitionView) -> length {
+        workspace.height * pane.top + root.edge-margin(pane.kind, pane.top <= 0.001)
+    }
+
+    pure function pane-width(pane: PartitionView) -> length {
+        min(
+            pane.kind == "image" || pane.kind == "blank" ? workspace.width : clamp(root.list-width, 420, 1200) * 1px,
+            max(0px, workspace.width * pane.width - root.edge-margin(pane.kind, pane.left <= 0.001)
+                - root.edge-margin(pane.kind, pane.left + pane.width >= 0.999))
+        )
+    }
+
+    pure function pane-height(pane: PartitionView) -> length {
+        max(0px, workspace.height * pane.height - root.edge-margin(pane.kind, pane.top <= 0.001)
+            - root.edge-margin(pane.kind, pane.top + pane.height >= 0.999))
+    }
+
+    pure function pane-header-height(pane: PartitionView) -> length {
+        let width = root.pane-width(pane);
+        let actions = pane.kind == "view" ? 38px : pane.entries.length > 1 ? 122px : 80px;
+        let caption = width - actions - (width >= 650px ? 155px : 12px);
+        return pane.title != "" && caption < (pane.branches.length == 0 ? 216px : 290px) ? 96px : 48px;
+    }
+
+    title: "PlainDesk";
+    no-frame: root.frameless;
+    background: root.surface-ready ? DeskTheme.background : transparent;
+    default-font-family: DeskTheme.ui-font;
+    default-font-size: 13.33px;
+    preferred-width: 1120px;
+    preferred-height: 700px;
+    min-width: 360px;
+    min-height: 360px;
+    init => { desktop-keys.focus(); }
+
+    desktop-keys := FocusScope {
+        visible: root.surface-ready;
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (root.editor-mode == "") {
+                if (event.modifiers.control && event.text == ",") {
+                    root.open-settings();
+                    return accept;
+                }
+                if (event.modifiers.control && event.text.to-lowercase() == "f") {
+                    root.focus-search();
+                    return accept;
+                }
+                if (event.text == Key.Escape && root.search-pane-index >= 0) {
+                    root.clear-search();
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+        content := Rectangle {
+            property <bool> show-reference: root.reference-visible || root.extensions.length > 0 || root.reference-entries.length > 0;
+            property <bool> reference-only: root.partitions.length == 0;
+            property <length> inner-width: max(0px, self.width - 2 * root.desktop-margin);
+            property <length> inner-height: max(0px, self.height - 2 * root.desktop-margin);
+            property <bool> side-reference: !root.layout-enabled && content.inner-width >= 578px;
+            property <length> sidebar-width: min(clamp(root.reference-width, 220, 520) * 1px,
+                max(0px, content.inner-width - (content.reference-only ? 0px : 378px)));
+            property <length> reference-height: min(210px, content.inner-height / 3);
+            property <length> notes-gutter: max(0px, 50px - root.desktop-margin);
+            property <length> notes-width: min(clamp(root.list-width, 420, 1200) * 1px,
+                max(0px, content.inner-width - (content.show-reference && content.side-reference
+                    ? content.sidebar-width + 18px : 0px) - content.notes-gutter));
+
+            workspace := Rectangle {
+                x: root.layout-enabled ? 0px : root.desktop-margin
+                    + (content.side-reference && content.show-reference && root.reference-on-left
+                        ? content.sidebar-width + 18px : 0px);
+                y: root.layout-enabled ? 0px : root.desktop-margin;
+                width: root.layout-enabled ? parent.width : content.notes-width;
+                height: root.layout-enabled ? parent.height : max(0px, content.inner-height
+                    - (content.show-reference && !content.side-reference ? content.reference-height + 18px : 0px));
+                for partition[index] in root.partitions: Rectangle {
+                    x: root.pane-left(partition);
+                    y: root.pane-top(partition);
+                    width: root.pane-width(partition);
+                    height: root.pane-height(partition);
+
+                    PartitionPane {
+                        visible: !root.pane-view || root.active-pane-index != index;
+                        partition: partition;
+                        text-size: root.entry-font-size;
+                        searching: root.search-pane-index == index;
+                        bottom-inset: 29px;
+                        status: index == root.active-pane-index ? root.status : "";
+                        status-error: root.status-error;
+                        feedback-entry: root.feedback-entry;
+                        feedback-kind: root.feedback-kind;
+                        branch-selected(branch) => {
+                            root.active-pane-index = index;
+                            root.branch-selected(partition.id, branch);
+                        }
+                        create-branch => {
+                            root.active-pane-index = index;
+                            root.status = "";
+                            root.editor-partition-id = partition.id;
+                            branch-form.name = "";
+                            root.editor-mode = "branch";
+                            branch-form.focus-editor();
+                        }
+                        activate-entry(entry) => {
+                            root.active-pane-index = index;
+                            root.entry-activated(partition.id, entry);
+                        }
+                        edit-entry(entry) => {
+                            root.active-pane-index = index;
+                            root.edit-entry(partition.id, entry);
+                        }
+                        view-entry(entry) => {
+                            root.active-pane-index = index;
+                            if (entry.kind == "folder") { root.entry-activated(partition.id, entry.id); }
+                            else {
+                                root.show-entry(entry.id, entry.title, entry.body);
+                                entry-reader.show-heading = entry.kind == "tip" && entry.title != "";
+                            }
+                        }
+                        copy-entry(entry) => {
+                            root.active-pane-index = index;
+                            root.copy-entry(entry);
+                        }
+                        favorite-entry(entry) => {
+                            root.active-pane-index = index;
+                            root.favorite-toggled(entry);
+                        }
+                        remove-entry(entry) => {
+                            root.active-pane-index = index;
+                            root.entry-deleted(entry.id);
+                        }
+                        move-entry(entry, direction) => {
+                            root.active-pane-index = index;
+                            root.entry-moved(entry, direction);
+                        }
+                        color-entry(entry, color) => {
+                            root.active-pane-index = index;
+                            root.entry-color-changed(entry, color);
+                        }
+                        emphasis-entry(entry) => {
+                            root.active-pane-index = index;
+                            root.entry-emphasis-toggled(entry);
+                        }
+                        add-entry => {
+                            root.active-pane-index = index;
+                            root.edit-entry(partition.id, { kind: "memo" });
+                        }
+                        search-toggle => {
+                            if (root.search-pane-index == index) { root.clear-search(); }
+                            else {
+                                root.active-pane-index = index;
+                                root.search-pane-index = index;
+                                search.focus();
+                            }
+                        }
+                        clear-search => { root.clear-search(); }
+                    }
+                }
+                if root.layout-enabled: Rectangle {
+                    z: -1;
+                    for divider in root.partition-dividers: Rectangle {
+                        x: round(workspace.width * divider.left / 1px) * 1px;
+                        y: round(workspace.height * divider.top / 1px) * 1px;
+                        width: divider.vertical ? 1px : workspace.width * divider.length;
+                        height: divider.vertical ? workspace.height * divider.length : 1px;
+                        background: DeskTheme.divider;
+                    }
+                }
+            }
+
+            if content.show-reference: References {
+                x: content.reference-only || !content.side-reference || root.reference-on-left ? root.desktop-margin
+                    : workspace.x + workspace.width + 18px;
+                y: content.reference-only || content.side-reference ? root.desktop-margin
+                    : min(content.height - root.desktop-margin - content.reference-height, workspace.y + workspace.height + 18px);
+                width: content.reference-only || content.side-reference ? content.sidebar-width : content.notes-width;
+                height: content.reference-only || content.side-reference ? content.inner-height : content.reference-height;
+                extensions: root.extensions;
+                entries: root.reference-entries;
+                text-size: content.reference-only ? 15.33px : 13.33px;
+                status: content.reference-only ? root.status : "";
+                status-error: root.status-error;
+                activate-entry(id) => { root.entry-activated("", id); }
+                edit-entry(entry) => { root.edit-entry("", entry); }
+            }
+
+            settings-button := ClassicButton {
+                visible: root.has-settings && root.editor-mode == "";
+                x: max(0px, parent.width - 46px);
+                y: root.desktop-margin + 5px;
+                width: 38px;
+                height: 38px;
+                icon: "settings";
+                icon-size: 15px;
+                radius: 8px;
+                label: "桌面设置";
+                clicked => { root.open-settings(); }
+            }
+        }
+
+        search-frame := Rectangle {
+            visible: (root.search-pane.kind == "notes" || root.search-pane.kind == "view")
+                && !root.pane-view && !root.modal-view;
+            x: workspace.x + root.pane-left(root.search-pane) + root.pane-width(root.search-pane) - self.width;
+            y: workspace.y + root.pane-top(root.search-pane) + root.search-header-height + 14px;
+            width: min(520px, root.pane-width(root.search-pane));
+            height: 36px;
+            background: DeskTheme.surface;
+            border-radius: 9px;
+
+            if search.has-focus: Rectangle {
+                x: 5px;
+                y: 10px;
+                width: 2px;
+                height: 16px;
+                background: DeskTheme.accent;
+            }
+            if root.search-query == "": Text {
+                x: 12px;
+                width: max(0px, parent.width - 24px);
+                text: "搜索标题、内容或类型";
+                color: DeskTheme.subtle;
+                vertical-alignment: center;
+                font-size: 13.33px;
+            }
+            search := TextInput {
+                enabled: search-frame.visible;
+                x: 12px;
+                width: max(0px, parent.width - 24px);
+                height: parent.height;
+                color: DeskTheme.text;
+                text <=> root.search-query;
+                single-line: true;
+                input-type: InputType.search;
+                font-size: 13.33px;
+                vertical-alignment: center;
+                accessible-label: "全文搜索";
+                edited => { root.search-edited(self.text); }
+            }
+        }
+
+        editor-header := Rectangle {
+            visible: root.pane-view;
+            x: workspace.x + root.pane-left(root.active-pane);
+            y: workspace.y + root.pane-top(root.active-pane);
+            width: root.pane-width(root.active-pane);
+            private property <bool> reader-tip: root.editor-mode == "reader" && entry-reader.show-heading;
+            private property <length> buttons-width: editor-header.reader-tip ? 88px : 172px;
+            private property <string> mode-name: root.editor-mode == "entry"
+                ? (root.editor-entry-id == "" ? "新增条目" : "编辑条目")
+                : editor-header.reader-tip ? "生活贴士" : "查看全文";
+            private property <bool> stacked: root.active-pane.title != ""
+                && editor-header.width - editor-header.buttons-width - 12px
+                    < (root.active-pane.branches.length > 0 ? 290px : 216px);
+            height: editor-header.stacked ? 96px : 48px;
+
+            PromptCaption {
+                x: 0px;
+                y: 0px;
+                width: editor-header.stacked ? parent.width : max(0px, parent.width - editor-header.buttons-width - 12px);
+                mode: root.active-pane.title == "" ? editor-header.mode-name
+                    : root.active-pane.branches.length > 0 ? root.active-pane.title
+                    : root.active-pane.title + " · " + editor-header.mode-name;
+                branches: root.active-pane.branches;
+                selected-branch: root.active-pane.active-branch;
+                branch-selected(id) => {
+                    if (!root.has-unsaved-entry) {
+                        root.close-editor();
+                        root.branch-selected(root.active-pane.id, id);
+                    }
+                }
+                create-branch => {
+                    if (!root.has-unsaved-entry) {
+                        root.editor-partition-id = root.active-pane.id;
+                        branch-form.name = "";
+                        root.editor-mode = "branch";
+                        branch-form.focus-editor();
+                    }
+                }
+            }
+            HorizontalLayout {
+                x: max(0px, parent.width - editor-header.buttons-width);
+                y: parent.height - 43px;
+                width: editor-header.buttons-width;
+                height: 38px;
+                spacing: 8px;
+                if !editor-header.reader-tip: ClassicButton {
+                    icon: root.editor-mode == "entry" ? "cancel" : "copy";
+                    text: root.editor-mode == "entry" ? "取消" : "复制";
+                    width: 76px;
+                    clicked => {
+                        if (root.editor-mode == "entry") { entry-form.cancel-edit(); }
+                        else { entry-reader.copy-text(); }
+                    }
+                }
+                ClassicButton {
+                    icon: root.editor-mode == "entry" ? "check" : "cancel";
+                    text: root.editor-mode == "entry" ? "保存" : "返回";
+                    width: 88px;
+                    primary: true;
+                    clicked => {
+                        if (root.editor-mode == "entry") { entry-form.save-draft(); }
+                        else { entry-reader.close-reader(); }
+                    }
+                }
+            }
+            Rectangle { y: parent.height + 2px; height: 1px; background: DeskTheme.divider; }
+        }
+
+        entry-form := EntryEditor {
+            visible: root.editor-mode == "entry";
+            x: editor-header.x;
+            y: editor-header.y + editor-header.height + 12px;
+            width: editor-header.width;
+            height: min(self.preferred-body-height, max(120px, root.pane-height(root.active-pane) - editor-header.height - 36px));
+            show-actions: false;
+            editing-existing: root.editor-entry-id != "";
+            status: root.status;
+            status-error: root.status-error;
+            text-size: root.entry-font-size;
+            wrap: root.entry-wrap;
+            cancel => { root.close-editor(); }
+            duplicate => {
+                root.editor-entry-id = "";
+                root.original-entry = {};
+            }
+            save => {
+                if (root.entry-saved(root.editor-partition-id, root.editor-entry-id,
+                    self.draft-title, self.body, self.kind, self.script-shell)) {
+                    root.close-editor();
+                }
+            }
+        }
+
+        entry-reader := EntryReader {
+            visible: root.editor-mode == "reader" || root.editor-mode == "script";
+            x: editor-header.x;
+            y: editor-header.y + editor-header.height + 14px;
+            width: editor-header.width;
+            height: min(490px, max(120px, root.pane-height(root.active-pane) - editor-header.height - 43px));
+            show-actions: false;
+            status: root.status;
+            status-error: root.status-error;
+            script-review: root.editor-mode == "script";
+            text-size: root.entry-font-size;
+            wrap: root.entry-wrap;
+            close => { root.close-editor(); }
+            copy-body => { root.copy-entry(root.editor-entry-id); }
+            run-script => { root.script-confirmed(root.editor-entry-id, self.body); }
+        }
+
+        if root.modal-view: Rectangle {
+            background: #00000059;
+            TouchArea { }
+        }
+        branch-form := BranchEditor {
+            visible: root.editor-mode == "branch";
+            width: min(360px, max(0px, root.width - 32px));
+            height: min(178px, max(0px, root.height - 32px));
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            error-message: root.status-error ? root.status : "";
+            cancel => { root.close-editor(); }
+            create => {
+                if (root.create-branch(root.editor-partition-id, self.name)) { root.close-editor(); }
+            }
+        }
+        layout-form := LayoutSettings {
+            visible: root.editor-mode == "layout";
+            width: min(1110px, max(0px, root.width - 32px));
+            height: min(676px, max(0px, root.height - 32px));
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            panes: root.layout-panes;
+            display-role: root.layout-preview-label;
+            display-width: root.layout-preview-width;
+            display-height: root.layout-preview-height;
+            viewport-width: root.width;
+            viewport-height: root.height;
+            layout-enabled: root.layout-enabled;
+            entry-text-size: root.entry-text-size;
+            entry-wrap: root.entry-wrap;
+            reference-placement: root.reference-placement;
+            list-width: root.list-width;
+            status: root.status;
+            status-error: root.status-error;
+            close => { root.close-editor(); }
+            toggle(enabled) => { root.layout-enabled-changed(enabled) }
+            split(id, direction, kind) => { root.layout-split(id, direction, kind) }
+            remove(id) => { root.layout-removed(id) }
+            update(id, name, kind, source, path, picture) => { root.layout-updated(id, name, kind, source, path, picture) }
+            select-image => { root.select-partition-image() }
+            preview-image(path) => { root.preview-partition-image(path) }
+            fit-image(id) => {
+                root.fit-partition-image(id, root.width / 1px, root.height / 1px)
+            }
+            text-preferences-changed(size, wrap) => { root.text-preferences-changed(size, wrap) }
+            reference-placement-changed(placement) => { root.reference-placement-changed(placement) }
+            list-width-changed(width) => { root.list-width-changed(width) }
+        }
+    }
+}

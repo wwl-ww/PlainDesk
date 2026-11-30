@@ -1,0 +1,390 @@
+use plaindesk_core::{
+    Command, ImageFit, ImagePresentation, LayoutEdit, MemoColor, MemoPosition, PartitionKind,
+    ScriptShell, SplitDirection, Workspace,
+};
+use plaindesk_ui::DesktopWindow;
+use slint::{CloseRequestResponse, ComponentHandle};
+
+use super::{Session, with_session};
+use crate::{settings, view};
+
+pub(super) fn connect(window: &DesktopWindow, id: &str) {
+    let surface = id.to_owned();
+    window.on_search_edited(move |query| {
+        with_session(|session| session.search(&surface, query));
+    });
+    let surface = id.to_owned();
+    window.on_branch_selected(move |partition, branch| {
+        with_session(|session| {
+            session.dispatch(
+                &surface,
+                Command::SwitchBranch {
+                    partition_id: partition.to_string(),
+                    branch_id: string_id(&branch),
+                },
+            )
+        });
+    });
+    let surface = id.to_owned();
+    window.on_create_branch(move |partition, name| {
+        with_session(|session| {
+            session.dispatch(
+                &surface,
+                Command::CreateBranch {
+                    partition_id: partition.to_string(),
+                    name: name.to_string(),
+                },
+            )
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_entry_activated(move |partition, entry| {
+        with_session(|session| session.activate_entry(&surface, &partition, &entry));
+    });
+    let surface = id.to_owned();
+    window.on_copy_entry(move |entry| {
+        with_session(|session| {
+            session.dispatch(
+                &surface,
+                Command::CopyMemo {
+                    memo_id: entry.to_string(),
+                },
+            )
+        });
+    });
+    let surface = id.to_owned();
+    window.on_entry_saved(move |partition, entry, title, body, kind, shell| {
+        with_session(|session| {
+            let Ok(command) = save_command(
+                session.app.workspace(),
+                &partition,
+                &entry,
+                &title,
+                &body,
+                &kind,
+                &shell,
+            )
+            .map_err(|message| session.say(message, true)) else {
+                return false;
+            };
+            session.dispatch(&surface, command)
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_entry_deleted(move |entry| {
+        with_session(|session| {
+            session.dispatch(
+                &surface,
+                Command::DeleteMemo {
+                    memo_id: entry.to_string(),
+                },
+            )
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_script_confirmed(move |id, text| {
+        with_session(|session| session.confirm_script(&surface, &id, &text));
+    });
+    let surface = id.to_owned();
+    window.on_favorite_toggled(move |id| {
+        with_session(|session| {
+            let memo_id = id.to_string();
+            let favorite = !session
+                .app
+                .workspace()
+                .preferences
+                .favorites
+                .contains(&memo_id);
+            session.dispatch(&surface, Command::SetFavorite { memo_id, favorite })
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_entry_color_changed(move |id, color| {
+        let color = match color.as_str() {
+            "default" => MemoColor::Default,
+            "blue" => MemoColor::Blue,
+            "purple" => MemoColor::Purple,
+            "green" => MemoColor::Green,
+            "gold" => MemoColor::Gold,
+            "red" => MemoColor::Red,
+            _ => return false,
+        };
+        with_session(|session| {
+            let Some(memo) = session.app.workspace().memo(&id) else {
+                return false;
+            };
+            session.dispatch(
+                &surface,
+                Command::SetMemoAppearance {
+                    memo_id: id.to_string(),
+                    color,
+                    emphasized: memo.emphasized,
+                },
+            )
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_entry_emphasis_toggled(move |id| {
+        with_session(|session| {
+            let Some(memo) = session.app.workspace().memo(&id) else {
+                return false;
+            };
+            session.dispatch(
+                &surface,
+                Command::SetMemoAppearance {
+                    memo_id: id.to_string(),
+                    color: memo.color,
+                    emphasized: !memo.emphasized,
+                },
+            )
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_entry_moved(move |id, direction| {
+        let position = match direction.as_str() {
+            "first" => MemoPosition::First,
+            "up" => MemoPosition::Up,
+            "down" => MemoPosition::Down,
+            "last" => MemoPosition::Last,
+            _ => return false,
+        };
+        with_session(|session| {
+            session.dispatch(
+                &surface,
+                Command::MoveMemo {
+                    memo_id: id.to_string(),
+                    position,
+                },
+            )
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_text_preferences_changed(move |size, wrap| {
+        with_session(|session| {
+            let mut preferences = session.app.workspace().preferences.clone();
+            preferences.text_size = size;
+            preferences.wrap = wrap;
+            session.dispatch(&surface, Command::UpdatePreferences(preferences))
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_reference_placement_changed(move |placement| {
+        let Some(placement) = settings::parse_reference(&placement) else {
+            return false;
+        };
+        with_session(|session| {
+            let mut preferences = session.app.workspace().preferences.clone();
+            preferences.reference = placement;
+            session.dispatch(&surface, Command::UpdatePreferences(preferences))
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_list_width_changed(move |width| {
+        with_session(|session| {
+            let mut preferences = session.app.workspace().preferences.clone();
+            preferences.list_width = width;
+            session.dispatch(&surface, Command::UpdatePreferences(preferences))
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_layout_enabled_changed(move |enabled| {
+        with_session(|session| {
+            session.dispatch(
+                &surface,
+                Command::EditLayout(LayoutEdit::SetEnabled(enabled)),
+            )
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_layout_updated(move |id, name, kind, source, image, picture| {
+        with_session(|session| {
+            let Some(kind) = settings::parse_kind(&kind) else {
+                return false;
+            };
+            let (Ok(zoom_percent), Ok(crop_x), Ok(crop_y)) = (
+                u16::try_from(picture.zoom),
+                i16::try_from(picture.crop_x),
+                i16::try_from(picture.crop_y),
+            ) else {
+                session.say("图片的缩放或裁切位置超出了允许范围。", true);
+                return false;
+            };
+            let image_path = string_id(image.trim());
+            let Some(original) = session.app.workspace().partition(&id) else {
+                session.say("找不到该分区。", true);
+                return false;
+            };
+            let image_changed = original.kind != kind || original.image_path != image_path;
+            if let Some(path) = image_path.as_ref().filter(|_| kind == PartitionKind::Image)
+                && image_changed
+                && let Err(error) = session.projection.preview_image(path)
+            {
+                session.say(format!("无法读取图片：{error}"), true);
+                return false;
+            }
+            session.dispatch(
+                &surface,
+                Command::EditLayout(LayoutEdit::SetPartition {
+                    partition_id: id.to_string(),
+                    name: string_id(name.trim()),
+                    kind,
+                    source: settings::parse_source(&source).unwrap_or_default(),
+                    image_path,
+                    image_presentation: ImagePresentation {
+                        fit: if picture.cover {
+                            ImageFit::Cover
+                        } else {
+                            ImageFit::Contain
+                        },
+                        zoom_percent,
+                        crop_x,
+                        crop_y,
+                    },
+                }),
+            )
+        })
+        .unwrap_or(false)
+    });
+    window.on_preview_partition_image(|path| {
+        with_session(
+            |session| match session.projection.preview_image(path.trim()) {
+                Ok(image) => image,
+                Err(error) => {
+                    session.say(format!("无法读取图片：{error}"), true);
+                    Default::default()
+                }
+            },
+        )
+        .unwrap_or_default()
+    });
+    let surface = id.to_owned();
+    window.on_fit_partition_image(move |id, width, height| {
+        with_session(|session| {
+            session.fit_partition_to_image(&surface, &id, view::ImageViewport { width, height })
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_select_partition_image(move || {
+        let owner =
+            with_session(|session| session.surfaces.get(&surface).and_then(|s| s.native)).flatten();
+        let result = owner
+            .ok_or_else(|| std::io::Error::other("窗口尚未就绪"))
+            .and_then(plaindesk_windows::pick_partition_image)
+            .and_then(|path| {
+                path.map(|path| {
+                    path.into_os_string()
+                        .into_string()
+                        .map_err(|_| std::io::Error::other("图片路径无法用 Unicode 表示"))
+                })
+                .transpose()
+            });
+        match result {
+            Ok(Some(path)) => path.into(),
+            Ok(None) => Default::default(),
+            Err(error) => {
+                with_session(|session| session.say(format!("无法打开图片：{error}"), true));
+                Default::default()
+            }
+        }
+    });
+    let surface = id.to_owned();
+    window.on_layout_split(move |id, direction, kind| {
+        with_session(|session| {
+            let direction = match direction.as_str() {
+                "left" => SplitDirection::Left,
+                "right" => SplitDirection::Right,
+                "above" => SplitDirection::Above,
+                "below" => SplitDirection::Below,
+                _ => return false,
+            };
+            let Some(kind) = settings::parse_kind(&kind) else {
+                return false;
+            };
+            session.dispatch(
+                &surface,
+                Command::EditLayout(LayoutEdit::Split {
+                    partition_id: id.to_string(),
+                    direction,
+                    kind,
+                }),
+            )
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_layout_removed(move |id| {
+        with_session(|session| {
+            session.dispatch(
+                &surface,
+                Command::EditLayout(LayoutEdit::Remove {
+                    partition_id: id.to_string(),
+                }),
+            )
+        })
+        .unwrap_or(false)
+    });
+    window.window().on_close_requested(|| {
+        with_session(Session::exit);
+        CloseRequestResponse::KeepWindowShown
+    });
+}
+
+fn string_id(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+fn save_command(
+    workspace: &Workspace,
+    partition: &str,
+    entry: &str,
+    title: &str,
+    body: &str,
+    kind: &str,
+    shell: &str,
+) -> Result<Command, &'static str> {
+    let kind = view::parse_kind(kind).ok_or("请选择条目类型。")?;
+    let memo_id = string_id(entry);
+    let placement = memo_id
+        .as_deref()
+        .and_then(|id| workspace.memo(id))
+        .map(|memo| {
+            let owner = workspace.owner_of(memo);
+            let branch = workspace
+                .partition(owner)
+                .and_then(|pane| workspace.branch_of(memo, pane))
+                .map(str::to_owned);
+            (owner, branch)
+        });
+    let (partition_id, branch_id) = placement.unwrap_or_else(|| {
+        let branch = workspace
+            .partition(partition)
+            .filter(|_| workspace.partitions_enabled)
+            .and_then(|partition| partition.active_branch_id.clone());
+        (partition, branch)
+    });
+    Ok(Command::SaveMemo {
+        partition_id: partition_id.to_owned(),
+        branch_id,
+        memo_id,
+        title: title.to_owned(),
+        text: body.to_owned(),
+        kind,
+        shell: if shell == "cmd" {
+            ScriptShell::Cmd
+        } else {
+            ScriptShell::PowerShell
+        },
+    })
+}

@@ -1,0 +1,200 @@
+use std::io;
+
+use plaindesk_core::{ScriptShell, Workspace};
+use plaindesk_ui::DesktopWindow;
+use plaindesk_windows::{DesktopHost, Monitor, NativeWindow, Rect};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use slint::{ComponentHandle, LogicalSize, SharedString};
+
+use super::input::connect;
+use crate::view::Source;
+
+pub(super) struct SurfaceSpec {
+    pub(super) id: String,
+    pub(super) source: Source,
+    pub(super) bounds: Option<Rect>,
+    pub(super) extensions: bool,
+    pub(super) primary: bool,
+}
+
+pub(super) struct Surface {
+    pub(super) host: Option<DesktopHost>,
+    pub(super) native: Option<NativeWindow>,
+    pub(super) window: DesktopWindow,
+    pub(super) spec: SurfaceSpec,
+    pub(super) query: SharedString,
+    pub(super) script_under_review: Option<(String, ScriptShell)>,
+    pub(super) feedback_generation: u64,
+    shown: bool,
+}
+
+impl Surface {
+    pub(super) fn create(spec: SurfaceSpec) -> Result<Self, slint::PlatformError> {
+        let window = DesktopWindow::new()?;
+        window.set_frameless(spec.bounds.is_some());
+        window.set_surface_ready(spec.bounds.is_none());
+        window.window().set_size(LogicalSize::new(960.0, 700.0));
+        connect(&window, &spec.id);
+        Ok(Self {
+            host: None,
+            native: None,
+            window,
+            spec,
+            query: SharedString::default(),
+            script_under_review: None,
+            feedback_generation: 0,
+            shown: false,
+        })
+    }
+
+    pub(super) fn update_host(&mut self) -> io::Result<bool> {
+        if !self.shown {
+            self.window.show().map_err(io::Error::other)?;
+            self.shown = true;
+        }
+        let Some(native) = native_of(&self.window) else {
+            return Ok(false);
+        };
+        self.native = Some(native);
+        if let Some(bounds) = self.spec.bounds {
+            if self.host.as_ref().is_some_and(DesktopHost::is_attached) {
+                self.host.as_mut().unwrap().place(bounds)?;
+            } else {
+                self.host.take();
+                self.window.set_frameless(true);
+                self.host = Some(DesktopHost::attach(native, bounds)?);
+            }
+            self.window.set_surface_ready(true);
+            self.window.window().request_redraw();
+        }
+        Ok(true)
+    }
+
+    pub(super) fn suspend_desktop(&mut self) {
+        if self.spec.bounds.is_none() {
+            return;
+        }
+        self.window.set_surface_ready(false);
+        if self.shown {
+            let _ = self.window.hide();
+            self.shown = false;
+        }
+        self.host.take();
+        self.native = None;
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        self.suspend_desktop();
+    }
+}
+
+pub(super) fn native_of(window: &DesktopWindow) -> Option<NativeWindow> {
+    let handle = window.window().window_handle();
+    match handle.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd),
+        _ => None,
+    }
+}
+
+pub(super) fn windowed_spec(workspace: &Workspace) -> SurfaceSpec {
+    SurfaceSpec {
+        id: String::new(),
+        source: source_for(workspace, None),
+        bounds: None,
+        extensions: true,
+        primary: true,
+    }
+}
+
+fn source_for(workspace: &Workspace, display: Option<&str>) -> Source {
+    if workspace.partitions_enabled {
+        let key = display
+            .and_then(|id| {
+                workspace
+                    .layouts
+                    .keys()
+                    .find(|key| key.eq_ignore_ascii_case(id))
+            })
+            .or_else(|| {
+                workspace
+                    .layouts
+                    .iter()
+                    .find(|(_, root)| {
+                        root.leaves()
+                            .any(|pane| pane.id == workspace.main_partition_id)
+                    })
+                    .map(|(key, _)| key)
+            });
+        if let Some(key) = key {
+            return Source::Layout(key.clone());
+        }
+    }
+    Source::AllEntries
+}
+
+pub(super) fn desktop_specs(
+    workspace: &Workspace,
+    monitors: &[plaindesk_windows::Monitor],
+) -> Vec<SurfaceSpec> {
+    let Some(primary) = monitors.first() else {
+        return Vec::new();
+    };
+    let reference = workspace
+        .preferences
+        .reference_display_id
+        .as_deref()
+        .and_then(|id| {
+            monitors
+                .iter()
+                .find(|monitor| matches_display(monitor, id) && monitor.id != primary.id)
+        });
+    let mut specs = Vec::new();
+    for monitor in monitors {
+        let main = monitor.id == primary.id;
+        let layout = workspace.partitions_enabled
+            && workspace
+                .layouts
+                .keys()
+                .any(|key| matches_display(monitor, key));
+        let extensions = reference.map_or(main, |target| monitor.id == target.id);
+        if !main && !layout && !extensions {
+            continue;
+        }
+        let layout_key = workspace
+            .layouts
+            .keys()
+            .find(|key| matches_display(monitor, key));
+        let source = if main || layout {
+            source_for(workspace, layout_key.map(String::as_str))
+        } else {
+            Source::Empty
+        };
+        specs.push(SurfaceSpec {
+            id: monitor.id.clone(),
+            source,
+            bounds: Some(monitor.work_area),
+            extensions,
+            primary: main,
+        });
+    }
+    specs
+}
+
+pub(super) fn primary_display(workspace: &Workspace, monitors: &[Monitor]) -> Option<usize> {
+    monitors
+        .iter()
+        .position(|monitor| {
+            workspace
+                .preferences
+                .display_id
+                .as_deref()
+                .is_some_and(|id| matches_display(monitor, id))
+        })
+        .or_else(|| monitors.iter().position(|monitor| monitor.primary))
+}
+
+pub(super) fn matches_display(monitor: &plaindesk_windows::Monitor, id: &str) -> bool {
+    monitor.id.eq_ignore_ascii_case(id) || monitor.device_name.eq_ignore_ascii_case(id)
+}
