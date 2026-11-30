@@ -6,14 +6,14 @@ internal sealed class WorkspaceLayoutEditor : UserControl
 {
     private sealed record MonitorPreview(DisplayTarget Display, string Role, WorkspaceLayoutPreview Canvas, Label Caption, Panel Frame);
 
-    internal static readonly Color CanvasColor = Color.FromArgb(0x20, 0x25, 0x2d);
+    internal static readonly Color CanvasColor = AccentInk;
     private readonly TextBox name = new() { PlaceholderText = "使用内容名称", MaxLength = 40 };
     private readonly WorkspaceToggle enabled = new() { Text = "分屏桌面", AccessibleName = "在所有显示器启用分区桌面" };
     private readonly WorkspaceRatioSlider size = new();
     private readonly Label percentage = new() { Dock = DockStyle.Right, ForeColor = AccentHover,
         TextAlign = ContentAlignment.MiddleRight };
     private readonly Label displayContext = new() { Dock = DockStyle.Top, ForeColor = PromptGold,
-        TextAlign = ContentAlignment.MiddleLeft };
+        TextAlign = ContentAlignment.MiddleLeft, AccessibleName = "分区检查器" };
     private readonly Dictionary<string, MonitorPreview> previews = new(StringComparer.OrdinalIgnoreCase);
     private readonly WorkspacePartitionButton remove;
     private readonly WorkspacePartitionButton swap;
@@ -72,18 +72,22 @@ internal sealed class WorkspaceLayoutEditor : UserControl
         }
 
         var workspace = new Panel { Dock = DockStyle.Fill, BackColor = Background };
-        var canvas = new Panel { BackColor = CanvasColor, Padding = new Padding(12, 7, 12, 6) };
-        var canvasHeading = new Label { Text = "显示器", Dock = DockStyle.Top, Height = 29,
+        var canvas = new Panel { BackColor = CanvasColor, Padding = new Padding(16, 12, 16, 10), TabIndex = 0 };
+        var canvasHeading = new Label { Text = "布局画布", Dock = DockStyle.Top, Height = 34,
             ForeColor = DesktopTheme.Text, TextAlign = ContentAlignment.MiddleLeft };
-        var guide = new Label { Text = "点选分区   ·   拖分隔线调大小   ·   拖分区换位", Dock = DockStyle.Bottom, Height = 25,
-            ForeColor = Muted, TextAlign = ContentAlignment.MiddleLeft };
+        var canvasFont = SettingsChrome.Heading(12);
+        canvasHeading.Font = canvasFont;
+        canvasHeading.Disposed += (_, _) => canvasFont.Dispose();
+        var guide = new Label { Text = "拖动分隔线调整占比，拖动分区交换位置。", Dock = DockStyle.Bottom, Height = 28,
+            ForeColor = Muted, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+        canvas.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, canvas.ClientRectangle, Divider, ButtonBorderStyle.Solid);
         canvas.Controls.AddRange([monitorGrid, guide, canvasHeading]);
 
-        var inspector = new Panel { BackColor = Background, AutoScroll = true };
+        var inspector = new Panel { BackColor = Surface, AutoScroll = true, Padding = new Padding(16), TabIndex = 1 };
         var inspectorContent = new Panel { Dock = DockStyle.Top };
         var details = new Panel { TabIndex = 0 };
         var operations = new Panel { TabIndex = 1 };
-        var contextFont = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
+        var contextFont = SettingsChrome.Heading(12);
         displayContext.Font = contextFont;
         displayContext.Disposed += (_, _) => contextFont.Dispose();
         percentage.Font = metricFont;
@@ -93,7 +97,7 @@ internal sealed class WorkspaceLayoutEditor : UserControl
         ratioHeading.Controls.AddRange([ratioLabel, percentage]);
 
         name.AccessibleName = "分区名称";
-        name.BackColor = Surface;
+        name.BackColor = AccentInk;
         name.ForeColor = DesktopTheme.Text;
         name.BorderStyle = BorderStyle.None;
         var nameField = new Panel { Dock = DockStyle.Top, TabIndex = 0 };
@@ -105,7 +109,7 @@ internal sealed class WorkspaceLayoutEditor : UserControl
                 return;
             e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using var shape = RoundedRectangle(face, D(7));
-            using var fill = new SolidBrush(Surface);
+            using var fill = new SolidBrush(AccentInk);
             e.Graphics.FillPath(fill, shape);
             using var outline = new Pen(name.Focused ? Accent : Divider);
             e.Graphics.DrawPath(outline, shape);
@@ -115,7 +119,7 @@ internal sealed class WorkspaceLayoutEditor : UserControl
         name.LostFocus += (_, _) => nameField.Invalidate();
         name.FontChanged += (_, _) => PositionName();
         PositionName();
-        size.BackColor = Background;
+        size.BackColor = Surface;
         size.AccessibleName = "分区占比";
         size.Dock = DockStyle.Top;
         size.TabIndex = 1;
@@ -171,15 +175,15 @@ internal sealed class WorkspaceLayoutEditor : UserControl
             int width = workspace.ClientSize.Width;
             int height = workspace.ClientSize.Height;
             int gap = D(16);
-            if (width >= D(890) && height >= D(330))
+            if (width >= D(790) && height >= D(330))
             {
-                int inspectorWidth = Math.Clamp(width * 30 / 100, D(272), D(336));
+                int inspectorWidth = Math.Clamp(width * 29 / 100, D(260), D(310));
                 canvas.SetBounds(0, 0, width - inspectorWidth - gap, height);
                 inspector.SetBounds(width - inspectorWidth, 0, inspectorWidth, height);
             }
             else
             {
-                int preferredHeight = D(width >= D(540) ? 178 : 302);
+                int preferredHeight = D(width >= D(540) ? 226 : 342);
                 int inspectorHeight = Math.Min(preferredHeight, Math.Max(0, height - Math.Min(height / 2, D(120)) - gap));
                 canvas.SetBounds(0, 0, width, Math.Max(0, height - inspectorHeight - gap));
                 inspector.SetBounds(0, height - inspectorHeight, width, inspectorHeight);
@@ -191,8 +195,8 @@ internal sealed class WorkspaceLayoutEditor : UserControl
         {
             int width = inspectorContent.ClientSize.Width;
             int labelHeight = D(23);
-            int toolbarHeight = D(36);
-            displayContext.Height = D(35);
+            int toolbarHeight = D(42);
+            displayContext.Height = D(38);
             rule.Height = D(1);
             nameLabel.Height = ratioHeading.Height = splitLabel.Height = labelHeight;
             percentage.Width = D(54);
@@ -210,7 +214,7 @@ internal sealed class WorkspaceLayoutEditor : UserControl
             int top = displayContext.Height + rule.Height + D(10);
             int detailsHeight = 2 * labelHeight + nameField.Height + fieldSpacing.Height + (size.Visible ? size.Height : 0);
             int commandsHeight = labelHeight + 2 * toolbarHeight + actionSpacing.Height;
-            bool sideBySide = inspector.ClientSize.Width >= D(540);
+            bool sideBySide = width >= D(500);
             int gap = D(20);
             int detailsWidth = sideBySide ? Math.Max(0, (width - gap) / 2) : width;
             details.SetBounds(0, top, detailsWidth, detailsHeight);
@@ -251,7 +255,7 @@ internal sealed class WorkspaceLayoutEditor : UserControl
             ForeColor = DesktopTheme.Text, TextAlign = ContentAlignment.MiddleLeft };
         var detail = new Label { Text = $"{bounds.Width} × {bounds.Height}", Dock = DockStyle.Fill,
             ForeColor = Muted, Font = metricFont, TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 8, 0) };
-        var header = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = CanvasColor };
+        var header = new Panel { Dock = DockStyle.Top, Height = 32, BackColor = Background };
         header.Controls.AddRange([detail, title]);
         var canvas = new WorkspaceLayoutPreview(id => SelectPane(display, id),
             (divider, ratio) => ResizeDivider(display, divider, ratio),

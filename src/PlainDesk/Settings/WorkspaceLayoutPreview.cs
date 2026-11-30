@@ -99,6 +99,9 @@ internal sealed class WorkspaceLayoutPreview : Control
         if (screen.Width < D(10) || screen.Height < D(10))
             return;
         Fill(e.Graphics, screen, D(9), Background);
+        using (var frame = RoundedRectangle(screen, D(9)))
+        using (var outline = new Pen(Divider))
+            e.Graphics.DrawPath(outline, frame);
         foreach (var (pane, bounds) in panes)
             DrawPane(e.Graphics, pane, Rectangle.Inflate(DisplayBounds(bounds), -D(3), -D(3)));
         foreach (PartitionDivider divider in dividers)
@@ -122,11 +125,12 @@ internal sealed class WorkspaceLayoutPreview : Control
 
         bool active = selected == pane.Id || dropTarget == pane.Id;
         bool pointed = hoverPane == pane.Id;
-        Color fill = Color.FromArgb(active ? 58 : pointed ? 35 : 18, Accent);
+        Color tint = dropTarget == pane.Id ? Success : active ? PromptGold : Accent;
+        Color fill = Color.FromArgb(active ? 48 : pointed ? 34 : 20, tint);
         Fill(graphics, bounds, D(6), fill);
         if (active)
         {
-            using var border = new Pen(dropTarget == pane.Id ? Success : Focused ? AccentHover : Accent, D(2));
+            using var border = new Pen(Focused && dropTarget is null ? AccentHover : tint, D(2));
             using var shape = RoundedRectangle(Rectangle.Inflate(bounds, -1, -1), D(6));
             graphics.DrawPath(border, shape);
         }
@@ -139,7 +143,7 @@ internal sealed class WorkspaceLayoutPreview : Control
         if (bounds.Width >= D(90))
         {
             int iconSize = D(15);
-            ActionGlyphs.Draw(graphics, ActionIcon.Note, new Point(text.Left, text.Top + (text.Height - iconSize) / 2), iconSize, Accent);
+            ActionGlyphs.Draw(graphics, ActionIcon.Note, new Point(text.Left, text.Top + (text.Height - iconSize) / 2), iconSize, tint);
             text.X += D(23);
             text.Width -= D(23);
         }

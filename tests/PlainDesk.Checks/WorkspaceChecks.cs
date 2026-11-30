@@ -4,7 +4,7 @@ using PlainDesk;
 
 internal static partial class Program
 {
-    private static void CheckSplitLayout()
+    private static void CheckSplitLayout(string? capture)
     {
         DesktopPartition first = DesktopPartition.Create("日常备忘");
         DesktopPartition second = DesktopPartition.Create("命令");
@@ -89,6 +89,8 @@ internal static partial class Program
             Require(drop.Effect == DragDropEffects.Move && input.Text == first.Name, "move the selected pane across monitors by dragging");
             input.Text = "随手记";
             Require(editor.HasUnappliedChanges && applied is null, "stage changes until Apply");
+            if (capture is not null)
+                CaptureSettingsWindow(dialog, Path.ChangeExtension(capture, ".settings-layout.png"));
             Click(dialog, "应用分屏布局");
             Require(applied?.Layouts?.Count == 2 && applied.Layouts[primary.Id] == second &&
                 applied.Layouts[other.Id] == first with { Name = "随手记" },

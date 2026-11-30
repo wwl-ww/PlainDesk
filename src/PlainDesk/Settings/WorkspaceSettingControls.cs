@@ -110,14 +110,15 @@ internal sealed class WorkspacePartitionButton : Button
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.Clear(Background);
+        Color canvas = Parent?.BackColor ?? Background;
+        e.Graphics.Clear(canvas);
         Rectangle face = Rectangle.Inflate(ClientRectangle, -1, -1);
         if (face.Width <= 0 || face.Height <= 0)
             return;
 
         bool hover = Enabled && ClientRectangle.Contains(PointToClient(Cursor.Position));
         bool pressed = hover && Capture && (Control.MouseButtons & MouseButtons.Left) != 0;
-        Color fill = !Enabled ? Background : pressed ? Divider : hover ? Hover : Surface;
+        Color fill = !Enabled ? canvas : pressed ? Divider : hover ? Hover : canvas == Surface ? Background : Surface;
         Color ink = Enabled ? tint ?? DesktopTheme.Text : Dimmed;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         using var shape = RoundedRectangle(face, D(6));

@@ -3,34 +3,97 @@ using PlainDesk;
 
 internal static partial class Program
 {
-    private static void CheckPreferences()
+    private static void CheckPreferences(string? capture)
     {
         DesktopPreferences? saved = null;
-        using var settings = new PreferencesDialog(new DesktopPreferences(), DisplayTarget.List(), updated => saved = updated)
+        bool layoutOpened = false;
+        using var settings = new PreferencesDialog(new DesktopPreferences(DisplayId: "disconnected-screen"), DisplayTarget.List(),
+            updated => saved = updated, () => layoutOpened = true)
         {
             StartPosition = FormStartPosition.Manual,
             Location = new Point(Screen.AllScreens.Max(screen => screen.Bounds.Right) + 120, 60)
         };
         settings.Show();
+        settings.ClientSize = new Size(SettingsChrome.Scale(settings, 1000), SettingsChrome.Scale(settings, 586));
+        Application.DoEvents();
+        CheckPage("显示与区域", 5);
+        var monitor = Descendants(settings).OfType<SettingsComboBox>().Single(box => box.AccessibleName == "显示器");
+        Require(monitor.SelectedItem?.ToString()?.Contains("未连接") == true, "preserve the disconnected monitor choice");
+        monitor.Focus();
+        monitor.DroppedDown = true;
+        Require(monitor.DroppedDown && monitor.Items.Count > 1, "the dark selector still opens the native list");
+        CheckDarkSurface(monitor, monitor.Width - SettingsChrome.Scale(monitor, 5));
+        monitor.DroppedDown = false;
+        Capture("display");
+        Click(settings, "阅读与排版");
+        CheckPage("阅读与排版", 3);
+        var size = Descendants(settings).OfType<NumericUpDown>().Single(field => field.AccessibleName == "正文字号（pt）");
+        size.Value = 16;
+        Descendants(settings).OfType<WorkspaceToggle>().Single().Checked = false;
+        Descendants(settings).OfType<ComboBox>().Single(box => box.AccessibleName == "Tab 宽度").SelectedIndex = 4;
+        var preview = Descendants(settings).OfType<SettingsPreview>().Single(control => control.Visible);
+        Require(preview.AccessibleDescription?.Contains("16 pt") == true && preview.AccessibleDescription.Contains("Tab 6 格"),
+            "reading preview follows font size and indentation before saving");
+        Capture("reading");
+        Click(settings, "分屏布局");
+        Require(layoutOpened && saved is null, "open split settings without writing the preference draft");
+        Click(settings, "显示与区域");
+        Descendants(settings).OfType<ComboBox>().Single(box => box.AccessibleName == "常用条目区域").SelectedIndex = 1;
+        Require(Descendants(settings).OfType<SettingsPreview>().Single(control => control.Visible)
+            .AccessibleDescription?.Contains("左侧") == true, "show the pending desktop layout in the preview");
         using var largeFont = new Font(settings.Font.FontFamily, settings.Font.SizeInPoints * 1.5f);
-        CheckLabels();
         settings.Font = largeFont;
-        settings.ClientSize = new Size(settings.ClientSize.Width, 290);
-        CheckLabels();
+        settings.ClientSize = new Size(560, 320);
+        CheckPage("显示与区域", 5);
+        Click(settings, "阅读与排版");
+        CheckPage("阅读与排版", 3);
+        Require(size.Value == 16 && saved is null, "switching pages preserves unsaved settings");
+        Click(settings, "应用");
+        Require(saved is { TextSize: 160, TabWidth: 6, Wrap: false, Reference: ReferencePlacement.Left, DisplayId: "disconnected-screen" },
+            "apply settings from both pages in one save");
 
-        void CheckLabels()
+        void CheckPage(string title, int count)
         {
-            var table = Descendants(settings).OfType<TableLayoutPanel>().Single();
+            Application.DoEvents();
+            var table = Descendants(settings).OfType<TableLayoutPanel>().Single(control => control.Visible);
             var labels = table.Controls.OfType<Label>().ToArray();
-            Require(labels.Length == 8 && labels.All(label => label.Height >= label.GetPreferredSize(Size.Empty).Height &&
+            Require(table.AccessibleName == title + "设置项" && labels.Length == count &&
+                labels.All(label => label.Height >= label.GetPreferredSize(Size.Empty).Height &&
                 label.Right < table.Width && label.Bottom <= table.Height) &&
-                labels.Zip(labels.Skip(1)).All(pair => pair.First.Bottom <= pair.Second.Top),
+                labels.OrderBy(label => label.Top).Zip(labels.OrderBy(label => label.Top).Skip(1))
+                    .All(pair => pair.First.Bottom <= pair.Second.Top),
                 "all setting labels fit without overlapping at the current font size");
             var footer = Descendants(settings).OfType<Button>().Single(button => button.Text == "应用").Parent!;
-            Require(settings.ClientRectangle.Contains(footer.Bounds) && table.Parent!.Bottom <= footer.Top && saved is null,
+            var viewport = Descendants(settings).OfType<Panel>().Single(control => control.AccessibleName == "设置内容");
+            Require(settings.ClientRectangle.Contains(footer.Bounds) && viewport.Bottom <= footer.Top && saved is null,
                 "settings actions stay visible below the scrollable fields without committing anything");
+            foreach (SettingsComboBox box in Descendants(table).OfType<SettingsComboBox>())
+                CheckDarkSurface(box, box.Width - SettingsChrome.Scale(box, 5));
+            foreach (SettingsNumberInput field in Descendants(table).OfType<SettingsNumberInput>())
+                CheckDarkSurface(field.Controls.Cast<Control>().Single(control => control is not TextBox), 1);
         }
-        Console.WriteLine("PASS settings labels, larger fonts and a fixed footer in short windows");
+
+        void Capture(string page)
+        {
+            if (capture is not null)
+                CaptureSettingsWindow(settings, Path.ChangeExtension(capture, $".settings-{page}.png"));
+        }
+        Console.WriteLine("PASS settings navigation, dark native fields, live previews, larger fonts, fixed footer and staged apply");
+    }
+
+    private static void CheckDarkSurface(Control control, int x)
+    {
+        using var image = new Bitmap(control.Width, control.Height);
+        control.DrawToBitmap(image, control.ClientRectangle);
+        Color surface = image.GetPixel(x, control.Height / 4);
+        Require(Math.Max(surface.R, Math.Max(surface.G, surface.B)) < 160, "settings control chrome stays dark");
+    }
+
+    private static void CaptureSettingsWindow(Form window, string path)
+    {
+        using var image = new Bitmap(window.Width, window.Height);
+        window.DrawToBitmap(image, new Rectangle(Point.Empty, window.Size));
+        image.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     }
 
     private static void CheckExtensions(string directory)

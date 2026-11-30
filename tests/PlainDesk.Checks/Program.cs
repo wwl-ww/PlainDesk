@@ -14,12 +14,12 @@ internal static partial class Program
         CheckTextSaveRecovery(Path.Combine(textStorage.Path, "audit"));
         CheckDesktop();
         CheckArrangement();
-        CheckSplitLayout();
+        CheckSplitLayout(args.FirstOrDefault());
         CheckPartitionPersistence(Path.Combine(storage.Path, "partitions"));
         CheckSplitPanelPresentation();
         CheckPartitionModeSwitch(Path.Combine(storage.Path, "partition-mode"));
         CheckWorkspacePresentation();
-        CheckPreferences();
+        CheckPreferences(args.FirstOrDefault());
         CheckDesktopTargets();
         CheckExtensions(storage.Path);
         CheckPanel(args.FirstOrDefault(), storage.Path);
