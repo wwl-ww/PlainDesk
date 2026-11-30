@@ -1,0 +1,282 @@
+import { ComboBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { LayoutPaneView } from "models.slint";
+import { DeskButton, DeskTheme } from "theme.slint";
+
+global LayoutChoices {
+    out property <[string]> kind-keys: ["notes", "view", "blank", "image"];
+    out property <[string]> kind-labels: ["普通", "视图", "留白", "图片"];
+    out property <[string]> directions: ["left", "right", "above", "below"];
+    out property <[string]> source-keys: ["memo", "script", "link", "software", "todo", "tip", "file", "favorites"];
+    out property <[string]> source-labels: ["备忘", "脚本", "链接", "软件", "待办", "贴士", "文件", "收藏"];
+
+    public pure function kind-index(kind: string) -> int {
+        kind == "view" ? 1 : kind == "blank" ? 2 : kind == "image" ? 3 : 0
+    }
+
+    public pure function source-index(source: string) -> int {
+        source == "script" ? 1 : source == "link" ? 2 : source == "software" ? 3
+        : source == "todo" ? 4 : source == "tip" ? 5 : source == "file" ? 6
+        : source == "favorites" ? 7 : 0
+    }
+}
+
+component SettingsLabel inherits Text {
+    color: DeskTheme.subtle;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+export component LayoutSettings inherits Rectangle {
+    in property <[LayoutPaneView]> panes;
+    in property <bool> layout-enabled;
+    in property <int> entry-text-size;
+    in property <bool> entry-wrap;
+    in property <string> status;
+    in property <bool> status-error;
+    callback close();
+    callback toggle(bool) -> bool;
+    callback rename(string, string) -> bool;
+    callback split(string, string, string) -> bool;
+    callback remove(string) -> bool;
+    callback update(string, string, string, string) -> bool;
+    callback text-preferences-changed(int, bool) -> bool;
+
+    private property <string> selected-id;
+    private property <string> draft-name;
+    private property <int> draft-source;
+    private property <string> draft-image-path;
+    private property <bool> confirm-remove;
+
+    public function focus-settings() {
+        root.selected-id = "";
+        root.confirm-remove = false;
+        layout-switch.focus();
+    }
+
+    function select-pane(pane: LayoutPaneView) {
+        root.selected-id = pane.id;
+        root.draft-name = pane.title;
+        pane-kind.current-index = LayoutChoices.kind-index(pane.kind);
+        root.draft-source = LayoutChoices.source-index(pane.source);
+        root.draft-image-path = pane.image-path;
+        root.confirm-remove = false;
+    }
+
+    background: DeskTheme.surface;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: DeskTheme.divider;
+
+    FocusScope {
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.confirm-remove) {
+                    root.confirm-remove = false;
+                } else {
+                    root.close();
+                }
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                vertical-stretch: 0;
+                Text {
+                    text: "桌面布局";
+                    color: DeskTheme.text;
+                    font-size: 20px;
+                    font-weight: 650;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                layout-switch := DeskButton {
+                    text: root.layout-enabled ? "关闭分区布局" : "启用分区布局";
+                    clicked => {
+                        if (root.toggle(!root.layout-enabled)) {
+                            root.selected-id = "";
+                            root.confirm-remove = false;
+                        }
+                    }
+                }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    width: parent.width;
+                    padding-right: 10px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        SettingsLabel {
+                            text: "字号 " + root.entry-text-size / 10.0 + " pt";
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        DeskButton {
+                            text: "−";
+                            label: "减小正文字号";
+                            enabled: root.entry-text-size > 90;
+                            clicked => { root.text-preferences-changed(max(90, root.entry-text-size - 5), root.entry-wrap); }
+                        }
+                        DeskButton {
+                            text: "+";
+                            label: "增大正文字号";
+                            enabled: root.entry-text-size < 180;
+                            clicked => { root.text-preferences-changed(min(180, root.entry-text-size + 5), root.entry-wrap); }
+                        }
+                    }
+                    DeskButton {
+                        text: root.entry-wrap ? "已启用自动折行" : "已关闭自动折行";
+                        accessible-checkable: true;
+                        accessible-checked: root.entry-wrap;
+                        clicked => { root.text-preferences-changed(root.entry-text-size, !root.entry-wrap); }
+                    }
+                    Rectangle { height: 1px; background: DeskTheme.divider; }
+
+                    if root.layout-enabled: SettingsLabel { text: "当前显示器的分区"; }
+                    if root.layout-enabled: ListView {
+                        height: max(37px, min(4, root.panes.length) * 37px);
+                        for pane in root.panes: DeskButton {
+                            width: parent.width;
+                            height: 37px;
+                            text: pane.title + " · " + LayoutChoices.kind-labels[LayoutChoices.kind-index(pane.kind)];
+                            accessible-item-selectable: true;
+                            accessible-item-selected: root.selected-id == pane.id;
+                            quiet: root.selected-id != pane.id;
+                            clicked => { root.select-pane(pane); }
+                        }
+                    }
+
+                    inspector := VerticalLayout {
+                        visible: root.layout-enabled && root.selected-id != "";
+                        spacing: 8px;
+
+                        SettingsLabel { text: "分区名称"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit {
+                                accessible-label: "分区名称";
+                                text <=> root.draft-name;
+                                horizontal-stretch: 1;
+                            }
+                            DeskButton {
+                                text: "重命名";
+                                clicked => { root.rename(root.selected-id, root.draft-name); }
+                            }
+                        }
+                        SettingsLabel { text: "分区类型"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            pane-kind := ComboBox {
+                                model: LayoutChoices.kind-labels;
+                                accessible-label: "分区类型";
+                                horizontal-stretch: 1;
+                            }
+                            if pane-kind.current-index == 1: ComboBox {
+                                model: LayoutChoices.source-labels;
+                                current-index: root.draft-source;
+                                accessible-label: "内容来源";
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                selected => { root.draft-source = self.current-index; }
+                            }
+                        }
+                        if pane-kind.current-index == 3: LineEdit {
+                            accessible-label: "本地图片路径";
+                            placeholder-text: "本地图片路径";
+                            text <=> root.draft-image-path;
+                        }
+                        DeskButton {
+                            text: "应用类型";
+                            clicked => {
+                                root.update(root.selected-id,
+                                    LayoutChoices.kind-keys[pane-kind.current-index],
+                                    LayoutChoices.source-keys[root.draft-source], root.draft-image-path);
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: DeskTheme.divider; }
+                        SettingsLabel { text: "新增分区"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            direction := ComboBox {
+                                model: ["左侧", "右侧", "上方", "下方"];
+                                current-index: 1;
+                                accessible-label: "拆分方向";
+                                horizontal-stretch: 1;
+                            }
+                            added-kind := ComboBox {
+                                model: LayoutChoices.kind-labels;
+                                current-index: 0;
+                                accessible-label: "新增分区类型";
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            DeskButton {
+                                text: "拆分";
+                                clicked => {
+                                    if (root.split(root.selected-id,
+                                        LayoutChoices.directions[direction.current-index],
+                                        LayoutChoices.kind-keys[added-kind.current-index])) {
+                                        root.selected-id = "";
+                                    }
+                                }
+                            }
+                            if root.panes.length > 1 && !root.confirm-remove: DeskButton {
+                                text: "删除分区";
+                                destructive: true;
+                                quiet: true;
+                                clicked => { root.confirm-remove = true; }
+                            }
+                            if root.confirm-remove: DeskButton {
+                                text: "确认删除";
+                                destructive: true;
+                                clicked => {
+                                    if (root.remove(root.selected-id)) {
+                                        root.selected-id = "";
+                                        root.confirm-remove = false;
+                                    }
+                                }
+                            }
+                            if root.confirm-remove: DeskButton {
+                                text: "取消";
+                                clicked => { root.confirm-remove = false; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                vertical-stretch: 0;
+                Text {
+                    text: root.status;
+                    color: root.status-error ? DeskTheme.danger : DeskTheme.success;
+                    font-size: 13px;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    accessible-live-region: polite;
+                }
+                DeskButton {
+                    text: "完成";
+                    primary: true;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+}

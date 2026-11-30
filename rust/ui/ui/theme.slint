@@ -1,0 +1,83 @@
+export global DeskTheme {
+    out property <color> background: #282c34;
+    out property <color> surface: #313640;
+    out property <color> control: #383f4b;
+    out property <color> hover: #414958;
+    out property <color> pressed: #28384e;
+    out property <color> divider: #4b5565;
+    out property <color> text: #dcdfe4;
+    out property <color> subtle: #aeb9c9;
+    out property <color> accent: #91c7f3;
+    out property <color> accent-ink: #20252d;
+    out property <color> success: #72d6b7;
+    out property <color> danger: #f398a0;
+    out property <string> ui-font: "Segoe UI";
+    out property <string> mono-font: "Cascadia Mono";
+}
+
+export component DeskButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> destructive;
+    in property <bool> quiet;
+    callback clicked();
+    forward-focus: keyboard;
+
+    min-height: 34px;
+    preferred-width: max(58px, caption.preferred-width + 24px);
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: keyboard.has-focus ? DeskTheme.accent
+        : root.quiet || root.primary ? transparent
+        : DeskTheme.divider;
+    background: !root.enabled ? transparent
+        : pointer.pressed ? DeskTheme.pressed
+        : pointer.has-hover ? DeskTheme.hover
+        : root.primary ? DeskTheme.accent
+        : root.quiet ? transparent : DeskTheme.control;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) { root.clicked(); }
+    }
+
+    caption := Text {
+        text: root.text;
+        x: 10px;
+        width: max(0px, parent.width - 20px);
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        color: !root.enabled ? DeskTheme.subtle
+            : root.primary && !pointer.has-hover && !pointer.pressed ? DeskTheme.accent-ink
+            : root.destructive ? DeskTheme.danger
+            : DeskTheme.text;
+        font-size: 13px;
+        font-weight: 600;
+        overflow: elide;
+    }
+
+    keyboard := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    pointer := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            keyboard.focus();
+            root.clicked();
+        }
+    }
+}

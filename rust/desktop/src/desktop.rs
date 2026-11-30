@@ -1,0 +1,542 @@
+mod input;
+mod launch;
+mod options;
+mod surfaces;
+
+#[cfg(test)]
+mod smoke;
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::io;
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+use plaindesk_core::{Application, Command, Effect, LayoutEdit, MemoKind, ReferencePlacement};
+use plaindesk_storage::WorkspaceStore;
+use plaindesk_ui::LayoutPaneView;
+use plaindesk_windows::{DesktopHost, Monitor, SystemEvent};
+use slint::{SharedString, Timer};
+
+use crate::persistence::{SaveFinished, SaveWorker};
+use crate::view::{self, Projection, Source};
+use crate::{scripts, settings};
+use launch::open_target;
+use options::Options;
+use surfaces::{Surface, desktop_specs, matches_display, primary_display, windowed_spec};
+
+thread_local! {
+    static SESSION: RefCell<Weak<RefCell<Session>>> = RefCell::default();
+}
+
+fn with_session<T>(apply: impl FnOnce(&mut Session) -> T) -> Option<T> {
+    let session = SESSION.with(|slot| slot.borrow().upgrade())?;
+    let mut session = session.try_borrow_mut().ok()?;
+    Some(apply(&mut session))
+}
+
+fn enqueue(apply: impl FnOnce(&mut Session) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || {
+        with_session(apply);
+    });
+}
+
+pub fn run() -> Result<(), Box<dyn Error>> {
+    let options = Options::read()?;
+    let _instance = if options.windowed {
+        None
+    } else {
+        Some(
+            plaindesk_windows::single_instance()?
+                .ok_or("当前 Windows 会话已有 PlainDesk 桌面实例，请从系统托盘打开。")?,
+        )
+    };
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .renderer_name("software".into())
+        .select()?;
+
+    let store = WorkspaceStore::new(options.data.clone(), options.legacy.clone());
+    let loaded = store.load()?;
+    let extensions = plaindesk_plugins::read_compatible(&options.data, options.legacy.as_deref());
+    let save = SaveWorker::start(store, |event| enqueue(move |session| session.saved(event)))?;
+    let mut warnings = loaded.warnings;
+    warnings.extend(extensions.errors);
+    let session = Rc::new(RefCell::new(Session {
+        app: Application::with_revision(loaded.workspace, loaded.revision),
+        projection: Projection::new(extensions.active),
+        surfaces: BTreeMap::new(),
+        save,
+        saved_revision: loaded.revision,
+        pending_revision: None,
+        exiting: false,
+        windowed: options.windowed,
+        status: warnings.join(" · ").into(),
+        status_error: !warnings.is_empty(),
+    }));
+    SESSION.with(|slot| *slot.borrow_mut() = Rc::downgrade(&session));
+
+    let events = if options.windowed {
+        None
+    } else {
+        match plaindesk_windows::start_events(|event| enqueue(move |session| session.event(event)))
+        {
+            Ok(events) => {
+                if !events.tray_registered() {
+                    session.borrow_mut().windowed = true;
+                    session
+                        .borrow_mut()
+                        .say("系统托盘不可用，已切换到普通窗口。", true);
+                }
+                Some(events)
+            }
+            Err(error) => {
+                session.borrow_mut().windowed = true;
+                session
+                    .borrow_mut()
+                    .say(format!("系统托盘不可用，已切换到普通窗口：{error}"), true);
+                None
+            }
+        }
+    };
+    {
+        session.borrow_mut().reconcile()?;
+    }
+    slint::run_event_loop_until_quit()?;
+    drop(events);
+    Ok(())
+}
+
+struct Session {
+    app: Application,
+    projection: Projection,
+    surfaces: BTreeMap<String, Surface>,
+    save: SaveWorker,
+    saved_revision: u64,
+    pending_revision: Option<u64>,
+    exiting: bool,
+    windowed: bool,
+    status: SharedString,
+    status_error: bool,
+}
+
+impl Session {
+    fn reconcile(&mut self) -> Result<(), Box<dyn Error>> {
+        let specs = if self.windowed {
+            vec![windowed_spec(self.app.workspace())]
+        } else {
+            let mut monitors = plaindesk_windows::monitors()?;
+            if let Some(primary) = primary_display(self.app.workspace(), &monitors) {
+                monitors.swap(0, primary);
+            }
+            self.ensure_layouts(&monitors)?;
+            let specs = desktop_specs(self.app.workspace(), &monitors);
+            if specs.is_empty() {
+                vec![windowed_spec(self.app.workspace())]
+            } else {
+                specs
+            }
+        };
+        self.surfaces.retain(|id, surface| {
+            specs.iter().any(|spec| spec.id == *id)
+                && surface.host.as_ref().map_or_else(
+                    || {
+                        surface
+                            .native
+                            .is_none_or(plaindesk_windows::is_window_alive)
+                    },
+                    DesktopHost::is_window_alive,
+                )
+        });
+        for spec in specs {
+            let id = spec.id.clone();
+            if let Some(surface) = self.surfaces.get_mut(&id) {
+                surface.spec = spec;
+            } else {
+                self.surfaces.insert(id.clone(), Surface::create(spec)?);
+            }
+            self.render(&id);
+            self.place(&id, 5);
+        }
+        Ok(())
+    }
+
+    fn ensure_layouts(&mut self, monitors: &[Monitor]) -> Result<(), Box<dyn Error>> {
+        if !self.app.workspace().partitions_enabled {
+            return Ok(());
+        }
+        let mut changed = false;
+        for monitor in monitors {
+            if !self
+                .app
+                .workspace()
+                .layouts
+                .keys()
+                .any(|key| matches_display(monitor, key))
+            {
+                changed |= self
+                    .app
+                    .dispatch(Command::EditLayout(LayoutEdit::EnsureDisplay {
+                        display_id: monitor.id.clone(),
+                    }))?
+                    .changed;
+            }
+        }
+        if changed {
+            self.request_save();
+        }
+        Ok(())
+    }
+
+    fn render(&mut self, id: &str) {
+        let Some(surface) = self.surfaces.get_mut(id) else {
+            return;
+        };
+        let partitions =
+            self.projection
+                .render(self.app.workspace(), &surface.spec.source, &surface.query);
+        surface.window.set_partitions(view::model(partitions));
+        let workspace = self.app.workspace();
+        let candidate = match &surface.spec.source {
+            Source::Layout(key) => workspace.layouts.get(key),
+            Source::AllEntries => workspace.layouts.values().find(|root| {
+                root.leaves()
+                    .any(|pane| pane.id == workspace.main_partition_id)
+            }),
+            Source::Empty => None,
+        };
+        surface.window.set_has_settings(candidate.is_some());
+        surface
+            .window
+            .set_layout_enabled(workspace.partitions_enabled);
+        surface
+            .window
+            .set_entry_text_size(workspace.preferences.text_size);
+        surface.window.set_entry_wrap(workspace.preferences.wrap);
+        surface
+            .window
+            .set_reference_on_left(workspace.preferences.reference == ReferencePlacement::Left);
+        surface
+            .window
+            .set_reference_width(workspace.preferences.reference_width);
+        let settings = candidate
+            .into_iter()
+            .flat_map(|root| root.leaves())
+            .map(|pane| LayoutPaneView {
+                id: pane.id.as_str().into(),
+                title: pane.caption().into(),
+                kind: settings::kind_name(pane.kind).into(),
+                source: settings::source_name(pane.source).into(),
+                image_path: pane.image_path.as_deref().unwrap_or_default().into(),
+            })
+            .collect();
+        surface.window.set_layout_panes(view::model(settings));
+        surface.window.set_extensions(if surface.spec.extensions {
+            self.projection.extensions.clone()
+        } else {
+            Default::default()
+        });
+        surface
+            .window
+            .set_reference_entries(if surface.spec.extensions {
+                let favorites = workspace
+                    .preferences
+                    .favorites
+                    .iter()
+                    .filter_map(|id| workspace.memo(id))
+                    .collect();
+                view::entry_rows(workspace, favorites, true, &surface.query)
+            } else {
+                Default::default()
+            });
+        surface.window.set_status(self.status.clone());
+        surface.window.set_status_error(self.status_error);
+    }
+
+    fn place(&mut self, id: &str, retries: u8) {
+        let Some(surface) = self.surfaces.get_mut(id) else {
+            return;
+        };
+        match surface.update_host() {
+            Ok(true) => {}
+            Ok(false) if retries > 0 => {
+                let id = id.to_owned();
+                Timer::single_shot(Duration::from_millis(35), move || {
+                    with_session(|session| session.place(&id, retries - 1));
+                });
+            }
+            Ok(false) => self.say("无法取得窗口句柄。", true),
+            Err(error) => {
+                surface.restore_frame();
+                self.say(format!("桌面挂载不可用，已切换到普通窗口：{error}"), true);
+            }
+        }
+    }
+
+    fn say(&mut self, message: impl Into<SharedString>, error: bool) {
+        self.status = message.into();
+        self.status_error = error;
+        for surface in self.surfaces.values() {
+            surface.window.set_status(self.status.clone());
+            surface.window.set_status_error(error);
+        }
+    }
+
+    fn search(&mut self, surface: &str, query: SharedString) {
+        if let Some(window) = self.surfaces.get_mut(surface) {
+            window.query = query;
+            self.render(surface);
+        }
+    }
+
+    fn dispatch(&mut self, surface: &str, command: Command) -> bool {
+        if self.exiting {
+            self.say("正在保存并退出。", false);
+            return false;
+        }
+        let layout = matches!(
+            &command,
+            Command::EditLayout(_) | Command::UpdatePreferences(_)
+        );
+        let change = match self.app.dispatch(command) {
+            Ok(change) => change,
+            Err(error) => {
+                self.say(error.to_string(), true);
+                return false;
+            }
+        };
+        if change.changed {
+            if layout {
+                if let Err(error) = self.reconcile() {
+                    self.say(format!("更新桌面失败：{error}"), true);
+                }
+            } else {
+                for id in self.surfaces.keys().cloned().collect::<Vec<_>>() {
+                    self.render(&id);
+                }
+            }
+            self.request_save();
+        }
+        match change.effect {
+            Some(Effect::CopyText(text)) => {
+                let result = self
+                    .surfaces
+                    .get(surface)
+                    .and_then(|s| s.native)
+                    .ok_or_else(|| io::Error::other("窗口尚未就绪。"))
+                    .and_then(|hwnd| plaindesk_windows::write_clipboard(hwnd, &text));
+                match result {
+                    Ok(()) => self.say("✓ 已复制", false),
+                    Err(error) => self.say(format!("复制失败：{error}"), true),
+                }
+            }
+            Some(Effect::Open { kind, target }) => match open_target(kind, &target) {
+                Ok(()) => self.say("已打开", false),
+                Err(error) => self.say(format!("打开失败：{error}"), true),
+            },
+            Some(Effect::ShowMemo { memo_id }) => self.show_entry(surface, &memo_id),
+            Some(Effect::ReviewScript { memo_id }) => {
+                if let (Some(surface), Some(memo)) = (
+                    self.surfaces.get_mut(surface),
+                    self.app.workspace().memo(&memo_id),
+                ) {
+                    surface.script_under_review = Some((memo.id.clone(), memo.shell));
+                    surface.window.invoke_review_script(
+                        memo.id.as_str().into(),
+                        memo.preview().into(),
+                        memo.text.as_str().into(),
+                    );
+                }
+            }
+            Some(Effect::RunScript { text, shell }) => match scripts::run(text, shell, |result| {
+                enqueue(move |session| match result {
+                    Ok(status) if status.success() => session.say("脚本执行成功", false),
+                    Ok(status) => session.say(format!("脚本执行失败（{status}）"), true),
+                    Err(error) => session.say(format!("无法启动脚本：{error}"), true),
+                });
+            }) {
+                Ok(()) => self.say("脚本运行中…", false),
+                Err(error) => self.say(format!("无法启动脚本：{error}"), true),
+            },
+            None => {}
+        }
+        true
+    }
+
+    fn update_partition(
+        &mut self,
+        surface: &str,
+        id: &str,
+        edit: impl FnOnce(&mut plaindesk_core::Partition) -> Result<(), &'static str>,
+    ) -> bool {
+        let Some(mut pane) = self.app.workspace().partition(id).cloned() else {
+            self.say("找不到该分区。", true);
+            return false;
+        };
+        if let Err(error) = edit(&mut pane) {
+            self.say(error, true);
+            return false;
+        }
+        self.dispatch(
+            surface,
+            Command::EditLayout(LayoutEdit::SetPartition {
+                partition_id: pane.id,
+                name: pane.name,
+                kind: pane.kind,
+                source: pane.source,
+                image_path: pane.image_path,
+            }),
+        )
+    }
+
+    fn show_entry(&self, surface: &str, id: &str) {
+        let workspace = self.app.workspace();
+        let (Some(surface), Some(memo)) = (self.surfaces.get(surface), workspace.memo(id)) else {
+            return;
+        };
+        let body = if memo.kind == MemoKind::Folder {
+            memo.folder_member_ids()
+                .filter_map(|member| workspace.memo(&member))
+                .map(|memo| memo.preview())
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            memo.text.clone()
+        };
+        surface.window.invoke_show_entry(
+            memo.id.as_str().into(),
+            memo.preview().into(),
+            body.into(),
+        );
+    }
+
+    fn activate_entry(&mut self, surface: &str, partition: &str, id: &str) {
+        let memo_id = id.to_owned();
+        let command = if self
+            .app
+            .workspace()
+            .memo(id)
+            .is_some_and(|memo| memo.kind == MemoKind::Folder)
+        {
+            Command::ToggleFolder {
+                memo_id,
+                reference: partition.is_empty(),
+            }
+        } else {
+            Command::InteractMemo { memo_id }
+        };
+        self.dispatch(surface, command);
+    }
+
+    fn confirm_script(&mut self, surface: &str, id: &str, text: &str) {
+        let review = self
+            .surfaces
+            .get_mut(surface)
+            .and_then(|surface| surface.script_under_review.take());
+        if let Some((memo_id, expected_shell)) = review.filter(|(memo_id, _)| memo_id == id) {
+            self.dispatch(
+                surface,
+                Command::RunConfirmedScript {
+                    memo_id,
+                    expected_text: text.to_owned(),
+                    expected_shell,
+                },
+            );
+        }
+    }
+
+    fn request_save(&mut self) {
+        let revision = self.app.revision();
+        if self.pending_revision != Some(revision) {
+            self.pending_revision = Some(revision);
+            self.save.request(revision, self.app.workspace());
+            self.say("正在保存…", false);
+        }
+    }
+
+    fn saved(&mut self, event: SaveFinished) {
+        let is_latest = self.pending_revision == Some(event.revision);
+        if is_latest {
+            self.pending_revision = None;
+        }
+        match event.result {
+            Ok(()) => {
+                self.saved_revision = event.revision;
+                if self.exiting && self.app.revision() == event.revision {
+                    let _ = slint::quit_event_loop();
+                } else if is_latest {
+                    self.say("已保存", false);
+                }
+            }
+            Err(error) if is_latest => {
+                self.exiting = false;
+                self.say(format!("保存失败，可再次关闭窗口重试：{error}"), true);
+            }
+            Err(_) => {}
+        }
+    }
+
+    fn exit(&mut self) {
+        if self
+            .surfaces
+            .values()
+            .any(|surface| surface.window.get_has_unsaved_entry())
+        {
+            self.say("请先保存条目，或取消编辑后退出。", true);
+            return;
+        }
+        if self.saved_revision == self.app.revision() {
+            let _ = slint::quit_event_loop();
+        } else {
+            self.exiting = true;
+            self.request_save();
+        }
+    }
+
+    fn open(&mut self, search: bool) {
+        let Some(surface) = self
+            .surfaces
+            .values()
+            .find(|s| s.spec.primary)
+            .or_else(|| self.surfaces.values().next())
+        else {
+            return;
+        };
+        let result = if surface.host.as_ref().is_some_and(DesktopHost::is_attached) {
+            plaindesk_windows::show_desktop()
+        } else {
+            Ok(())
+        }
+        .and_then(|()| {
+            surface
+                .native
+                .map(plaindesk_windows::focus)
+                .unwrap_or(Ok(()))
+        });
+        if search {
+            surface.window.invoke_focus_search();
+        }
+        if let Err(error) = result {
+            self.say(format!("无法聚焦窗口：{error}"), true);
+        }
+    }
+
+    fn event(&mut self, event: SystemEvent) {
+        match event {
+            SystemEvent::QuickMemo => self.open(true),
+            SystemEvent::OpenWindow => self.open(false),
+            SystemEvent::ShowDesktop => {
+                if let Err(error) = plaindesk_windows::show_desktop() {
+                    self.say(error.to_string(), true);
+                }
+            }
+            SystemEvent::ExitRequested => self.exit(),
+            SystemEvent::DisplayChanged | SystemEvent::ExplorerRestarted => {
+                if let Err(error) = self.reconcile() {
+                    self.say(format!("更新桌面失败：{error}"), true);
+                }
+            }
+        }
+    }
+}

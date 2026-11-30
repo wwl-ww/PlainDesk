@@ -1,0 +1,48 @@
+export struct BranchView {
+    id: string,
+    name: string,
+}
+
+export struct EntryView {
+    id: string,
+    title: string,
+    preview: string,
+    body: string,
+    kind: string,
+    label: string,
+    completed: bool,
+    emphasized: bool,
+    color: color,
+    favorite: bool,
+    script-shell: string,
+    folder-expanded: bool,
+    folder-member: bool,
+}
+
+export struct PartitionView {
+    id: string,
+    title: string,
+    kind: string,
+    image: image,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    branches: [BranchView],
+    active-branch: int,
+    entries: [EntryView],
+}
+
+export struct ExtensionView {
+    id: string,
+    title: string,
+    body: string,
+}
+
+export struct LayoutPaneView {
+    id: string,
+    title: string,
+    kind: string,
+    source: string,
+    image-path: string,
+}

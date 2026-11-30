@@ -1,0 +1,8 @@
+[package]
+name = "plaindesk-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+uuid = { version = "1", features = ["v4"] }

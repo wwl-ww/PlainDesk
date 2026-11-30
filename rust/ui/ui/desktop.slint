@@ -1,0 +1,387 @@
+import { LineEdit, ListView, TextEdit } from "std-widgets.slint";
+import { BranchEditor, EntryEditor, EntryReader } from "editor.slint";
+import { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionView } from "models.slint";
+import { EntryRow, PartitionPane } from "partition.slint";
+import { LayoutSettings } from "settings.slint";
+import { DeskButton, DeskTheme } from "theme.slint";
+
+export { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionView }
+
+component References inherits Rectangle {
+    in property <[ExtensionView]> extensions;
+    in property <[EntryView]> entries;
+    in property <length> text-size;
+    in property <bool> wrap;
+    callback activate-entry(string);
+    callback edit-entry(EntryView);
+    background: DeskTheme.surface;
+    border-radius: 7px;
+    border-color: DeskTheme.divider;
+    border-width: 1px;
+    clip: true;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        Text {
+            text: root.entries.length > 0 ? "常用条目" : "参考";
+            font-size: 15px;
+            font-weight: 650;
+            color: DeskTheme.text;
+            vertical-stretch: 0;
+        }
+        if root.entries.length > 0: ListView {
+            vertical-stretch: 2;
+            for entry in root.entries: EntryRow {
+                entry: entry;
+                text-size: root.text-size;
+                wrap: root.wrap;
+                activate => { root.activate-entry(entry.id); }
+                edit => { root.edit-entry(entry); }
+            }
+        }
+        if root.extensions.length > 0: ListView {
+            vertical-stretch: 1;
+            for item in root.extensions: VerticalLayout {
+                spacing: 6px;
+                padding-bottom: 12px;
+                Text {
+                    text: item.title;
+                    font-weight: 650;
+                    color: DeskTheme.text;
+                    overflow: elide;
+                }
+                TextEdit {
+                    height: 100px;
+                    accessible-label: item.title;
+                    read-only: true;
+                    text: item.body;
+                    font-family: DeskTheme.mono-font;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+export component DesktopWindow inherits Window {
+    in property <[PartitionView]> partitions;
+    in property <[ExtensionView]> extensions;
+    in property <[EntryView]> reference-entries;
+    in property <bool> reference-on-left;
+    in property <int> reference-width: 320;
+    in property <bool> frameless;
+    in property <bool> has-settings;
+    in property <bool> layout-enabled;
+    in property <[LayoutPaneView]> layout-panes;
+    in property <int> entry-text-size: 115;
+    in property <bool> entry-wrap: true;
+    in-out property <string> status;
+    in property <bool> status-error;
+    in-out property <string> search-query;
+
+    callback branch-selected(string, string);
+    callback search-edited(string);
+    callback settings-requested();
+    callback entry-activated(string, string);
+    callback copy-entry(string);
+    callback create-branch(string, string) -> bool;
+    callback entry-saved(string, string, string, string, string, string) -> bool;
+    callback entry-deleted(string) -> bool;
+    callback favorite-toggled(string) -> bool;
+    callback entry-moved(string, string) -> bool;
+    callback script-confirmed(string, string);
+    callback layout-enabled-changed(bool) -> bool;
+    callback layout-renamed(string, string) -> bool;
+    callback layout-split(string, string, string) -> bool;
+    callback layout-removed(string) -> bool;
+    callback layout-updated(string, string, string, string) -> bool;
+    callback text-preferences-changed(int, bool) -> bool;
+
+    private property <string> editor-mode;
+    private property <string> editor-partition-id;
+    private property <string> editor-entry-id;
+    private property <EntryView> original-entry;
+    private property <length> entry-font-size: clamp(root.entry-text-size, 90, 180) * 2px / 15;
+    out property <bool> has-unsaved-entry: root.editor-mode == "entry" && (
+        entry-form.draft-title != root.original-entry.title
+        || entry-form.body != root.original-entry.body
+        || entry-form.kind != root.original-entry.kind
+        || entry-form.script-shell != root.original-entry.script-shell
+    );
+
+    public function focus-search() {
+        if (root.editor-mode == "") {
+            search.focus();
+            search.select-all();
+        }
+    }
+
+    public function show-entry(id: string, heading: string, body: string) {
+        root.status = "";
+        root.editor-entry-id = id;
+        entry-reader.heading = heading;
+        entry-reader.body = body;
+        root.editor-mode = "reader";
+        entry-reader.focus-reader();
+    }
+
+    public function review-script(id: string, heading: string, body: string) {
+        root.show-entry(id, heading, body);
+        root.editor-mode = "script";
+    }
+
+    function edit-entry(partition-id: string, entry: EntryView) {
+        root.status = "";
+        root.editor-partition-id = partition-id;
+        root.editor-entry-id = entry.id;
+        entry-form.draft-title = entry.title;
+        entry-form.body = entry.body;
+        entry-form.kind = entry.kind == "" ? "memo" : entry.kind;
+        entry-form.favorite = entry.favorite;
+        entry-form.script-shell = entry.script-shell == "cmd" ? "cmd" : "powershell";
+        root.original-entry = {
+            title: entry-form.draft-title,
+            body: entry-form.body,
+            kind: entry-form.kind,
+            script-shell: entry-form.script-shell,
+        };
+        root.editor-mode = "entry";
+        entry-form.focus-editor();
+    }
+
+    function close-editor() {
+        root.editor-mode = "";
+        root.editor-partition-id = "";
+        root.editor-entry-id = "";
+        entry-form.draft-title = "";
+        entry-form.body = "";
+        root.original-entry = {};
+        branch-form.name = "";
+        entry-reader.body = "";
+        search.focus();
+    }
+
+    function clear-search() {
+        root.search-query = "";
+        root.search-edited("");
+        search.focus();
+    }
+
+    title: "PlainDesk";
+    no-frame: root.frameless;
+    background: DeskTheme.background;
+    default-font-family: DeskTheme.ui-font;
+    default-font-size: 14px;
+    preferred-width: 1120px;
+    preferred-height: 700px;
+    min-width: 360px;
+    min-height: 360px;
+
+    FocusScope {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (root.editor-mode == "") {
+                if (event.modifiers.control && event.text.to-lowercase() == "f") {
+                    root.focus-search();
+                    return accept;
+                }
+                if (event.text == Key.Escape && root.search-query != "") {
+                    root.clear-search();
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            visible: root.editor-mode == "";
+
+            HorizontalLayout {
+                height: 34px;
+                spacing: 8px;
+                Text {
+                    text: "PlainDesk";
+                    font-family: DeskTheme.mono-font;
+                    font-size: 17px;
+                    font-weight: 700;
+                    color: DeskTheme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                search := LineEdit {
+                    enabled: root.editor-mode == "";
+                    width: min(340px, max(92px, root.width * 0.35));
+                    placeholder-text: "搜索条目";
+                    input-type: InputType.search;
+                    accessible-label: "搜索条目";
+                    text <=> root.search-query;
+                    edited => { root.search-edited(self.text); }
+                }
+                if root.search-query != "": DeskButton {
+                    text: "清空";
+                    label: "清空搜索";
+                    quiet: true;
+                    clicked => { root.clear-search(); }
+                }
+                if root.has-settings: DeskButton {
+                    text: "设置";
+                    quiet: true;
+                    clicked => {
+                        root.status = "";
+                        root.editor-mode = "layout";
+                        root.settings-requested();
+                        layout-form.focus-settings();
+                    }
+                }
+            }
+
+            content := Rectangle {
+                vertical-stretch: 1;
+                property <bool> show-reference: root.extensions.length > 0 || root.reference-entries.length > 0;
+                property <bool> side-reference: self.width >= 760px;
+                property <length> sidebar-width: min(clamp(root.reference-width, 220, 520) * 1px,
+                    max(0px, self.width - 368px));
+                property <length> reference-height: min(174px, self.height * 0.31);
+
+                workspace := Rectangle {
+                    x: content.show-reference && content.side-reference && root.reference-on-left
+                        ? content.sidebar-width + 8px : 0px;
+                    y: 0px;
+                    width: parent.width - (content.show-reference && content.side-reference
+                        ? content.sidebar-width + 8px : 0px);
+                    height: parent.height - (content.show-reference && !content.side-reference
+                        ? content.reference-height + 8px : 0px);
+                    clip: true;
+                    for partition in root.partitions: PartitionPane {
+                        partition: partition;
+                        filtering: root.search-query != "";
+                        text-size: root.entry-font-size;
+                        wrap: root.entry-wrap;
+                        x: parent.width * partition.left;
+                        y: parent.height * partition.top;
+                        width: max(0px, parent.width * partition.width - 6px);
+                        height: max(0px, parent.height * partition.height - 6px);
+                        branch-selected(branch) => { root.branch-selected(partition.id, branch); }
+                        create-branch => {
+                            root.status = "";
+                            root.editor-partition-id = partition.id;
+                            branch-form.name = "";
+                            root.editor-mode = "branch";
+                            branch-form.focus-editor();
+                        }
+                        activate-entry(entry) => { root.entry-activated(partition.id, entry); }
+                        edit-entry(entry) => { root.edit-entry(partition.id, entry); }
+                        add-entry => { root.edit-entry(partition.id, { kind: "memo" }); }
+                    }
+                }
+
+                if content.show-reference: References {
+                    x: content.side-reference && !root.reference-on-left ? workspace.width + 8px : 0px;
+                    y: content.side-reference ? 0px : workspace.height + 8px;
+                    width: content.side-reference ? content.sidebar-width : parent.width;
+                    height: content.side-reference ? parent.height : content.reference-height;
+                    extensions: root.extensions;
+                    entries: root.reference-entries;
+                    text-size: root.entry-font-size;
+                    wrap: root.entry-wrap;
+                    activate-entry(id) => { root.entry-activated("", id); }
+                    edit-entry(entry) => { root.edit-entry("", entry); }
+                }
+            }
+
+            Text {
+                height: 22px;
+                text: root.status;
+                color: root.status-error ? DeskTheme.danger : DeskTheme.success;
+                font-size: 13px;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-live-region: polite;
+            }
+        }
+
+        entry-form := EntryEditor {
+            visible: root.editor-mode == "entry";
+            width: min(660px, max(0px, root.width - 32px));
+            height: min(540px, max(0px, root.height - 32px));
+            x: (parent.width - self.width) / 2;
+            y: 16px;
+            editing-existing: root.editor-entry-id != "";
+            status: root.status;
+            status-error: root.status-error;
+            text-size: root.entry-font-size;
+            wrap: root.entry-wrap;
+            cancel => { root.close-editor(); }
+            copy-body => { root.copy-entry(root.editor-entry-id); }
+            toggle-favorite => { root.favorite-toggled(root.editor-entry-id) }
+            move(direction) => { root.entry-moved(root.editor-entry-id, direction); }
+            save => {
+                if (root.entry-saved(root.editor-partition-id, root.editor-entry-id,
+                    self.draft-title, self.body, self.kind, self.script-shell)) {
+                    root.close-editor();
+                }
+            }
+            remove => {
+                if (root.entry-deleted(root.editor-entry-id)) { root.close-editor(); }
+            }
+        }
+
+        branch-form := BranchEditor {
+            visible: root.editor-mode == "branch";
+            width: min(420px, max(0px, root.width - 32px));
+            height: min(250px, max(0px, root.height - 32px));
+            x: (parent.width - self.width) / 2;
+            y: 16px;
+            error-message: root.status-error ? root.status : "";
+            cancel => { root.close-editor(); }
+            create => {
+                if (root.create-branch(root.editor-partition-id, self.name)) { root.close-editor(); }
+            }
+        }
+        entry-reader := EntryReader {
+            visible: root.editor-mode == "reader" || root.editor-mode == "script";
+            width: min(660px, max(0px, root.width - 32px));
+            height: min(540px, max(0px, root.height - 32px));
+            x: (parent.width - self.width) / 2;
+            y: 16px;
+            status: root.status;
+            status-error: root.status-error;
+            script-review: root.editor-mode == "script";
+            text-size: root.entry-font-size;
+            wrap: root.entry-wrap;
+            close => { root.close-editor(); }
+            copy-body => { root.copy-entry(root.editor-entry-id); }
+            run-script => { root.script-confirmed(root.editor-entry-id, self.body); }
+        }
+        layout-form := LayoutSettings {
+            visible: root.editor-mode == "layout";
+            width: min(600px, max(0px, root.width - 32px));
+            height: min(600px, max(0px, root.height - 32px));
+            x: (parent.width - self.width) / 2;
+            y: 16px;
+            panes: root.layout-panes;
+            layout-enabled: root.layout-enabled;
+            entry-text-size: root.entry-text-size;
+            entry-wrap: root.entry-wrap;
+            status: root.status;
+            status-error: root.status-error;
+            close => { root.close-editor(); }
+            toggle(enabled) => { root.layout-enabled-changed(enabled) }
+            rename(id, name) => { root.layout-renamed(id, name) }
+            split(id, direction, kind) => { root.layout-split(id, direction, kind) }
+            remove(id) => { root.layout-removed(id) }
+            update(id, kind, source, path) => { root.layout-updated(id, kind, source, path) }
+            text-preferences-changed(size, wrap) => { root.text-preferences-changed(size, wrap) }
+        }
+    }
+}
