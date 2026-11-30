@@ -1,0 +1,266 @@
+import { ComboBox, ScrollView } from "std-widgets.slint";
+import { ClassicIcon, DeskTheme } from "theme.slint";
+
+export global FormTheme {
+    out property <string> font: DeskTheme.ui-font;
+    out property <length> font-size: 13.333px;
+    out property <color> muted: DeskTheme.subtle;
+    out property <color> dimmed: DeskTheme.dimmed;
+    out property <color> accent: DeskTheme.accent;
+    out property <color> focus: DeskTheme.accent-hover;
+    out property <color> hover: DeskTheme.hover;
+    out property <color> gold: DeskTheme.prompt-gold;
+    out property <color> warning: DeskTheme.warning;
+    out property <color> danger: DeskTheme.danger;
+}
+
+export component ClassicFieldLabel inherits Text {
+    color: FormTheme.muted;
+    font-family: FormTheme.font;
+    font-size: FormTheme.font-size;
+    font-weight: 400;
+    vertical-alignment: center;
+    vertical-stretch: 0;
+    overflow: elide;
+    height: 23px;
+}
+
+export component ClassicLineField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> label;
+    in property <string> placeholder;
+    in property <length> inset: 12px;
+    in property <color> fill: DeskTheme.surface;
+    callback accepted();
+    callback edited();
+
+    min-width: 0px;
+    height: 38px;
+    vertical-stretch: 0;
+    horizontal-stretch: 1;
+    border-width: 1px;
+    border-radius: 10px;
+    border-color: input.has-focus ? FormTheme.accent : DeskTheme.divider;
+    background: fill;
+    clip: true;
+    forward-focus: input;
+
+    Text {
+        x: root.inset;
+        width: max(0px, parent.width - 2 * root.inset);
+        height: parent.height;
+        text: root.text == "" && input.preedit-text == "" ? root.placeholder : "";
+        color: FormTheme.muted;
+        font-family: FormTheme.font;
+        font-size: FormTheme.font-size;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    input := TextInput {
+        x: root.inset;
+        width: max(0px, parent.width - 2 * root.inset);
+        height: parent.height;
+        font-family: FormTheme.font;
+        font-size: FormTheme.font-size;
+        color: DeskTheme.text;
+        selection-background-color: FormTheme.accent;
+        selection-foreground-color: DeskTheme.accent-ink;
+        single-line: true;
+        vertical-alignment: center;
+        accessible-label: root.label;
+        accessible-placeholder-text: root.placeholder;
+        accepted => { root.accepted(); }
+        edited => { root.edited(); }
+    }
+}
+
+export component ClassicBodyField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> label;
+    in property <string> font: FormTheme.font;
+    in property <length> font-size: 15.333px;
+    in property <bool> wrap: true;
+    in property <bool> read-only;
+    in property <length> inset-left: 14px;
+    in property <length> inset-top: 10px;
+    in property <length> inset-right: 14px;
+    in property <length> inset-bottom: 10px;
+
+    background: DeskTheme.surface;
+    border-width: read-only ? 0px : 1px;
+    border-radius: read-only ? 14px : 10px;
+    border-color: input.has-focus ? FormTheme.accent : DeskTheme.divider;
+    min-height: 58px;
+    forward-focus: input;
+
+    scroll := ScrollView {
+        x: root.inset-left;
+        y: root.inset-top;
+        width: max(0px, parent.width - root.inset-left - root.inset-right);
+        height: max(0px, parent.height - root.inset-top - root.inset-bottom);
+        content-width: root.wrap ? self.visible-width : max(self.visible-width, input.preferred-width);
+        content-height: max(self.visible-height, input.preferred-height);
+
+        input := TextInput {
+            width: scroll.content-width;
+            height: scroll.content-height;
+            font-family: root.font;
+            font-size: root.font-size;
+            color: DeskTheme.text;
+            single-line: false;
+            read-only: root.read-only;
+            wrap: root.wrap ? word-wrap : no-wrap;
+            selection-background-color: FormTheme.accent;
+            selection-foreground-color: DeskTheme.accent-ink;
+            page-height: scroll.visible-height;
+            accessible-label: root.label;
+            cursor-position-changed(point) => {
+                if (point.x + scroll.content-x < 0px) {
+                    scroll.content-x = min(0px, max(scroll.visible-width - self.width, -point.x));
+                } else if (point.x + scroll.content-x > scroll.visible-width) {
+                    scroll.content-x = min(0px, max(scroll.visible-width - self.width, scroll.visible-width - point.x));
+                }
+                if (point.y + scroll.content-y < 0px) {
+                    scroll.content-y = min(0px, max(scroll.visible-height - self.height, -point.y));
+                } else if (point.y + scroll.content-y > scroll.visible-height - root.font-size) {
+                    scroll.content-y = min(0px, max(scroll.visible-height - self.height,
+                        scroll.visible-height - point.y - root.font-size));
+                }
+            }
+        }
+    }
+}
+
+export component ClassicSettingsButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <string> label: root.text;
+    in property <bool> prominent;
+    in property <bool> enabled: true;
+    in property <color> tint: DeskTheme.text;
+    in property <color> base: DeskTheme.background;
+    callback clicked();
+
+    min-height: 34px;
+    preferred-width: max(40px, wording.preferred-width + (root.icon == "" ? 16px : 39px));
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    forward-focus: keyboard;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    face := Rectangle {
+        x: 1px;
+        y: 1px;
+        width: max(0px, parent.width - 2px);
+        height: max(0px, parent.height - 2px);
+        background: !root.enabled ? DeskTheme.surface
+            : root.prominent ? (pointer.pressed ? FormTheme.warning : FormTheme.gold)
+            : pointer.pressed ? DeskTheme.surface
+            : pointer.has-hover ? FormTheme.hover : root.base;
+        border-radius: 7px;
+        border-width: keyboard.has-focus ? 1px : 0px;
+        border-color: FormTheme.focus;
+        property <color> ink: !root.enabled ? FormTheme.dimmed
+            : root.prominent ? DeskTheme.accent-ink : root.tint;
+
+        HorizontalLayout {
+            padding-left: 7px;
+            padding-right: 7px;
+            spacing: 8px;
+            alignment: center;
+            if root.icon != "": ClassicIcon {
+                name: root.icon;
+                tint: face.ink;
+                width: 16px;
+                height: 16px;
+                cross-axis-self-alignment: center;
+            }
+            wording := Text {
+                text: root.text;
+                color: face.ink;
+                font-family: FormTheme.font;
+                font-size: FormTheme.font-size;
+                font-weight: 400;
+                vertical-alignment: center;
+                overflow: elide;
+                visible: root.text != "";
+            }
+        }
+    }
+    keyboard := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    pointer := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            keyboard.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component ClassicSelect inherits Rectangle {
+    in property <[string]> options;
+    in property <string> label;
+    in-out property <int> selected-index <=> combo.current-index;
+    callback selected(int);
+
+    min-width: 0px;
+    height: 30px;
+    vertical-stretch: 0;
+    horizontal-stretch: 1;
+    forward-focus: combo;
+
+    VerticalLayout {
+        combo := ComboBox {
+            min-width: 0px;
+            min-height: 0px;
+            vertical-stretch: 1;
+            model: root.options;
+            accessible-label: root.label;
+            selected => { root.selected(self.current-index); }
+        }
+    }
+
+    Rectangle {
+        border-width: 1px;
+        border-radius: 6px;
+        border-color: combo.has-focus ? FormTheme.focus : DeskTheme.divider;
+        background: DeskTheme.accent-ink;
+        x: 1px;
+        y: 1px;
+        width: max(0px, parent.width - 2px);
+        height: max(0px, parent.height - 2px);
+
+        ClassicFieldLabel {
+            x: 9px;
+            width: max(0px, parent.width - 33px);
+            height: parent.height;
+            text: combo.current-value;
+            color: DeskTheme.text;
+            accessible-role: none;
+        }
+        ClassicIcon {
+            x: parent.width - 22px;
+            y: (parent.height - 12px) / 2;
+            width: 12px;
+            height: 12px;
+            name: "chevron";
+            tint: FormTheme.muted;
+            accessible-role: none;
+        }
+    }
+}

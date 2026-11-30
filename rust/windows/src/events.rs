@@ -34,7 +34,8 @@ const HOTKEY_ID: i32 = 1;
 const TRAY_ID: u32 = 1;
 const OPEN: usize = 1;
 const DESKTOP: usize = 2;
-const EXIT: usize = 3;
+const SETTINGS: usize = 3;
+const EXIT: usize = 4;
 const CLASS_NAME: *const u16 = w!("PlainDesk.Rust.SystemEvents");
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -44,6 +45,7 @@ pub enum SystemEvent {
     ExplorerRestarted,
     OpenWindow,
     ShowDesktop,
+    SettingsRequested,
     ExitRequested,
 }
 
@@ -318,6 +320,7 @@ fn tray_menu(window: HWND, anchor: Option<POINT>) -> Option<SystemEvent> {
         let mut cursor = anchor.unwrap_or_default();
         let ready = AppendMenuW(menu, MF_STRING, OPEN, w!("打开窗口")) != 0
             && AppendMenuW(menu, MF_STRING, DESKTOP, w!("转到桌面")) != 0
+            && AppendMenuW(menu, MF_STRING, SETTINGS, w!("桌面设置")) != 0
             && AppendMenuW(menu, MF_SEPARATOR, 0, null()) != 0
             && AppendMenuW(menu, MF_STRING, EXIT, w!("退出 PlainDesk")) != 0
             && (anchor.is_some() || GetCursorPos(&mut cursor) != 0);
@@ -340,6 +343,7 @@ fn tray_menu(window: HWND, anchor: Option<POINT>) -> Option<SystemEvent> {
         match selection {
             OPEN => Some(SystemEvent::OpenWindow),
             DESKTOP => Some(SystemEvent::ShowDesktop),
+            SETTINGS => Some(SystemEvent::SettingsRequested),
             EXIT => Some(SystemEvent::ExitRequested),
             _ => None,
         }

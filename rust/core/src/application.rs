@@ -1,6 +1,6 @@
 use crate::{
-    Branch, LayoutEdit, Memo, MemoKind, Partition, PartitionKind, Preferences, ScriptShell,
-    Workspace, folders,
+    Branch, LayoutEdit, Memo, MemoColor, MemoKind, Partition, PartitionKind, Preferences,
+    ScriptShell, Workspace, folders,
 };
 use uuid::Uuid;
 
@@ -37,6 +37,11 @@ pub enum Command {
     SetFavorite {
         memo_id: String,
         favorite: bool,
+    },
+    SetMemoAppearance {
+        memo_id: String,
+        color: MemoColor,
+        emphasized: bool,
     },
     EditLayout(LayoutEdit),
     UpdatePreferences(Preferences),
@@ -259,6 +264,18 @@ impl Application {
                         favorites.retain(|id| id != &memo_id);
                     }
                 }
+                (changed, None)
+            }
+            Command::SetMemoAppearance {
+                memo_id,
+                color,
+                emphasized,
+            } => {
+                let index = self.find_memo(&memo_id)?;
+                let memo = &mut self.workspace.memos[index];
+                let changed = memo.color != color || memo.emphasized != emphasized;
+                memo.color = color;
+                memo.emphasized = emphasized;
                 (changed, None)
             }
             Command::EditLayout(edit) => (self.workspace.edit_layout(edit)?, None),

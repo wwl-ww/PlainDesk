@@ -2,10 +2,12 @@
 
 mod desktop;
 mod events;
+mod fonts;
 mod monitors;
 
 pub use desktop::{DesktopHost, focus, is_window_alive};
 pub use events::{SystemEvent, SystemEvents, start_events};
+pub use fonts::preferred_mono_font;
 pub use monitors::{Monitor, Rect, monitors};
 
 use std::ffi::OsString;

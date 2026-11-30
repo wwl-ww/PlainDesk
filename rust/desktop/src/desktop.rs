@@ -15,9 +15,8 @@ use std::time::Duration;
 
 use plaindesk_core::{Application, Command, Effect, LayoutEdit, MemoKind, ReferencePlacement};
 use plaindesk_storage::WorkspaceStore;
-use plaindesk_ui::LayoutPaneView;
 use plaindesk_windows::{DesktopHost, Monitor, SystemEvent};
-use slint::{SharedString, Timer};
+use slint::{Model, SharedString, Timer};
 
 use crate::persistence::{SaveFinished, SaveWorker};
 use crate::view::{self, Projection, Source};
@@ -74,6 +73,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         windowed: options.windowed,
         status: warnings.join(" · ").into(),
         status_error: !warnings.is_empty(),
+        feedback_serial: 0,
     }));
     SESSION.with(|slot| *slot.borrow_mut() = Rc::downgrade(&session));
 
@@ -119,6 +119,7 @@ struct Session {
     windowed: bool,
     status: SharedString,
     status_error: bool,
+    feedback_serial: u64,
 }
 
 impl Session {
@@ -206,10 +207,18 @@ impl Session {
             }),
             Source::Empty => None,
         };
-        surface.window.set_has_settings(candidate.is_some());
+        surface
+            .window
+            .set_has_settings(candidate.is_some() && workspace.partitions_enabled);
         surface
             .window
             .set_layout_enabled(workspace.partitions_enabled);
+        surface
+            .window
+            .set_mono_font(plaindesk_windows::preferred_mono_font().into());
+        surface
+            .window
+            .set_list_width(workspace.preferences.list_width);
         surface
             .window
             .set_entry_text_size(workspace.preferences.text_size);
@@ -217,39 +226,37 @@ impl Session {
         surface
             .window
             .set_reference_on_left(workspace.preferences.reference == ReferencePlacement::Left);
+        surface.window.set_reference_placement(
+            settings::reference_name(workspace.preferences.reference).into(),
+        );
         surface
             .window
             .set_reference_width(workspace.preferences.reference_width);
-        let settings = candidate
-            .into_iter()
-            .flat_map(|root| root.leaves())
-            .map(|pane| LayoutPaneView {
-                id: pane.id.as_str().into(),
-                title: pane.caption().into(),
-                kind: settings::kind_name(pane.kind).into(),
-                source: settings::source_name(pane.source).into(),
-                image_path: pane.image_path.as_deref().unwrap_or_default().into(),
-            })
-            .collect();
-        surface.window.set_layout_panes(view::model(settings));
-        surface.window.set_extensions(if surface.spec.extensions {
+        surface
+            .window
+            .set_layout_panes(view::layout_panes(candidate));
+        let reference_visible = surface.spec.extensions
+            && !matches!(&surface.spec.source, Source::Layout(_))
+            && (workspace.preferences.reference != ReferencePlacement::Hidden
+                || workspace.preferences.reference_display_id.is_some()
+                || self.projection.extensions.row_count() != 0);
+        surface.window.set_reference_visible(reference_visible);
+        surface.window.set_extensions(if reference_visible {
             self.projection.extensions.clone()
         } else {
             Default::default()
         });
-        surface
-            .window
-            .set_reference_entries(if surface.spec.extensions {
-                let favorites = workspace
-                    .preferences
-                    .favorites
-                    .iter()
-                    .filter_map(|id| workspace.memo(id))
-                    .collect();
-                view::entry_rows(workspace, favorites, true, &surface.query)
-            } else {
-                Default::default()
-            });
+        surface.window.set_reference_entries(if reference_visible {
+            let favorites = workspace
+                .preferences
+                .favorites
+                .iter()
+                .filter_map(|id| workspace.memo(id))
+                .collect();
+            view::entry_rows(workspace, favorites, true, &surface.query)
+        } else {
+            Default::default()
+        });
         surface.window.set_status(self.status.clone());
         surface.window.set_status_error(self.status_error);
     }
@@ -299,6 +306,12 @@ impl Session {
             &command,
             Command::EditLayout(_) | Command::UpdatePreferences(_)
         );
+        let feedback_entry = match &command {
+            Command::CopyMemo { memo_id } | Command::InteractMemo { memo_id } => {
+                Some(memo_id.clone())
+            }
+            _ => None,
+        };
         let change = match self.app.dispatch(command) {
             Ok(change) => change,
             Err(error) => {
@@ -327,12 +340,12 @@ impl Session {
                     .ok_or_else(|| io::Error::other("窗口尚未就绪。"))
                     .and_then(|hwnd| plaindesk_windows::write_clipboard(hwnd, &text));
                 match result {
-                    Ok(()) => self.say("✓ 已复制", false),
+                    Ok(()) => self.feedback(surface, feedback_entry.as_deref(), "copied"),
                     Err(error) => self.say(format!("复制失败：{error}"), true),
                 }
             }
             Some(Effect::Open { kind, target }) => match open_target(kind, &target) {
-                Ok(()) => self.say("已打开", false),
+                Ok(()) => self.feedback(surface, feedback_entry.as_deref(), "success"),
                 Err(error) => self.say(format!("打开失败：{error}"), true),
             },
             Some(Effect::ShowMemo { memo_id }) => self.show_entry(surface, &memo_id),
@@ -359,9 +372,32 @@ impl Session {
                 Ok(()) => self.say("脚本运行中…", false),
                 Err(error) => self.say(format!("无法启动脚本：{error}"), true),
             },
+            None if change.changed => self.feedback(surface, feedback_entry.as_deref(), "success"),
             None => {}
         }
         true
+    }
+
+    fn feedback(&mut self, surface_id: &str, entry: Option<&str>, kind: &'static str) {
+        let (Some(surface), Some(entry)) = (self.surfaces.get_mut(surface_id), entry) else {
+            return;
+        };
+        self.feedback_serial = self.feedback_serial.wrapping_add(1);
+        let generation = self.feedback_serial;
+        surface.feedback_generation = generation;
+        surface.window.set_feedback_entry(entry.into());
+        surface.window.set_feedback_kind(kind.into());
+        let surface_id = surface_id.to_owned();
+        Timer::single_shot(Duration::from_millis(1_500), move || {
+            with_session(|session| {
+                if let Some(surface) = session.surfaces.get_mut(&surface_id)
+                    && surface.feedback_generation == generation
+                {
+                    surface.window.set_feedback_entry(SharedString::default());
+                    surface.window.set_feedback_kind(SharedString::default());
+                }
+            });
+        });
     }
 
     fn update_partition(
@@ -526,6 +562,12 @@ impl Session {
         match event {
             SystemEvent::QuickMemo => self.open(true),
             SystemEvent::OpenWindow => self.open(false),
+            SystemEvent::SettingsRequested => {
+                self.open(false);
+                if let Some(primary) = self.surfaces.values().find(|surface| surface.spec.primary) {
+                    primary.window.invoke_open_settings();
+                }
+            }
             SystemEvent::ShowDesktop => {
                 if let Err(error) = plaindesk_windows::show_desktop() {
                     self.say(error.to_string(), true);

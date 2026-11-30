@@ -36,6 +36,7 @@ fn slint_branch_edit_persists_through_clean_exit() {
         windowed: true,
         status: SharedString::default(),
         status_error: false,
+        feedback_serial: 0,
     }));
     SESSION.with(|slot| *slot.borrow_mut() = Rc::downgrade(&session));
     session.borrow_mut().reconcile().unwrap();

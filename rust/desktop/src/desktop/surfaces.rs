@@ -24,6 +24,7 @@ pub(super) struct Surface {
     pub(super) spec: SurfaceSpec,
     pub(super) query: SharedString,
     pub(super) script_under_review: Option<(String, ScriptShell)>,
+    pub(super) feedback_generation: u64,
 }
 
 impl Surface {
@@ -40,6 +41,7 @@ impl Surface {
             spec,
             query: SharedString::default(),
             script_under_review: None,
+            feedback_generation: 0,
         })
     }
 

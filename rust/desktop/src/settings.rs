@@ -1,4 +1,21 @@
-use plaindesk_core::{PartitionContent, PartitionKind};
+use plaindesk_core::{PartitionContent, PartitionKind, ReferencePlacement};
+
+pub fn reference_name(placement: ReferencePlacement) -> &'static str {
+    match placement {
+        ReferencePlacement::Hidden => "hidden",
+        ReferencePlacement::Left => "left",
+        ReferencePlacement::Right => "right",
+    }
+}
+
+pub fn parse_reference(value: &str) -> Option<ReferencePlacement> {
+    match value {
+        "hidden" => Some(ReferencePlacement::Hidden),
+        "left" => Some(ReferencePlacement::Left),
+        "right" => Some(ReferencePlacement::Right),
+        _ => None,
+    }
+}
 
 pub fn kind_name(kind: PartitionKind) -> &'static str {
     match kind {

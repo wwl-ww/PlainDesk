@@ -5,7 +5,7 @@ use std::rc::Rc;
 use plaindesk_core::{
     FolderRow, Memo, MemoColor, MemoKind, Partition, PartitionKind, ScriptShell, Workspace,
 };
-use plaindesk_ui::{BranchView, EntryView, ExtensionView, PartitionView};
+use plaindesk_ui::{BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionView};
 use slint::{Color, Image, ModelRc, SharedString, VecModel};
 
 pub fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
@@ -25,6 +25,15 @@ struct Area {
     top: f32,
     width: f32,
     height: f32,
+}
+
+impl Area {
+    const FULL: Self = Self {
+        left: 0.0,
+        top: 0.0,
+        width: 1.0,
+        height: 1.0,
+    };
 }
 
 pub struct Projection {
@@ -55,12 +64,6 @@ impl Projection {
         source: &Source,
         query: &str,
     ) -> Vec<PartitionView> {
-        let area = Area {
-            left: 0.0,
-            top: 0.0,
-            width: 1.0,
-            height: 1.0,
-        };
         let mut rows = Vec::new();
         match source {
             Source::Empty => {}
@@ -74,56 +77,26 @@ impl Projection {
                     false,
                     query,
                 ),
-                ..geometry(area)
+                ..geometry(Area::FULL)
             }),
             Source::Layout(key) => {
                 if let Some(root) = workspace.layouts.get(key) {
-                    self.arrange(workspace, root, query, area, &mut rows);
+                    layout_areas(root, Area::FULL, &mut |partition, area| {
+                        rows.push(self.partition_view(workspace, partition, query, area));
+                    });
                 }
             }
         }
         rows
     }
 
-    fn arrange(
+    fn partition_view(
         &mut self,
         workspace: &Workspace,
         partition: &Partition,
         query: &str,
         area: Area,
-        rows: &mut Vec<PartitionView>,
-    ) {
-        if let Some(split) = &partition.split {
-            let ratio = split.ratio.clamp(0.05, 0.95) as f32;
-            let (first, second) = if split.side_by_side {
-                let cut = area.width * ratio;
-                (
-                    Area { width: cut, ..area },
-                    Area {
-                        left: area.left + cut,
-                        width: area.width - cut,
-                        ..area
-                    },
-                )
-            } else {
-                let cut = area.height * ratio;
-                (
-                    Area {
-                        height: cut,
-                        ..area
-                    },
-                    Area {
-                        top: area.top + cut,
-                        height: area.height - cut,
-                        ..area
-                    },
-                )
-            };
-            self.arrange(workspace, &split.first, query, first, rows);
-            self.arrange(workspace, &split.second, query, second, rows);
-            return;
-        }
-
+    ) -> PartitionView {
         let (branches, active_branch) = if partition.kind == PartitionKind::Notes {
             let mut branches = vec![BranchView {
                 id: SharedString::default(),
@@ -157,7 +130,7 @@ impl Projection {
                     .clone()
             })
             .unwrap_or_default();
-        rows.push(PartitionView {
+        PartitionView {
             id: partition.id.as_str().into(),
             title: partition.caption().into(),
             kind: crate::settings::kind_name(partition.kind).into(),
@@ -171,8 +144,62 @@ impl Projection {
                 query,
             ),
             ..geometry(area)
+        }
+    }
+}
+
+pub fn layout_panes(root: Option<&Partition>) -> ModelRc<LayoutPaneView> {
+    let mut rows = Vec::new();
+    if let Some(root) = root {
+        layout_areas(root, Area::FULL, &mut |pane, area| {
+            rows.push(LayoutPaneView {
+                id: pane.id.as_str().into(),
+                title: pane.caption().into(),
+                kind: crate::settings::kind_name(pane.kind).into(),
+                source: crate::settings::source_name(pane.source).into(),
+                image_path: pane.image_path.as_deref().unwrap_or_default().into(),
+                left: area.left,
+                top: area.top,
+                width: area.width,
+                height: area.height,
+            });
         });
     }
+    model(rows)
+}
+
+fn layout_areas(partition: &Partition, area: Area, place: &mut impl FnMut(&Partition, Area)) {
+    let Some(split) = &partition.split else {
+        place(partition, area);
+        return;
+    };
+    let ratio = split.ratio.clamp(0.05, 0.95) as f32;
+    let (first, second) = if split.side_by_side {
+        let cut = area.width * ratio;
+        (
+            Area { width: cut, ..area },
+            Area {
+                left: area.left + cut,
+                width: area.width - cut,
+                ..area
+            },
+        )
+    } else {
+        let cut = area.height * ratio;
+        (
+            Area {
+                height: cut,
+                ..area
+            },
+            Area {
+                top: area.top + cut,
+                height: area.height - cut,
+                ..area
+            },
+        )
+    };
+    layout_areas(&split.first, first, place);
+    layout_areas(&split.second, second, place);
 }
 
 fn geometry(area: Area) -> PartitionView {
@@ -226,6 +253,7 @@ pub fn entry_rows(
     reference: bool,
     query: &str,
 ) -> ModelRc<EntryView> {
+    let preview_query = query.trim().to_lowercase();
     let favorites: HashSet<_> = workspace
         .preferences
         .favorites
@@ -236,12 +264,18 @@ pub fn entry_rows(
         workspace
             .folder_rows(entries, reference, query)
             .into_iter()
-            .map(|row| entry(&row, favorites.contains(row.memo.id.as_str())))
+            .map(|row| {
+                entry(
+                    &row,
+                    favorites.contains(row.memo.id.as_str()),
+                    &preview_query,
+                )
+            })
             .collect(),
     )
 }
 
-fn entry(row: &FolderRow<'_>, favorite: bool) -> EntryView {
+fn entry(row: &FolderRow<'_>, favorite: bool, query: &str) -> EntryView {
     let memo = row.memo;
     let label = match (memo.kind, memo.shell) {
         (MemoKind::Script, ScriptShell::Cmd) => "CMD",
@@ -250,16 +284,19 @@ fn entry(row: &FolderRow<'_>, favorite: bool) -> EntryView {
     };
     let color = match memo.color {
         MemoColor::Default => Color::default(),
-        MemoColor::Blue => Color::from_rgb_u8(113, 179, 245),
-        MemoColor::Purple => Color::from_rgb_u8(201, 146, 234),
-        MemoColor::Green => Color::from_rgb_u8(151, 204, 122),
-        MemoColor::Gold => Color::from_rgb_u8(232, 194, 118),
-        MemoColor::Red => Color::from_rgb_u8(242, 139, 143),
+        MemoColor::Blue => Color::from_rgb_u8(0x91, 0xc7, 0xf3),
+        MemoColor::Purple => Color::from_rgb_u8(0xbd, 0xa6, 0xe8),
+        MemoColor::Green => Color::from_rgb_u8(0x59, 0xc9, 0xa5),
+        MemoColor::Gold => Color::from_rgb_u8(0xe5, 0xc0, 0x7b),
+        MemoColor::Red => Color::from_rgb_u8(0xf3, 0x98, 0xa0),
     };
     EntryView {
         id: memo.id.as_str().into(),
         title: memo.title.as_deref().unwrap_or_default().into(),
-        preview: row.caption.unwrap_or_else(|| memo.preview()).into(),
+        preview: row
+            .caption
+            .map(SharedString::from)
+            .unwrap_or_else(|| memo_preview(memo, query)),
         body: memo.text.as_str().into(),
         kind: kind_name(memo.kind).into(),
         label: label.into(),
@@ -270,5 +307,46 @@ fn entry(row: &FolderRow<'_>, favorite: bool) -> EntryView {
         script_shell: script_shell_name(memo.shell).into(),
         folder_expanded: row.expanded,
         folder_member: row.is_member,
+    }
+}
+
+fn memo_preview(memo: &Memo, query: &str) -> SharedString {
+    if memo.kind == MemoKind::Folder {
+        return memo.preview().into();
+    }
+    let source = memo
+        .title
+        .as_deref()
+        .filter(|title| !title.trim().is_empty())
+        .unwrap_or(&memo.text);
+    let mut remaining = source;
+    let (heading, continued) = loop {
+        let Some(end) = remaining.find(['\r', '\n']) else {
+            break (remaining, false);
+        };
+        let (line, tail) = remaining.split_at(end);
+        remaining = tail.strip_prefix("\r\n").unwrap_or(&tail[1..]);
+        if !line.trim().is_empty() {
+            break (line, !remaining.is_empty());
+        }
+    };
+    if !query.is_empty()
+        && let Some(excerpt) = memo
+            .text
+            .lines()
+            .map(str::trim)
+            .find(|line| *line != heading.trim() && line.to_lowercase().contains(query))
+    {
+        return if heading.trim().is_empty() {
+            excerpt.into()
+        } else {
+            format!("{excerpt}  ·  {}", heading.trim()).into()
+        };
+    }
+    let heading = heading.replace('\t', "    ");
+    if continued {
+        format!("{heading}…").into()
+    } else {
+        heading.into()
     }
 }

@@ -1,4 +1,6 @@
-use plaindesk_core::{Command, LayoutEdit, MemoPosition, ScriptShell, SplitDirection, Workspace};
+use plaindesk_core::{
+    Command, LayoutEdit, MemoColor, MemoPosition, ScriptShell, SplitDirection, Workspace,
+};
 use plaindesk_ui::DesktopWindow;
 use slint::{CloseRequestResponse, ComponentHandle};
 
@@ -100,6 +102,49 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
         .unwrap_or(false)
     });
     let surface = id.to_owned();
+    window.on_entry_color_changed(move |id, color| {
+        let color = match color.as_str() {
+            "default" => MemoColor::Default,
+            "blue" => MemoColor::Blue,
+            "purple" => MemoColor::Purple,
+            "green" => MemoColor::Green,
+            "gold" => MemoColor::Gold,
+            "red" => MemoColor::Red,
+            _ => return false,
+        };
+        with_session(|session| {
+            let Some(memo) = session.app.workspace().memo(&id) else {
+                return false;
+            };
+            session.dispatch(
+                &surface,
+                Command::SetMemoAppearance {
+                    memo_id: id.to_string(),
+                    color,
+                    emphasized: memo.emphasized,
+                },
+            )
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_entry_emphasis_toggled(move |id| {
+        with_session(|session| {
+            let Some(memo) = session.app.workspace().memo(&id) else {
+                return false;
+            };
+            session.dispatch(
+                &surface,
+                Command::SetMemoAppearance {
+                    memo_id: id.to_string(),
+                    color: memo.color,
+                    emphasized: !memo.emphasized,
+                },
+            )
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
     window.on_entry_moved(move |id, direction| {
         let position = match direction.as_str() {
             "first" => MemoPosition::First,
@@ -125,6 +170,27 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
             let mut preferences = session.app.workspace().preferences.clone();
             preferences.text_size = size;
             preferences.wrap = wrap;
+            session.dispatch(&surface, Command::UpdatePreferences(preferences))
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_reference_placement_changed(move |placement| {
+        let Some(placement) = settings::parse_reference(&placement) else {
+            return false;
+        };
+        with_session(|session| {
+            let mut preferences = session.app.workspace().preferences.clone();
+            preferences.reference = placement;
+            session.dispatch(&surface, Command::UpdatePreferences(preferences))
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_list_width_changed(move |width| {
+        with_session(|session| {
+            let mut preferences = session.app.workspace().preferences.clone();
+            preferences.list_width = width;
             session.dispatch(&surface, Command::UpdatePreferences(preferences))
         })
         .unwrap_or(false)

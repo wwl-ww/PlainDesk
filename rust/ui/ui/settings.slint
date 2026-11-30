@@ -1,13 +1,13 @@
-import { ComboBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+import { ClassicFieldLabel, ClassicLineField, ClassicSelect, ClassicSettingsButton, FormTheme } from "form-chrome.slint";
 import { LayoutPaneView } from "models.slint";
-import { DeskButton, DeskTheme } from "theme.slint";
+import { ClassicIcon, DeskTheme } from "theme.slint";
 
 global LayoutChoices {
     out property <[string]> kind-keys: ["notes", "view", "blank", "image"];
-    out property <[string]> kind-labels: ["普通", "视图", "留白", "图片"];
-    out property <[string]> directions: ["left", "right", "above", "below"];
-    out property <[string]> source-keys: ["memo", "script", "link", "software", "todo", "tip", "file", "favorites"];
-    out property <[string]> source-labels: ["备忘", "脚本", "链接", "软件", "待办", "贴士", "文件", "收藏"];
+    out property <[string]> kind-labels: ["普通分区", "视图分区", "空白分区", "图片分区"];
+    out property <[string]> source-keys: ["memo", "script", "link", "software", "file", "todo", "tip", "favorites"];
+    out property <[string]> source-labels: ["备忘", "脚本", "链接", "软件", "文件", "待办", "贴士", "收藏"];
 
     public pure function kind-index(kind: string) -> int {
         kind == "view" ? 1 : kind == "blank" ? 2 : kind == "image" ? 3 : 0
@@ -15,15 +15,213 @@ global LayoutChoices {
 
     public pure function source-index(source: string) -> int {
         source == "script" ? 1 : source == "link" ? 2 : source == "software" ? 3
-        : source == "todo" ? 4 : source == "tip" ? 5 : source == "file" ? 6
+        : source == "file" ? 4 : source == "todo" ? 5 : source == "tip" ? 6
         : source == "favorites" ? 7 : 0
     }
 }
 
-component SettingsLabel inherits Text {
-    color: DeskTheme.subtle;
-    font-size: 13px;
-    font-weight: 600;
+component LayoutSwitch inherits Rectangle {
+    in property <bool> checked;
+    callback clicked();
+    width: 145px;
+    height: 34px;
+    forward-focus: keyboard;
+    accessible-role: checkbox;
+    accessible-label: "在所有显示器启用分区桌面";
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.clicked(); }
+
+    track := Rectangle {
+        x: 4px;
+        y: 8px;
+        width: 33px;
+        height: 18px;
+        border-radius: 9px;
+        background: root.checked ? FormTheme.accent : DeskTheme.divider;
+        border-width: keyboard.has-focus ? 1px : 0px;
+        border-color: DeskTheme.text;
+        Rectangle {
+            x: root.checked ? 18px : 3px;
+            y: 3px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: root.checked ? DeskTheme.accent-ink : DeskTheme.text;
+        }
+    }
+    ClassicFieldLabel {
+        x: 46px;
+        height: parent.height;
+        text: "分屏桌面";
+        color: DeskTheme.text;
+    }
+    keyboard := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { keyboard.focus(); root.clicked(); }
+    }
+}
+
+component PreviewPane inherits Rectangle {
+    in property <LayoutPaneView> pane;
+    in property <bool> chosen;
+    callback selected();
+
+    border-radius: 6px;
+    border-width: root.chosen ? 2px : keyboard.has-focus ? 1px : 0px;
+    border-color: keyboard.has-focus ? FormTheme.focus : FormTheme.gold;
+    background: root.chosen ? FormTheme.gold.with-alpha(0.188)
+        : FormTheme.accent.with-alpha(pointer.has-hover ? 0.133 : 0.078);
+    clip: true;
+    accessible-role: button;
+    accessible-label: root.pane.title;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.chosen;
+    accessible-action-default => { root.selected(); }
+    forward-focus: keyboard;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        if root.pane.kind != "blank" && root.width >= 90px: ClassicIcon {
+            name: root.pane.kind == "view" ? "search" : root.pane.kind == "image" ? "image" : "note";
+            tint: root.chosen ? FormTheme.gold : FormTheme.accent;
+            width: 15px;
+            height: 15px;
+            cross-axis-self-alignment: center;
+        }
+        ClassicFieldLabel {
+            text: root.pane.title;
+            color: DeskTheme.text;
+            horizontal-stretch: 1;
+            height: parent.height;
+            accessible-role: none;
+        }
+    }
+    keyboard := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.selected();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    pointer := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { keyboard.focus(); root.selected(); }
+    }
+}
+
+component LayoutCanvas inherits Rectangle {
+    in property <[LayoutPaneView]> panes;
+    in property <string> selected-id;
+    in property <string> display-role: "主屏";
+    in property <int> display-width;
+    in property <int> display-height;
+    callback selected(LayoutPaneView);
+
+    border-width: 1px;
+    border-color: DeskTheme.divider;
+    background: DeskTheme.accent-ink;
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 10px;
+
+        ClassicFieldLabel {
+            text: "布局画布";
+            font-size: 16px;
+            font-weight: 700;
+            height: 34px;
+            color: DeskTheme.text;
+        }
+        Rectangle {
+            height: 32px;
+            background: DeskTheme.background;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                ClassicFieldLabel {
+                    text: root.display-role;
+                    height: 32px;
+                    horizontal-stretch: 1;
+                    color: DeskTheme.text;
+                }
+                if root.display-width > 0 && root.display-height > 0: ClassicFieldLabel {
+                    text: root.display-width + " × " + root.display-height;
+                    height: 32px;
+                    font-family: DeskTheme.mono-font;
+                    font-size: 12px;
+                }
+            }
+        }
+
+        viewport := Rectangle {
+            property <float> display-aspect: root.display-width > 0 && root.display-height > 0
+                ? root.display-width / root.display-height : 16.0 / 9.0;
+            background: DeskTheme.surface;
+            vertical-stretch: 1;
+            clip: true;
+
+            for row in ceil(viewport.height / 18px): Rectangle {
+                y: row * 18px;
+                height: 1px;
+                for column in ceil(viewport.width / 18px): Rectangle {
+                    x: column * 18px;
+                    width: 1px;
+                    height: 1px;
+                    background: DeskTheme.divider.with-alpha(0.267);
+                }
+            }
+
+            screen := Rectangle {
+                // The canvas fits the monitor without distorting its aspect ratio.
+                width: max(0px, min(parent.width - 24px, (parent.height - 22px) * viewport.display-aspect));
+                height: self.width / viewport.display-aspect;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 9px;
+                border-width: 1px;
+                border-color: DeskTheme.divider;
+                background: DeskTheme.background;
+                clip: true;
+
+                for pane in root.panes: PreviewPane {
+                    pane: pane;
+                    x: parent.width * pane.left + 3px;
+                    y: parent.height * pane.top + 3px;
+                    width: max(0px, parent.width * pane.width - 6px);
+                    height: max(0px, parent.height * pane.height - 6px);
+                    chosen: root.selected-id == pane.id;
+                    selected => { root.selected(pane); }
+                }
+            }
+        }
+
+        ClassicFieldLabel {
+            text: "选择一个分区，即可调整它的名称和位置。";
+            height: 28px;
+        }
+    }
+}
+
+struct SplitAction {
+    key: string,
+    label: string,
 }
 
 export component LayoutSettings inherits Rectangle {
@@ -31,8 +229,13 @@ export component LayoutSettings inherits Rectangle {
     in property <bool> layout-enabled;
     in property <int> entry-text-size;
     in property <bool> entry-wrap;
+    in property <string> reference-placement: "hidden";
+    in property <int> list-width: 740;
     in property <string> status;
     in property <bool> status-error;
+    in property <string> display-role: "主屏";
+    in property <int> display-width;
+    in property <int> display-height;
     callback close();
     callback toggle(bool) -> bool;
     callback rename(string, string) -> bool;
@@ -40,241 +243,416 @@ export component LayoutSettings inherits Rectangle {
     callback remove(string) -> bool;
     callback update(string, string, string, string) -> bool;
     callback text-preferences-changed(int, bool) -> bool;
+    callback reference-placement-changed(string) -> bool;
+    callback list-width-changed(int) -> bool;
 
     private property <string> selected-id;
+    private property <int> selected-kind;
+    private property <string> original-name;
     private property <string> draft-name;
     private property <int> draft-source;
     private property <string> draft-image-path;
     private property <bool> confirm-remove;
+    private property <bool> show-text-settings;
+    private property <bool> changed-layout;
+    private property <[SplitAction]> split-actions: [
+        { key: "left", label: "向左拆分" }, { key: "right", label: "向右拆分" },
+        { key: "above", label: "向上拆分" }, { key: "below", label: "向下拆分" },
+    ];
 
     public function focus-settings() {
-        root.selected-id = "";
-        root.confirm-remove = false;
+        root.select-first();
+        root.changed-layout = false;
+        root.show-text-settings = false;
         layout-switch.focus();
+    }
+
+    function select-first() {
+        if (root.panes.length > 0) {
+            root.select-pane(root.panes[0]);
+        } else {
+            root.selected-id = "";
+            root.confirm-remove = false;
+        }
     }
 
     function select-pane(pane: LayoutPaneView) {
         root.selected-id = pane.id;
+        root.selected-kind = LayoutChoices.kind-index(pane.kind);
+        root.original-name = pane.title;
         root.draft-name = pane.title;
-        pane-kind.current-index = LayoutChoices.kind-index(pane.kind);
         root.draft-source = LayoutChoices.source-index(pane.source);
         root.draft-image-path = pane.image-path;
         root.confirm-remove = false;
     }
 
-    background: DeskTheme.surface;
-    border-radius: 7px;
+    function save-name() {
+        if (root.draft-name != root.original-name && root.rename(root.selected-id, root.draft-name)) {
+            root.original-name = root.draft-name;
+            root.changed-layout = true;
+        }
+    }
+
+    background: DeskTheme.background;
     border-width: 1px;
     border-color: DeskTheme.divider;
+    clip: true;
 
     FocusScope {
         focus-on-tab-navigation: false;
         capture-key-pressed(event) => {
             if (event.text == Key.Escape) {
-                if (root.confirm-remove) {
-                    root.confirm-remove = false;
-                } else {
-                    root.close();
-                }
+                if (root.confirm-remove) { root.confirm-remove = false; }
+                else { root.close(); }
                 return accept;
             }
             return reject;
         }
 
         VerticalLayout {
-            padding: 16px;
-            spacing: 10px;
-
-            HorizontalLayout {
-                spacing: 8px;
-                vertical-stretch: 0;
-                Text {
-                    text: "桌面布局";
-                    color: DeskTheme.text;
-                    font-size: 20px;
-                    font-weight: 650;
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
-                }
-                layout-switch := DeskButton {
-                    text: root.layout-enabled ? "关闭分区布局" : "启用分区布局";
-                    clicked => {
-                        if (root.toggle(!root.layout-enabled)) {
-                            root.selected-id = "";
-                            root.confirm-remove = false;
-                        }
+            Rectangle {
+                height: 30px;
+                background: DeskTheme.accent-ink;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    ClassicFieldLabel {
+                        text: "PlainDesk 分屏布局";
+                        height: 30px;
+                        horizontal-stretch: 1;
+                        color: DeskTheme.text;
+                    }
+                    ClassicSettingsButton {
+                        width: 42px;
+                        height: 30px;
+                        icon: "cancel";
+                        label: "关闭";
+                        base: DeskTheme.accent-ink;
+                        clicked => { root.close(); }
                     }
                 }
             }
 
-            ScrollView {
+            VerticalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 14px;
+                padding-bottom: 8px;
                 vertical-stretch: 1;
-                VerticalLayout {
-                    width: parent.width;
-                    padding-right: 10px;
-                    spacing: 8px;
 
+                Rectangle {
+                    height: 85px;
+                    ClassicFieldLabel {
+                        text: "分屏布局";
+                        height: 44px;
+                        width: max(0px, parent.width - 157px);
+                        font-size: 30.666px;
+                        font-weight: 700;
+                        color: DeskTheme.text;
+                    }
+                    layout-switch := LayoutSwitch {
+                        x: max(0px, parent.width - self.width);
+                        y: 17px;
+                        checked: root.layout-enabled;
+                        clicked => {
+                            if (root.toggle(!root.layout-enabled)) {
+                                root.changed-layout = true;
+                                root.select-first();
+                            }
+                        }
+                    }
+                    ClassicFieldLabel {
+                        y: 44px;
+                        height: 24px;
+                        text: "选择一个分区，即可调整它的名称和位置。";
+                    }
+                }
+
+                work := Rectangle {
+                    property <bool> horizontal: self.width >= 790px && self.height >= 330px;
+                    property <length> dock-size: self.horizontal ? clamp(self.width * 0.29, 260px, 310px)
+                        : min(285px, max(0px, self.height - min(self.height / 2, 120px) - 16px));
+                    vertical-stretch: 1;
+
+                    LayoutCanvas {
+                        width: work.horizontal ? max(0px, parent.width - work.dock-size - 16px) : parent.width;
+                        height: work.horizontal ? parent.height : max(0px, parent.height - work.dock-size - 16px);
+                        panes: root.panes;
+                        selected-id: root.selected-id;
+                        display-role: root.display-role;
+                        display-width: root.display-width;
+                        display-height: root.display-height;
+                        selected(pane) => { root.select-pane(pane); }
+                    }
+
+                    Rectangle {
+                        x: work.horizontal ? parent.width - work.dock-size : 0px;
+                        y: work.horizontal ? 0px : parent.height - work.dock-size;
+                        width: work.horizontal ? work.dock-size : parent.width;
+                        height: work.horizontal ? parent.height : work.dock-size;
+                        background: DeskTheme.surface;
+                        clip: true;
+
+                        ScrollView {
+                            content-width: self.visible-width;
+                            content-height: inspector-content.preferred-height;
+
+                            inspector-content := VerticalLayout {
+                                width: parent.width;
+                                padding: 16px;
+                                spacing: 0px;
+
+                                ClassicFieldLabel {
+                                    text: root.selected-id == "" ? "无可用分区"
+                                        : root.display-role + " · " + LayoutChoices.kind-labels[root.selected-kind];
+                                    color: FormTheme.gold;
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                    height: 38px;
+                                }
+                                Rectangle { background: DeskTheme.divider; height: 1px; }
+                                Rectangle { height: 10px; }
+
+                                if root.selected-id != "": VerticalLayout {
+                                    spacing: 0px;
+
+                                    ClassicFieldLabel { text: "分区名称"; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        ClassicLineField {
+                                            height: 36px;
+                                            border-radius: 7px;
+                                            fill: DeskTheme.accent-ink;
+                                            inset: 11px;
+                                            label: "分区名称";
+                                            text <=> root.draft-name;
+                                            accepted => { root.save-name(); }
+                                        }
+                                        ClassicSettingsButton {
+                                            width: 36px;
+                                            height: 36px;
+                                            enabled: root.draft-name != root.original-name;
+                                            icon: "check";
+                                            label: "重命名";
+                                            clicked => { root.save-name(); }
+                                        }
+                                    }
+
+                                    Rectangle { height: 8px; }
+                                    ClassicFieldLabel { text: "分区类型"; }
+                                    pane-kind := ClassicSelect {
+                                        options: LayoutChoices.kind-labels;
+                                        label: "分区类型";
+                                        selected-index <=> root.selected-kind;
+                                    }
+                                    if pane-kind.selected-index == 1: VerticalLayout {
+                                        padding-top: 8px;
+                                        ClassicFieldLabel { text: "内容来源"; }
+                                        ClassicSelect {
+                                            options: LayoutChoices.source-labels;
+                                            label: "内容来源";
+                                            selected-index <=> root.draft-source;
+                                        }
+                                    }
+                                    if pane-kind.selected-index == 3: VerticalLayout {
+                                        padding-top: 8px;
+                                        ClassicFieldLabel { text: "图片"; }
+                                        ClassicLineField {
+                                            height: 34px;
+                                            fill: DeskTheme.accent-ink;
+                                            border-radius: 7px;
+                                            label: "本地图片路径";
+                                            placeholder: "本地图片路径";
+                                            text <=> root.draft-image-path;
+                                        }
+                                    }
+
+                                    ClassicSettingsButton {
+                                        base: DeskTheme.surface;
+                                        text: "应用类型";
+                                        icon: "check";
+                                        clicked => {
+                                            if (root.update(root.selected-id,
+                                                LayoutChoices.kind-keys[pane-kind.selected-index],
+                                                LayoutChoices.source-keys[root.draft-source], root.draft-image-path)) {
+                                                root.changed-layout = true;
+                                            }
+                                        }
+                                    }
+                                    Rectangle { height: 10px; }
+                                    ClassicFieldLabel { text: "新建分区类型"; }
+                                    added-kind := ClassicSelect {
+                                        options: LayoutChoices.kind-labels;
+                                        selected-index: 0;
+                                        label: "新建分区类型";
+                                    }
+                                    ClassicFieldLabel { text: "添加方向"; }
+                                    HorizontalLayout {
+                                        height: 42px;
+                                        spacing: 6px;
+                                        for action in root.split-actions: ClassicSettingsButton {
+                                            horizontal-stretch: 1;
+                                            height: 42px;
+                                            base: DeskTheme.background;
+                                            label: action.label;
+                                            icon: action.key == "above" ? "up"
+                                                : action.key == "below" ? "down" : action.key;
+                                            clicked => {
+                                                if (root.split(root.selected-id, action.key,
+                                                    LayoutChoices.kind-keys[added-kind.selected-index])) {
+                                                    root.changed-layout = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Rectangle { height: 8px; }
+                                    HorizontalLayout {
+                                        height: 42px;
+                                        spacing: 6px;
+                                        ClassicSettingsButton {
+                                            base: DeskTheme.background;
+                                            icon: "trash";
+                                            text: root.confirm-remove ? "确认删除" : "删除分区";
+                                            label: root.selected-kind == 0 ? "删除分区，保留里面的条目" : self.text;
+                                            tint: FormTheme.danger;
+                                            height: 42px;
+                                            horizontal-stretch: 1;
+                                            enabled: root.panes.length > 1;
+                                            clicked => {
+                                                if (root.confirm-remove) {
+                                                    if (root.remove(root.selected-id)) {
+                                                        root.changed-layout = true;
+                                                        root.select-first();
+                                                    }
+                                                } else {
+                                                    root.confirm-remove = true;
+                                                }
+                                            }
+                                        }
+                                        if root.confirm-remove: ClassicSettingsButton {
+                                            text: "取消";
+                                            icon: "cancel";
+                                            base: DeskTheme.background;
+                                            height: 42px;
+                                            clicked => { root.confirm-remove = false; }
+                                        }
+                                    }
+                                }
+
+                                Rectangle { height: 12px; }
+                                Rectangle { background: DeskTheme.divider; height: 1px; }
+                                ClassicSettingsButton {
+                                    icon: "settings";
+                                    text: "桌面设置";
+                                    base: DeskTheme.surface;
+                                    accessible-expandable: true;
+                                    accessible-expanded: root.show-text-settings;
+                                    clicked => { root.show-text-settings = !root.show-text-settings; }
+                                }
+                                if root.show-text-settings: VerticalLayout {
+                                    ClassicFieldLabel { text: "常用条目区域"; }
+                                    ClassicSelect {
+                                        options: ["隐藏", "放在列表左侧", "放在列表右侧"];
+                                        label: "常用条目区域";
+                                        selected-index: root.reference-placement == "left" ? 1
+                                            : root.reference-placement == "right" ? 2 : 0;
+                                        selected(index) => {
+                                            root.reference-placement-changed(index == 1 ? "left"
+                                                : index == 2 ? "right" : "hidden");
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        ClassicFieldLabel {
+                                            height: 34px;
+                                            text: "列表宽度 " + root.list-width + " px";
+                                            horizontal-stretch: 1;
+                                        }
+                                        ClassicSettingsButton {
+                                            text: "−";
+                                            label: "缩小列表宽度";
+                                            base: DeskTheme.surface;
+                                            enabled: root.list-width > 420;
+                                            clicked => { root.list-width-changed(max(420, root.list-width - 20)); }
+                                        }
+                                        ClassicSettingsButton {
+                                            text: "+";
+                                            label: "增大列表宽度";
+                                            base: DeskTheme.surface;
+                                            enabled: root.list-width < 1200;
+                                            clicked => { root.list-width-changed(min(1200, root.list-width + 20)); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        ClassicFieldLabel {
+                                            height: 34px;
+                                            text: "字号 " + root.entry-text-size / 10.0 + " pt";
+                                            horizontal-stretch: 1;
+                                        }
+                                        ClassicSettingsButton {
+                                            text: "−";
+                                            label: "减小正文字号";
+                                            base: DeskTheme.surface;
+                                            enabled: root.entry-text-size > 90;
+                                            clicked => { root.text-preferences-changed(max(90, root.entry-text-size - 5), root.entry-wrap); }
+                                        }
+                                        ClassicSettingsButton {
+                                            text: "+";
+                                            label: "增大正文字号";
+                                            base: DeskTheme.surface;
+                                            enabled: root.entry-text-size < 180;
+                                            clicked => { root.text-preferences-changed(min(180, root.entry-text-size + 5), root.entry-wrap); }
+                                        }
+                                    }
+                                    ClassicSettingsButton {
+                                        icon: root.entry-wrap ? "checkbox-checked" : "checkbox";
+                                        text: "自动折行";
+                                        base: DeskTheme.surface;
+                                        accessible-checkable: true;
+                                        accessible-checked: root.entry-wrap;
+                                        clicked => { root.text-preferences-changed(root.entry-text-size, !root.entry-wrap); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 64px;
+                    Rectangle {
+                        y: 7px;
+                        height: 1px;
+                        background: DeskTheme.divider;
+                    }
                     HorizontalLayout {
-                        spacing: 8px;
-                        SettingsLabel {
-                            text: "字号 " + root.entry-text-size / 10.0 + " pt";
-                            vertical-alignment: center;
+                        y: 16px;
+                        height: 44px;
+                        spacing: 6px;
+                        ClassicFieldLabel {
+                            height: 44px;
+                            text: root.status;
+                            color: root.status-error ? FormTheme.danger : FormTheme.warning;
                             horizontal-stretch: 1;
+                            accessible-live-region: polite;
                         }
-                        DeskButton {
-                            text: "−";
-                            label: "减小正文字号";
-                            enabled: root.entry-text-size > 90;
-                            clicked => { root.text-preferences-changed(max(90, root.entry-text-size - 5), root.entry-wrap); }
+                        ClassicSettingsButton {
+                            width: 82px;
+                            height: 44px;
+                            text: "关闭";
+                            icon: "cancel";
+                            clicked => { root.close(); }
                         }
-                        DeskButton {
-                            text: "+";
-                            label: "增大正文字号";
-                            enabled: root.entry-text-size < 180;
-                            clicked => { root.text-preferences-changed(min(180, root.entry-text-size + 5), root.entry-wrap); }
-                        }
-                    }
-                    DeskButton {
-                        text: root.entry-wrap ? "已启用自动折行" : "已关闭自动折行";
-                        accessible-checkable: true;
-                        accessible-checked: root.entry-wrap;
-                        clicked => { root.text-preferences-changed(root.entry-text-size, !root.entry-wrap); }
-                    }
-                    Rectangle { height: 1px; background: DeskTheme.divider; }
-
-                    if root.layout-enabled: SettingsLabel { text: "当前显示器的分区"; }
-                    if root.layout-enabled: ListView {
-                        height: max(37px, min(4, root.panes.length) * 37px);
-                        for pane in root.panes: DeskButton {
-                            width: parent.width;
-                            height: 37px;
-                            text: pane.title + " · " + LayoutChoices.kind-labels[LayoutChoices.kind-index(pane.kind)];
-                            accessible-item-selectable: true;
-                            accessible-item-selected: root.selected-id == pane.id;
-                            quiet: root.selected-id != pane.id;
-                            clicked => { root.select-pane(pane); }
+                        ClassicSettingsButton {
+                            width: 184px;
+                            height: 44px;
+                            text: "完成";
+                            icon: "check";
+                            prominent: true;
+                            enabled: root.changed-layout;
+                            clicked => { root.close(); }
                         }
                     }
-
-                    inspector := VerticalLayout {
-                        visible: root.layout-enabled && root.selected-id != "";
-                        spacing: 8px;
-
-                        SettingsLabel { text: "分区名称"; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            LineEdit {
-                                accessible-label: "分区名称";
-                                text <=> root.draft-name;
-                                horizontal-stretch: 1;
-                            }
-                            DeskButton {
-                                text: "重命名";
-                                clicked => { root.rename(root.selected-id, root.draft-name); }
-                            }
-                        }
-                        SettingsLabel { text: "分区类型"; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            pane-kind := ComboBox {
-                                model: LayoutChoices.kind-labels;
-                                accessible-label: "分区类型";
-                                horizontal-stretch: 1;
-                            }
-                            if pane-kind.current-index == 1: ComboBox {
-                                model: LayoutChoices.source-labels;
-                                current-index: root.draft-source;
-                                accessible-label: "内容来源";
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                selected => { root.draft-source = self.current-index; }
-                            }
-                        }
-                        if pane-kind.current-index == 3: LineEdit {
-                            accessible-label: "本地图片路径";
-                            placeholder-text: "本地图片路径";
-                            text <=> root.draft-image-path;
-                        }
-                        DeskButton {
-                            text: "应用类型";
-                            clicked => {
-                                root.update(root.selected-id,
-                                    LayoutChoices.kind-keys[pane-kind.current-index],
-                                    LayoutChoices.source-keys[root.draft-source], root.draft-image-path);
-                            }
-                        }
-
-                        Rectangle { height: 1px; background: DeskTheme.divider; }
-                        SettingsLabel { text: "新增分区"; }
-                        HorizontalLayout {
-                            spacing: 8px;
-
-                            direction := ComboBox {
-                                model: ["左侧", "右侧", "上方", "下方"];
-                                current-index: 1;
-                                accessible-label: "拆分方向";
-                                horizontal-stretch: 1;
-                            }
-                            added-kind := ComboBox {
-                                model: LayoutChoices.kind-labels;
-                                current-index: 0;
-                                accessible-label: "新增分区类型";
-                                horizontal-stretch: 1;
-                            }
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            DeskButton {
-                                text: "拆分";
-                                clicked => {
-                                    if (root.split(root.selected-id,
-                                        LayoutChoices.directions[direction.current-index],
-                                        LayoutChoices.kind-keys[added-kind.current-index])) {
-                                        root.selected-id = "";
-                                    }
-                                }
-                            }
-                            if root.panes.length > 1 && !root.confirm-remove: DeskButton {
-                                text: "删除分区";
-                                destructive: true;
-                                quiet: true;
-                                clicked => { root.confirm-remove = true; }
-                            }
-                            if root.confirm-remove: DeskButton {
-                                text: "确认删除";
-                                destructive: true;
-                                clicked => {
-                                    if (root.remove(root.selected-id)) {
-                                        root.selected-id = "";
-                                        root.confirm-remove = false;
-                                    }
-                                }
-                            }
-                            if root.confirm-remove: DeskButton {
-                                text: "取消";
-                                clicked => { root.confirm-remove = false; }
-                            }
-                        }
-                    }
-                }
-            }
-
-            HorizontalLayout {
-                spacing: 8px;
-                vertical-stretch: 0;
-                Text {
-                    text: root.status;
-                    color: root.status-error ? DeskTheme.danger : DeskTheme.success;
-                    font-size: 13px;
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
-                    wrap: word-wrap;
-                    accessible-live-region: polite;
-                }
-                DeskButton {
-                    text: "完成";
-                    primary: true;
-                    clicked => { root.close(); }
                 }
             }
         }

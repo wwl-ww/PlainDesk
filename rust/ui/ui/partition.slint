@@ -1,87 +1,249 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { BranchView, EntryView, PartitionView } from "models.slint";
-import { DeskButton, DeskTheme } from "theme.slint";
+import { ClassicButton, ClassicIcon, DeskTheme } from "theme.slint";
 
-component BranchPicker inherits Rectangle {
+component PromptShape inherits Rectangle {
+    in property <color> fill;
+    in property <length> point: 8.5px;
+    background: root.fill;
+    Path {
+        x: parent.width;
+        width: root.point;
+        height: parent.height;
+        viewbox-width: 8.5;
+        viewbox-height: 34;
+        fill: root.fill;
+        commands: "M-0.5 0H0L8.5 17L0 34H-0.5Z";
+    }
+}
+
+component BranchMenuItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    forward-focus: keyboard;
+    height: 30px;
+    background: DeskTheme.surface;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: max(0px, parent.width - 4px);
+        height: max(0px, parent.height - 4px);
+        border-radius: 5px;
+        background: pointer.has-hover || keyboard.has-focus ? DeskTheme.hover
+            : root.selected ? DeskTheme.accent-ink : transparent;
+    }
+    if root.selected: Rectangle {
+        x: 5px;
+        y: 7px;
+        width: 2px;
+        height: 16px;
+        background: DeskTheme.accent;
+    }
+    Text {
+        x: 14px;
+        width: max(0px, parent.width - 18px);
+        text: root.text;
+        font-size: 13.33px;
+        color: DeskTheme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    keyboard := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    pointer := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { keyboard.focus(); root.clicked(); }
+    }
+}
+
+export component PromptCaption inherits Rectangle {
+    in property <string> mode;
     in property <[BranchView]> branches;
-    in property <int> active-branch;
+    in property <int> selected-branch;
     callback branch-selected(string);
     callback create-branch();
 
-    min-height: 34px;
-    preferred-width: 148px;
-    horizontal-stretch: 0;
-    vertical-stretch: 0;
+    private property <bool> has-branch: root.branches.length > 0;
+    private property <string> branch-name: root.has-branch ? root.branches[root.selected-branch].name : "";
+    private property <length> text-inset: 12px;
+    private property <length> point: 8.5px;
+    private property <length> available: max(0px, root.width - root.point);
+    private property <length> mode-desired: root.mode == "" ? 0px : mode-text.preferred-width + 2 * root.text-inset;
+    private property <length> branch-desired: root.has-branch ? branch-text.preferred-width + 3 * root.text-inset : 0px;
+    private property <length> mode-min: min(root.mode-desired, 2 * root.text-inset);
+    private property <length> branch-min: min(root.branch-desired, 3 * root.text-inset);
+    private property <length> brand-width: min(brand-text.preferred-width + 2 * root.text-inset,
+        max(0px, root.available - root.mode-min - root.branch-min));
+    private property <length> branch-width: min(root.branch-desired,
+        max(0px, root.available - root.brand-width - root.mode-min));
+    private property <length> mode-width: min(root.mode-desired,
+        max(0px, root.available - root.brand-width - root.branch-width));
 
-    trigger := DeskButton {
-        text: root.branches.length > 0 ? root.branches[root.active-branch].name + "  ▾" : "分支  ▾";
-        label: root.branches.length > 0 ? "切换分支，当前：" + root.branches[root.active-branch].name : "分支";
+    height: 48px;
+
+    PromptShape {
+        visible: root.has-branch;
+        x: root.brand-width + root.mode-width;
+        y: 7px;
+        width: root.branch-width;
+        height: 34px;
+        fill: branch-pointer.has-hover || branch-focus.has-focus ? DeskTheme.divider : DeskTheme.hover;
+    }
+    PromptShape {
+        visible: root.mode-width > 0px;
+        x: root.brand-width;
+        y: 7px;
+        width: root.mode-width;
+        height: 34px;
+        fill: DeskTheme.surface;
+    }
+    PromptShape {
+        x: 0px;
+        y: 7px;
+        width: root.brand-width;
+        height: 34px;
+        fill: DeskTheme.prompt-gold;
+    }
+
+    brand-text := Text {
+        x: 0px;
+        y: 7px;
+        width: root.brand-width;
+        height: 34px;
+        text: "PlainDesk";
+        color: DeskTheme.accent-ink;
+        font-family: DeskTheme.mono-font;
+        font-size: 18.67px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    mode-text := Text {
+        x: root.brand-width + root.point;
+        y: 7px;
+        width: max(0px, root.mode-width - root.point);
+        height: 34px;
+        text: root.mode;
+        color: DeskTheme.text;
+        font-size: 13.33px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    branch-text := Text {
+        x: root.brand-width + root.mode-width + root.point;
+        y: 7px;
+        width: max(0px, root.branch-width - 16px);
+        height: 34px;
+        text: root.branch-name;
+        color: DeskTheme.text;
+        font-size: 13.33px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.has-branch: ClassicIcon {
+        name: "chevron";
+        tint: DeskTheme.text;
+        x: root.brand-width + root.mode-width + root.branch-width - 5px;
+        y: 17px;
+        width: 14px;
+        height: 14px;
+    }
+
+    branch-focus := FocusScope {
+        x: root.brand-width + root.mode-width + root.point;
+        y: 7px;
+        width: root.branch-width;
+        height: 34px;
+        enabled: root.has-branch;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space || (event.modifiers.alt && event.text == Key.DownArrow)) {
+                choices.show();
+                return accept;
+            }
+            return reject;
+        }
+        accessible-role: button;
+        accessible-label: "切换分支，当前是 " + root.branch-name;
         accessible-expandable: true;
         accessible-expanded: choices.is-open;
-        clicked => { choices.show(); }
+        accessible-enabled: root.has-branch;
+        accessible-action-default => { if (root.has-branch) { choices.show(); } }
+
+        Rectangle {
+            visible: branch-focus.has-focus;
+            x: 2px;
+            y: 2px;
+            width: max(0px, parent.width - 4px);
+            height: max(0px, parent.height - 4px);
+            border-width: 1px;
+            border-color: DeskTheme.text;
+        }
+        branch-pointer := TouchArea {
+            enabled: root.has-branch;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { branch-focus.focus(); choices.show(); }
+        }
     }
 
     choices := PopupWindow {
-        x: 0px;
-        y: trigger.height + 4px;
-        width: 220px;
-        height: 52px + min(6, root.branches.length) * 36px;
+        x: root.brand-width + root.mode-width + root.point;
+        y: 41px;
+        width: 196px;
+        height: 38px + min(8, root.branches.length) * 30px;
         close-policy: close-on-click-outside;
 
         Rectangle {
             background: DeskTheme.surface;
             border-color: DeskTheme.divider;
             border-width: 1px;
-            border-radius: 6px;
 
             FocusScope {
                 focus-on-tab-navigation: false;
                 capture-key-pressed(event) => {
                     if (event.text == Key.Escape) {
                         choices.close();
-                        trigger.focus();
+                        branch-focus.focus();
                         return accept;
                     }
                     return reject;
                 }
 
                 VerticalLayout {
-                    padding: 8px;
-                    spacing: 3px;
-
-                    if root.branches.length > 0: ScrollView {
-                        height: min(6, root.branches.length) * 36px;
+                    padding: 2px;
+                    ScrollView {
+                        height: min(8, root.branches.length) * 30px;
                         VerticalLayout {
                             width: parent.width;
-                            for branch[index] in root.branches: DeskButton {
-                                height: 36px;
-                                horizontal-stretch: 1;
-                                quiet: index != root.active-branch;
+                            for branch[index] in root.branches: BranchMenuItem {
                                 text: branch.name;
-                                accessible-item-selectable: true;
-                                accessible-item-selected: index == root.active-branch;
-                                init => {
-                                    if (index == (root.active-branch >= 0 && root.active-branch < 6
-                                        ? root.active-branch : 0)) { self.focus(); }
-                                }
+                                selected: index == root.selected-branch;
+                                init => { if (index == 0) { self.focus(); } }
                                 clicked => {
                                     root.branch-selected(branch.id);
                                     choices.close();
-                                    trigger.focus();
+                                    branch-focus.focus();
                                 }
                             }
                         }
                     }
-                    DeskButton {
+                    Rectangle { height: 1px; background: DeskTheme.divider; }
+                    BranchMenuItem {
                         text: "新建分支";
-                        horizontal-stretch: 1;
-                        init => {
-                            if (root.branches.length == 0) { self.focus(); }
-                        }
-                        clicked => {
-                            choices.close();
-                            root.create-branch();
-                        }
+                        clicked => { choices.close(); root.create-branch(); }
                     }
                 }
             }
@@ -91,188 +253,406 @@ component BranchPicker inherits Rectangle {
 
 export component EntryRow inherits Rectangle {
     in property <EntryView> entry;
-    in property <length> text-size: 15.3px;
-    in property <bool> wrap: true;
+    in property <length> text-size: 15.33px;
+    in property <bool> ordering;
+    in property <bool> collection;
+    in property <string> feedback;
+    in property <bool> can-move-up;
+    in property <bool> can-move-down;
     callback activate();
     callback edit();
+    callback open();
+    callback copy();
+    callback favorite();
+    callback remove();
+    callback change-color(string);
+    callback toggle-emphasis();
+    callback move(string);
 
-    height: max(52px, root.text-size * (root.wrap ? 2.5 : 1.25) + 26px);
-    clip: true;
+    height: max(46px, ceil(root.text-size * 1.17 / 1px) * 1px + 23px);
+    background: DeskTheme.background;
 
-    HorizontalLayout {
-        padding-top: 2px;
-        padding-bottom: 2px;
-        spacing: 4px;
+    private property <length> tools-width: root.ordering ? 158px : 82px;
+    private property <length> preview-width: max(0px, root.width - root.tools-width);
+    private property <color> text-ink: root.entry.color.alpha == 0 ? DeskTheme.text : root.entry.color;
+    private property <bool> choosing-color;
+    private property <string> type-icon: root.entry.kind == "script" ? (root.entry.script-shell == "cmd" ? "terminal" : "code")
+        : root.entry.kind == "link" ? "link" : root.entry.kind == "software" ? "window"
+        : root.entry.kind == "file" ? "file"
+        : root.entry.kind == "todo" ? (root.entry.completed ? "checkbox-checked" : "checkbox")
+        : root.entry.kind == "tip" ? "bulb"
+        : root.entry.kind == "folder" ? (root.entry.folder-expanded ? "folder-open" : "folder")
+        : "note";
 
-        row-button := Rectangle {
-            horizontal-stretch: 1;
-            border-radius: 4px;
-            border-width: 1px;
-            border-color: keyboard.has-focus ? DeskTheme.accent : transparent;
-            background: pointer.pressed ? DeskTheme.pressed
-                : pointer.has-hover ? DeskTheme.hover : transparent;
-            accessible-role: button;
-            accessible-label: root.entry.label + "：" + root.entry.preview;
-            accessible-id: "entry-" + root.entry.id;
-            accessible-action-default => { root.activate(); }
+    function open-actions() {
+        root.choosing-color = false;
+        actions.show();
+    }
 
-            VerticalLayout {
-                padding-left: root.entry.folder-member ? 22px : 8px;
-                padding-right: 6px;
-                padding-top: 5px;
-                padding-bottom: 5px;
+    preview := Rectangle {
+        x: root.entry.folder-member ? 18px : 0px;
+        width: max(0px, root.preview-width - self.x);
+        height: max(0px, parent.height - 1px);
+        accessible-role: button;
+        accessible-label: root.entry.label + "：" + root.entry.preview;
+        accessible-id: "entry-" + root.entry.id;
+        accessible-action-default => { root.activate(); }
 
-                Text {
-                    text: root.entry.kind == "folder"
-                        ? (root.entry.folder-expanded ? "▾  " : "▸  ") + root.entry.preview
-                        : root.entry.preview;
-                    font-family: DeskTheme.mono-font;
-                    font-size: root.text-size;
-                    font-weight: root.entry.emphasized ? 700 : 400;
-                    color: root.entry.completed ? DeskTheme.subtle
-                        : root.entry.color.alpha == 0 ? DeskTheme.text : root.entry.color;
-                    overflow: elide;
-                    wrap: root.wrap ? word-wrap : no-wrap;
-                    vertical-alignment: center;
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: max(0px, parent.width - 2px);
+            height: max(0px, parent.height - 2px);
+            border-radius: 6px;
+            background: pointer.has-hover || keyboard.has-focus ? DeskTheme.hover : transparent;
+        }
+        if keyboard.has-focus || root.entry.emphasized: Rectangle {
+            x: 3px;
+            y: 6px;
+            width: 2px;
+            height: max(0px, parent.height - 12px);
+            background: keyboard.has-focus ? DeskTheme.accent : root.text-ink;
+        }
+        Text {
+            x: 12px;
+            width: max(0px, parent.width - 24px);
+            text: root.entry.preview;
+            font-family: DeskTheme.mono-font;
+            font-size: root.text-size;
+            font-weight: root.entry.emphasized ? 700 : 400;
+            color: root.text-ink;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        keyboard := FocusScope {
+            key-pressed(event) => {
+                if (event.text == Key.Return || event.text == Key.Space) {
+                    root.activate();
+                    return accept;
                 }
-                Text {
-                    text: root.entry.favorite ? root.entry.label + " · 收藏" : root.entry.label;
-                    font-size: 11px;
-                    color: root.entry.completed ? DeskTheme.success : DeskTheme.subtle;
-                    overflow: elide;
-                    vertical-alignment: center;
-                    min-height: 13px;
-                    vertical-stretch: 0;
+                if (!root.ordering && event.modifiers.shift && event.text == Key.F10) {
+                    root.open-actions();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        pointer := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { keyboard.focus(); root.activate(); }
+            pointer-event(event) => {
+                if (!root.ordering && event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                    root.open-actions();
                 }
             }
+        }
+    }
 
-            keyboard := FocusScope {
-                key-pressed(event) => {
-                    if (event.text == Key.Return || event.text == Key.Space) {
-                        root.activate();
-                        return accept;
-                    }
+    type-meta := ClassicIcon {
+        visible: root.feedback != "copied";
+        x: root.preview-width + 11px;
+        y: (root.height - 16px) / 2 - (root.feedback == "" ? 0px : 9px);
+        name: root.type-icon;
+        tint: root.entry.completed ? DeskTheme.success : DeskTheme.subtle;
+        accessible-role: image;
+        accessible-label: root.entry.label;
+    }
+    if !root.ordering && (root.entry.kind == "todo" || root.entry.kind == "folder"): TouchArea {
+        x: root.preview-width;
+        y: (parent.height - 24px) / 2;
+        width: 32px;
+        height: 24px;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.activate(); }
+    }
+    if root.feedback != "": Text {
+        x: root.preview-width;
+        y: (parent.height - 18px) / 2 + (root.feedback == "copied" ? 0px : 9px);
+        width: 27px;
+        height: 18px;
+        text: root.feedback == "pending" ? "…" : root.feedback == "error" ? "×" : "✓";
+        color: root.feedback == "pending" ? DeskTheme.accent : root.feedback == "error" ? DeskTheme.warning : DeskTheme.success;
+        font-size: 13.33px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        accessible-live-region: polite;
+    }
+
+    if root.ordering: HorizontalLayout {
+        x: max(0px, parent.width - 122px);
+        y: (parent.height - 38px) / 2;
+        width: 118px;
+        height: 38px;
+        spacing: 2px;
+        ClassicButton { width: 38px; icon: "top"; label: "移到最前"; enabled: root.can-move-up; clicked => { root.move("first"); } }
+        ClassicButton { width: 38px; icon: "up"; label: "上移备忘"; enabled: root.can-move-up; clicked => { root.move("up"); } }
+        ClassicButton { width: 38px; icon: "down"; label: "下移备忘"; enabled: root.can-move-down; clicked => { root.move("down"); } }
+    }
+
+    more := ClassicButton {
+        visible: !root.ordering;
+        x: max(0px, parent.width - 44px);
+        y: (parent.height - 38px) / 2;
+        width: 38px;
+        height: 38px;
+        icon: "more";
+        tint: DeskTheme.accent;
+        label: actions.is-open ? "收起条目操作" : "更多条目操作";
+        emphasized: actions.is-open;
+        accessible-expandable: true;
+        accessible-expanded: actions.is-open;
+        clicked => { if (actions.is-open) { actions.close(); } else { root.open-actions(); } }
+    }
+    actions := PopupWindow {
+        x: root.width + 8px;
+        y: (root.height - 38px) / 2;
+        width: 38px;
+        height: root.choosing-color ? 278px : (root.entry.kind == "tip" || root.entry.kind == "folder" ? 5 : 6)
+            * 40px + (root.collection ? 0px : 40px) - 2px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: DeskTheme.background;
+            FocusScope {
+                focus-on-tab-navigation: false;
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape) { actions.close(); more.focus(); return accept; }
                     return reject;
                 }
-            }
-            pointer := TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => {
-                    keyboard.focus();
-                    root.activate();
+                if !root.choosing-color: VerticalLayout {
+                    padding: 0px;
+                    spacing: 2px;
+                    ClassicButton {
+                        icon: root.entry.kind == "folder" ? root.type-icon : "read";
+                        label: root.entry.kind == "folder" ? "展开或折叠文件夹" : "只读查看全文";
+                        tint: DeskTheme.accent;
+                        init => { self.focus(); }
+                        clicked => { root.open(); actions.close(); }
+                    }
+                    ClassicButton {
+                        icon: "edit";
+                        label: "编辑" + root.entry.label;
+                        tint: DeskTheme.lavender;
+                        clicked => { root.edit(); actions.close(); }
+                    }
+                    if root.entry.kind != "folder" && root.entry.kind != "tip": ClassicButton {
+                        icon: "copy";
+                        label: "复制整条" + root.entry.label;
+                        tint: DeskTheme.success;
+                        clicked => { root.copy(); actions.close(); }
+                    }
+                    ClassicButton {
+                        icon: "palette";
+                        label: "上色";
+                        tint: root.entry.color.alpha == 0 ? DeskTheme.lavender : root.text-ink;
+                        emphasized: root.entry.color.alpha > 0;
+                        clicked => { root.choosing-color = true; }
+                    }
+                    ClassicButton {
+                        icon: "bold";
+                        label: root.entry.emphasized ? "取消强调" : "强调";
+                        tint: DeskTheme.warning;
+                        emphasized: root.entry.emphasized;
+                        clicked => { root.toggle-emphasis(); actions.close(); }
+                    }
+                    ClassicButton {
+                        icon: "star";
+                        label: root.entry.favorite ? "从常用移除" : "加入常用条目";
+                        tint: DeskTheme.warning;
+                        emphasized: root.entry.favorite;
+                        clicked => { root.favorite(); actions.close(); }
+                    }
+                    if !root.collection: ClassicButton {
+                        icon: "trash";
+                        label: "删除" + root.entry.label;
+                        tint: DeskTheme.danger;
+                        clicked => { root.remove(); actions.close(); }
+                    }
+                }
+                if root.choosing-color: VerticalLayout {
+                    spacing: 2px;
+                    ClassicButton {
+                        icon: "cancel";
+                        label: "返回条目操作";
+                        init => { self.focus(); }
+                        clicked => { root.choosing-color = false; }
+                    }
+                    for choice in [
+                        { key: "default", label: "恢复默认颜色", tint: DeskTheme.text },
+                        { key: "blue", label: "蓝色", tint: DeskTheme.accent-hover },
+                        { key: "purple", label: "淡紫色", tint: DeskTheme.lavender },
+                        { key: "green", label: "青绿色", tint: DeskTheme.success },
+                        { key: "gold", label: "暖黄色", tint: DeskTheme.warning },
+                        { key: "red", label: "柔红色", tint: #f398a0 },
+                    ]: ClassicButton {
+                        icon: "swatch";
+                        label: choice.label;
+                        tint: choice.tint;
+                        emphasized: root.text-ink == choice.tint;
+                        clicked => { root.change-color(choice.key); actions.close(); }
+                    }
                 }
             }
         }
-
-        VerticalLayout {
-            alignment: center;
-            DeskButton {
-                text: "编辑";
-                label: "编辑：" + root.entry.preview;
-                accessible-id: "edit-" + root.entry.id;
-                quiet: true;
-                clicked => { root.edit(); }
-            }
-        }
     }
 
-    Rectangle {
-        y: parent.height - 1px;
-        height: 1px;
-        background: DeskTheme.divider;
-    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: DeskTheme.divider; }
 }
 
 export component PartitionPane inherits Rectangle {
     in property <PartitionView> partition;
-    in property <bool> filtering;
     in property <length> text-size;
-    in property <bool> wrap;
+    in property <bool> searching;
+    in property <string> status;
+    in property <bool> status-error;
+    in property <string> feedback-entry;
+    in property <string> feedback-kind;
+    in property <length> bottom-inset: 29px;
+    out property <length> header-height: root.stack-header ? 96px : 48px;
     callback branch-selected(string);
     callback create-branch();
     callback activate-entry(string);
     callback edit-entry(EntryView);
+    callback view-entry(EntryView);
+    callback copy-entry(string);
+    callback favorite-entry(string);
+    callback remove-entry(EntryView);
+    callback color-entry(string, string);
+    callback emphasis-entry(string);
+    callback move-entry(string, string);
     callback add-entry();
+    callback search-toggle();
+    callback clear-search();
 
-    border-radius: 7px;
-    border-width: root.partition.kind == "blank" ? 0px : 1px;
-    border-color: DeskTheme.divider;
-    background: root.partition.kind == "blank" ? transparent : DeskTheme.surface;
-    clip: true;
+    private property <bool> ordering;
+    private property <bool> collection: root.partition.kind == "view";
+    private property <bool> has-sort: !root.collection && root.partition.entries.length > 1;
+    private property <bool> header-status: root.width >= 650px;
+    private property <length> actions-width: root.ordering ? 88px : root.collection ? 38px : root.has-sort ? 122px : 80px;
+    private property <length> action-left: max(0px, root.width - root.actions-width);
+    private property <length> caption-width: max(0px, root.action-left - (root.header-status ? 155px : 12px));
+    private property <bool> stack-header: root.partition.title != "" && root.caption-width
+        < (root.partition.branches.length == 0 ? 216px : 290px);
+    private property <length> body-top: root.header-height + 14px + (root.searching && !root.ordering ? 44px : 0px);
+    private property <length> body-limit: max(38px, root.height - root.body-top - root.bottom-inset);
+    private property <length> row-height: max(46px, ceil(root.text-size * 1.17 / 1px) * 1px + 23px);
 
-    if root.partition.kind == "image": Rectangle {
-        Image {
-            source: root.partition.image;
-            image-fit: contain;
-            accessible-role: image;
-            accessible-label: root.partition.title;
-        }
-        if root.partition.image.width == 0: Text {
-            text: "图片不可用";
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            color: DeskTheme.subtle;
-            font-size: 13px;
-        }
+    background: DeskTheme.background;
+
+    if root.partition.kind == "image" && root.partition.image.width > 0: Image {
+        source: root.partition.image;
+        image-fit: contain;
+        accessible-role: image;
+        accessible-label: root.partition.title;
+    }
+    if root.partition.kind == "image" && root.partition.image.width == 0: Text {
+        text: "在分屏布局中选择图片。";
+        color: DeskTheme.subtle;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
     }
 
-    if root.partition.kind != "image" && root.partition.kind != "blank": VerticalLayout {
-        padding: 10px;
-        spacing: 8px;
+    if root.partition.kind != "image" && root.partition.kind != "blank": Rectangle {
+        PromptCaption {
+            x: 0px;
+            y: 0px;
+            width: root.stack-header ? root.width : root.caption-width;
+            mode: root.ordering && root.partition.branches.length == 0
+                ? root.partition.title == "" ? "调整顺序" : root.partition.title + " · 调整顺序"
+                : root.partition.title;
+            branches: root.partition.branches;
+            selected-branch: root.partition.active-branch;
+            branch-selected(id) => { root.branch-selected(id); }
+            create-branch => { root.create-branch(); }
+        }
 
         HorizontalLayout {
-            spacing: 6px;
-            preferred-height: 34px;
-            vertical-stretch: 0;
+            x: root.action-left;
+            y: root.header-height - 43px;
+            width: root.actions-width;
+            height: 38px;
+            spacing: 4px;
 
-            Text {
-                text: root.partition.title;
-                font-weight: 650;
-                font-size: 15px;
-                color: DeskTheme.text;
-                overflow: elide;
-                min-width: 18px;
-                horizontal-stretch: 1;
-                vertical-alignment: center;
+            if !root.ordering: ClassicButton {
+                width: 38px;
+                icon: root.searching ? "cancel" : "search";
+                label: root.searching ? "关闭搜索" : "全文搜索";
+                clicked => { root.search-toggle(); }
             }
-            if root.partition.kind == "notes": BranchPicker {
-                width: min(148px, max(62px, root.width * 0.40));
-                branches: root.partition.branches;
-                active-branch: root.partition.active-branch;
-                branch-selected(id) => { root.branch-selected(id); }
-                create-branch => { root.create-branch(); }
+            if !root.ordering && root.has-sort: ClassicButton {
+                width: 38px;
+                icon: "sort";
+                label: "排序";
+                clicked => { root.clear-search(); root.ordering = true; }
             }
-            if root.partition.kind == "notes": DeskButton {
-                text: "新建";
-                label: "在 " + root.partition.title + " 中新建条目";
+            if !root.ordering && !root.collection: ClassicButton {
+                width: 38px;
+                icon: "add";
+                label: "新增";
+                primary: true;
                 clicked => { root.add-entry(); }
+            }
+            if root.ordering: ClassicButton {
+                width: 88px;
+                icon: "check";
+                text: "完成";
+                primary: true;
+                clicked => { root.ordering = false; }
             }
         }
 
-        Rectangle { height: 1px; background: DeskTheme.divider; }
+        Rectangle { y: root.header-height + 2px; height: 1px; background: DeskTheme.divider; }
 
-        Rectangle {
-            vertical-stretch: 1;
-            if root.partition.entries.length == 0: Text {
-                x: 8px;
-                y: 8px;
-                width: max(0px, parent.width - 16px);
-                height: self.preferred-height;
-                text: root.filtering ? "没有匹配的条目"
-                    : root.partition.kind == "view" ? "暂无条目" : "暂无条目，点击「新建」添加。";
-                color: DeskTheme.subtle;
-                font-size: 13px;
-                wrap: word-wrap;
-            }
-            if root.partition.entries.length > 0: ListView {
-                for entry in root.partition.entries: EntryRow {
-                    entry: entry;
-                    text-size: root.text-size;
-                    wrap: root.wrap;
-                    activate => { root.activate-entry(entry.id); }
-                    edit => { root.edit-entry(entry); }
+        if root.partition.entries.length == 0: Text {
+            x: 12px;
+            y: root.body-top;
+            width: max(0px, parent.width - 20px);
+            height: min(73px, root.body-limit);
+            text: root.searching || root.collection ? "没有匹配的条目。" : "点「新增」创建条目。";
+            color: DeskTheme.subtle;
+            font-size: 13.33px;
+            vertical-alignment: center;
+        }
+        if root.partition.entries.length > 0: ListView {
+            y: root.body-top;
+            height: min(root.body-limit, root.partition.entries.length * root.row-height);
+            for entry[index] in root.partition.entries: EntryRow {
+                entry: entry;
+                text-size: root.text-size;
+                ordering: root.ordering;
+                collection: root.collection;
+                feedback: entry.id == root.feedback-entry ? root.feedback-kind : "";
+                can-move-up: index > 0;
+                can-move-down: index + 1 < root.partition.entries.length;
+                activate => {
+                    if (root.ordering && entry.kind == "folder") { root.edit-entry(entry); }
+                    else if (root.ordering && entry.kind != "tip") { root.copy-entry(entry.id); }
+                    else { root.activate-entry(entry.id); }
                 }
+                edit => { root.edit-entry(entry); }
+                open => { root.view-entry(entry); }
+                copy => { root.copy-entry(entry.id); }
+                favorite => { root.favorite-entry(entry.id); }
+                remove => { root.remove-entry(entry); }
+                change-color(color) => { root.color-entry(entry.id, color); }
+                toggle-emphasis => { root.emphasis-entry(entry.id); }
+                move(direction) => { root.move-entry(entry.id, direction); }
             }
+        }
+
+        Text {
+            x: root.header-status ? root.action-left - 147px : 0px;
+            y: root.header-status ? 12px : root.body-top + min(root.body-limit,
+                root.partition.entries.length == 0 ? 73px : root.partition.entries.length * root.row-height) + 6px;
+            width: root.header-status ? 135px : root.width;
+            height: 24px;
+            color: root.status-error ? DeskTheme.danger : DeskTheme.accent;
+            text: root.status;
+            horizontal-alignment: root.header-status ? right : left;
+            vertical-alignment: center;
+            overflow: elide;
+            font-size: 13.33px;
+            accessible-live-region: polite;
         }
     }
 }

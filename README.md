@@ -2,6 +2,8 @@
 
 PlainDesk 是一个 Windows 文字桌面。切回桌面，点一下备忘就能复制完整正文，也可以打开常用路径和网址，或切换待办状态。分区和分支可以把不同工作上下文中的条目留在各自的位置。
 
+Rust 版沿用旧版的 One Half Dark 配色、金色 Powerline 标题、等宽字体和贴左的定宽列表。
+
 ## 运行 Rust 版
 
 在 Windows 上安装 Rust 1.95 或更新版本，以及带 Windows SDK 的 MSVC C++ Build Tools。然后在仓库根目录运行。
