@@ -29,8 +29,10 @@ internal sealed partial class DesktopPanel
 
         Memo note = row.Entry;
         bool copyable = note.Kind is not (MemoKind.Tip or MemoKind.Folder);
-        bool canMoveToFolder = note.Kind != MemoKind.Folder && notes.Any(entry => entry.Kind == MemoKind.Folder);
-        int buttonCount = choosingMemoColor ? 7 : 6 + (copyable ? 1 : 0) + (canMoveToFolder ? 1 : 0);
+        bool canEdit = !isCollection || note.Kind != MemoKind.Folder;
+        bool canMoveToFolder = !isCollection && note.Kind != MemoKind.Folder && notes.Any(entry => entry.Kind == MemoKind.Folder);
+        int buttonCount = choosingMemoColor ? 7 : 4 + (canEdit ? 1 : 0) + (isCollection ? 0 : 1) +
+            (copyable ? 1 : 0) + (canMoveToFolder ? 1 : 0);
         int gaps = buttonCount - 1;
         int spacing = Math.Clamp((workArea.Height - buttonCount * D(24)) / gaps, 0, D(2));
         int size = Math.Clamp((workArea.Height - gaps * spacing) / buttonCount, 1, D(MemoActionSize));
@@ -50,7 +52,8 @@ internal sealed partial class DesktopPanel
                     row.FolderExpanded ? ActionIcon.EntryFolderOpen : ActionIcon.EntryFolder, Accent, () => ToggleFolder(id));
             else
                 AddAction("只读查看全文", ActionIcon.Read, Accent, () => OpenReader(id));
-            AddAction($"编辑{note.Kind.Label()}", ActionIcon.Edit, Lavender, () => OpenEditor(id));
+            if (canEdit)
+                AddAction($"编辑{note.Kind.Label()}", ActionIcon.Edit, Lavender, () => OpenEditor(id));
             if (copyable)
                 AddAction($"复制整条{note.Kind.Label()}", ActionIcon.Copy, Success, () =>
                 {
@@ -65,7 +68,8 @@ internal sealed partial class DesktopPanel
                 ActionIcon.Star, Warning, () => ToggleFavorite(id), favorite);
             if (canMoveToFolder)
                 AddAction("移入或移出文件夹", ActionIcon.EntryFolder, Accent, () => ShowFolderDestinations(id));
-            AddAction($"删除{note.Kind.Label()}", ActionIcon.Trash, Danger, () => DeleteMemo(id));
+            if (!isCollection)
+                AddAction($"删除{note.Kind.Label()}", ActionIcon.Trash, Danger, () => DeleteMemo(id));
         }
         memoActions.Size = new Size(size, top - spacing);
         memoActionsAnchor = row;

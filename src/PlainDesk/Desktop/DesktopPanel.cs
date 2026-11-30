@@ -60,9 +60,11 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private ActionButton? searchButton;
     private bool searchExpanded;
     private Label? emptyNotes;
-    private (View View, int Dpi, int Width, bool SearchExpanded, bool CanSort, bool ExistingEntry, string? PartitionTitle)? headerLayout;
+    private (View View, int Dpi, int Width, bool SearchExpanded, bool CanSort, bool ExistingEntry, string? PartitionTitle,
+        bool IsCollection)? headerLayout;
     private string? partitionTitle;
     private Padding? contentPadding;
+    private bool isCollection;
     private (View View, int Dpi, int TextSize)? notesLayout;
     private Rectangle workArea;
     private bool referenceOnOtherDisplay;
@@ -184,7 +186,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     public bool HasEditor => view == View.Editor;
 
     public DesktopWorkspace Workspace => new(ClientSize, workArea, dpi, preferences, referenceOnOtherDisplay, extensions,
-        partitionTitle, contentPadding);
+        partitionTitle, contentPadding, isCollection);
 
     public void RefreshMemos(Memo[] updated)
     {
@@ -222,13 +224,14 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         extensions = next.Extensions;
         partitionTitle = next.PartitionTitle;
         contentPadding = next.ContentPadding;
+        isCollection = next.IsCollection;
         if (ClientSize != next.DisplaySize)
             ClientSize = next.DisplaySize;
 
         ReferencePlacement placement = LocalReferencePlacement();
         bool fontChanged = previous.Preferences.TextSize != preferences.TextSize;
         bool layoutChanged = previous.WorkArea != workArea || previous.Dpi != dpi || fontChanged ||
-            previous.PartitionTitle != partitionTitle || previous.ContentPadding != contentPadding ||
+            previous.PartitionTitle != partitionTitle || previous.ContentPadding != contentPadding || previous.IsCollection != isCollection ||
             previous.Preferences.ListWidth != preferences.ListWidth || oldPlacement != placement ||
             (placement != ReferencePlacement.Hidden && previous.Preferences.ReferenceWidth != preferences.ReferenceWidth);
         if (!layoutChanged)
@@ -309,7 +312,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         int left = arrangement.Notes.Left;
         int headerTop = arrangement.Notes.Top;
         bool statusInHeader = view != View.Editor && width >= D(650);
-        int noteActionCount = notes.Length > 1 ? 3 : 2;
+        int noteActionCount = isCollection ? 1 : notes.Length > 1 ? 3 : 2;
         int actionWidth = view == View.Notes
             ? noteActionCount * D(HeaderIconSize) + (noteActionCount - 1) * D(HeaderIconGap)
             : D(view == View.Reader && CurrentMemo()?.Kind == MemoKind.Tip ? PrimaryActionWidth : HeaderActionsWidth);
@@ -342,7 +345,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         header.SetBounds(left, headerTop, width, headerHeight);
         rule.SetBounds(left, header.Bottom + D(2), width, 1);
         var nextHeaderLayout = (view, dpi, width, view == View.Notes && searchExpanded,
-            view == View.Notes && notes.Length > 1, view == View.Editor && openId.HasValue, partitionTitle);
+            view == View.Notes && notes.Length > 1, view == View.Editor && openId.HasValue, partitionTitle, isCollection);
         if (headerLayout != nextHeaderLayout)
         {
             ClearControls(header);
@@ -435,6 +438,11 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     {
         searchButton = AddIcon(searchExpanded ? "关闭搜索" : "全文搜索",
             searchExpanded ? ActionIcon.Cancel : ActionIcon.Search, ToggleSearch);
+        if (isCollection)
+        {
+            primaryAction = searchButton;
+            return;
+        }
         if (notes.Length > 1)
             AddIcon("排序", ActionIcon.Sort, () => ChangeView(View.Order));
         primaryAction = AddIcon("新增", ActionIcon.Add, () => OpenEditor(null), primary: true);

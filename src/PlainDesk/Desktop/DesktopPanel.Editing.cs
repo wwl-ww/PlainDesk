@@ -17,6 +17,8 @@ internal sealed partial class DesktopPanel
     {
         MemoKind[] kinds = [MemoKind.Script, MemoKind.Link, MemoKind.Software, MemoKind.File,
             MemoKind.Memo, MemoKind.Todo, MemoKind.Tip, MemoKind.Folder];
+        if (isCollection)
+            kinds = kinds[..^1];
         MemoKind current = EditorKind();
         int left = D(44);
         int buttonWidth = D(72);
@@ -166,7 +168,7 @@ internal sealed partial class DesktopPanel
         }
 
         AddFieldLabel("标题（可选）", 0);
-        if (openId.HasValue && !collection)
+        if (openId.HasValue && !collection && !isCollection)
             AddFieldAction("复制为新条目", ActionIcon.Add, DuplicateMemo, 0, D(126));
         titleInput = CreateLineInput("标题", collection ? "留空时显示第一条的标题" : "留空时在桌面显示内容");
         titleInput.Text = draft?.Title ?? saved?.Title ?? string.Empty;

@@ -64,7 +64,8 @@ internal sealed class SessionStore : IDisposable
                 && layouts.TryAdd(display, root))
                 assignedIds.UnionWith(ids);
         }
-        Guid? main = layouts.Values.SelectMany(root => root.Leaves()).Any(pane => pane.Id == partitions.MainPane)
+        Guid? main = layouts.Values.SelectMany(root => root.Leaves())
+            .Any(pane => pane.Id == partitions.MainPane && pane.Kind == PartitionKind.Notes)
             ? partitions.MainPane : null;
         partitions = partitions with { Layouts = layouts, MainPane = main };
         return partitions.LegacyGroupPanes is null ? ImportLegacyPartitions(partitions, layouts) : partitions;

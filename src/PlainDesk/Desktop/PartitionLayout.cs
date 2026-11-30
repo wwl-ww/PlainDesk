@@ -1,12 +1,63 @@
+using System.Text.Json.Serialization;
+
 namespace PlainDesk;
 
 internal enum PartitionDirection { Left, Right, Above, Below }
+internal enum PartitionKind { Notes, View, Blank, Image }
+internal enum PartitionContent { Own, Memo, Script, Link, Software, File, Todo, Tip, Favorites }
 
-internal sealed record DesktopPartition(Guid Id, PartitionSplit? Split = null, string? Name = null)
+internal static class PartitionContents
 {
-    public static DesktopPartition Create(string? name = null) => new(Guid.NewGuid(), Name: name);
+    public static string Label(this PartitionKind kind) => kind switch
+    {
+        PartitionKind.View => "视图分区",
+        PartitionKind.Blank => "空白分区",
+        PartitionKind.Image => "图片分区",
+        _ => "普通分区"
+    };
 
-    public string Caption() => string.IsNullOrWhiteSpace(Name) ? "备忘" : Name.Trim();
+    public static MemoKind? EntryKind(this PartitionContent content) => content switch
+    {
+        PartitionContent.Memo => MemoKind.Memo,
+        PartitionContent.Script => MemoKind.Script,
+        PartitionContent.Link => MemoKind.Link,
+        PartitionContent.Software => MemoKind.Software,
+        PartitionContent.File => MemoKind.File,
+        PartitionContent.Todo => MemoKind.Todo,
+        PartitionContent.Tip => MemoKind.Tip,
+        _ => null
+    };
+
+    public static string Label(this PartitionContent content) =>
+        content.EntryKind()?.Label() ?? (content == PartitionContent.Favorites ? "收藏" : "独立条目");
+}
+
+internal sealed record DesktopPartition(Guid Id, PartitionSplit? Split = null, string? Name = null,
+    [property: JsonPropertyName("Source")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] PartitionContent Content = PartitionContent.Own,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] PartitionKind Kind = PartitionKind.Notes,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImagePath = null)
+{
+    public static DesktopPartition Create(string? name = null, PartitionKind kind = PartitionKind.Notes) =>
+        new(Guid.NewGuid(), Name: name, Content: kind == PartitionKind.View ? PartitionContent.Memo : PartitionContent.Own, Kind: kind);
+
+    [JsonIgnore]
+    public bool IsCollection => Kind == PartitionKind.View;
+
+    [JsonIgnore]
+    public bool ShowsEntries => Kind is not (PartitionKind.Blank or PartitionKind.Image);
+
+    public PartitionContent ViewSource() => Content == PartitionContent.Favorites || Content.EntryKind().HasValue
+        ? Content : PartitionContent.Memo;
+
+    public string DefaultCaption() => Kind switch
+    {
+        PartitionKind.View => ViewSource().Label(),
+        PartitionKind.Blank or PartitionKind.Image => Kind.Label(),
+        _ => "备忘"
+    };
+
+    public string Caption() => string.IsNullOrWhiteSpace(Name) ? DefaultCaption() : Name.Trim();
 
     public DesktopPartition? ParentOf(Guid id)
     {
@@ -47,9 +98,9 @@ internal sealed record DesktopPartition(Guid Id, PartitionSplit? Split = null, s
         return this with { Split = Split with { First = first, Second = second } };
     }
 
-    public DesktopPartition Divide(PartitionDirection direction)
+    public DesktopPartition Divide(PartitionDirection direction, PartitionKind addedKind = PartitionKind.Notes)
     {
-        var added = Create("新分区");
+        var added = Create(kind: addedKind);
         bool starts = direction is PartitionDirection.Left or PartitionDirection.Above;
         bool sideBySide = direction is PartitionDirection.Left or PartitionDirection.Right;
         return new DesktopPartition(Guid.NewGuid(), Split:

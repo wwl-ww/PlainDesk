@@ -62,7 +62,7 @@ internal sealed partial class DesktopPanel
                 };
                 body.Controls.Add(emptyNotes);
             }
-            emptyNotes.Text = notes.Length == 0 ? "点「新增」创建条目。" : "没有匹配的条目。";
+            emptyNotes.Text = notes.Length == 0 && !isCollection ? "点「新增」创建条目。" : "没有匹配的条目。";
             return Math.Min(D(73), limit);
         }
 

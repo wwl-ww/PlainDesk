@@ -5,9 +5,22 @@ namespace PlainDesk;
 internal sealed class WorkspaceLayoutEditor : UserControl
 {
     private sealed record MonitorPreview(DisplayTarget Display, string Role, WorkspaceLayoutPreview Canvas, Label Caption, Panel Frame);
+    private sealed record ContentChoice(PartitionContent Value)
+    {
+        public override string ToString() => Value.Label();
+    }
+    private sealed record KindChoice(PartitionKind Value)
+    {
+        public override string ToString() => Value.Label();
+    }
 
     internal static readonly Color CanvasColor = AccentInk;
-    private readonly TextBox name = new() { PlaceholderText = "使用内容名称", MaxLength = 40 };
+    private readonly TextBox name = new() { MaxLength = 40 };
+    private readonly SettingsComboBox content = new() { AccessibleName = "内容来源", Dock = DockStyle.Top, TabIndex = 1 };
+    private readonly SettingsComboBox newKind = new() { AccessibleName = "新建分区类型", Dock = DockStyle.Top, TabIndex = 0 };
+    private readonly Panel viewOptions = new() { Dock = DockStyle.Top, TabIndex = 1, Visible = false };
+    private readonly Panel imageOptions = new() { Dock = DockStyle.Top, TabIndex = 1, Visible = false };
+    private readonly SettingsButton image = new("选择图片", ActionIcon.Image) { Dock = DockStyle.Top, TabIndex = 0 };
     private readonly WorkspaceToggle enabled = new() { Text = "分屏桌面", AccessibleName = "在所有显示器启用分区桌面" };
     private readonly WorkspaceRatioSlider size = new();
     private readonly Label percentage = new() { Dock = DockStyle.Right, ForeColor = AccentHover,
@@ -21,7 +34,6 @@ internal sealed class WorkspaceLayoutEditor : UserControl
     private readonly ToolTip tips = new() { InitialDelay = 380 };
     private readonly Font metricFont = CreateMonoFont(9f);
     private readonly Dictionary<string, DesktopPartition> layouts;
-    private readonly Dictionary<string, DesktopPartition> originalLayouts;
     private readonly Dictionary<string, DesktopPartition> initialDraft;
     private readonly bool originallyEnabled;
     private readonly Func<DisplayPartitions, bool> apply;
@@ -38,8 +50,7 @@ internal sealed class WorkspaceLayoutEditor : UserControl
         Func<DisplayPartitions, bool> apply, string? selectedDisplay)
     {
         this.apply = apply;
-        originalLayouts = new Dictionary<string, DesktopPartition>(initial.Layouts ?? [], StringComparer.OrdinalIgnoreCase);
-        layouts = new Dictionary<string, DesktopPartition>(originalLayouts, StringComparer.OrdinalIgnoreCase);
+        layouts = new Dictionary<string, DesktopPartition>(initial.Layouts ?? [], StringComparer.OrdinalIgnoreCase);
         DisplayTarget? main = DisplayTarget.Select(displays, mainDisplay);
         foreach (DisplayTarget display in displays)
             if (!layouts.ContainsKey(display.Id))
@@ -92,6 +103,12 @@ internal sealed class WorkspaceLayoutEditor : UserControl
         displayContext.Disposed += (_, _) => contextFont.Dispose();
         percentage.Font = metricFont;
         var nameLabel = InspectorLabel("分区名称");
+        var contentLabel = InspectorLabel("内容来源");
+        content.Items.AddRange(Enum.GetValues<PartitionContent>().Where(value => value != PartitionContent.Own)
+            .Select(value => new ContentChoice(value)).ToArray());
+        var imageLabel = InspectorLabel("图片");
+        viewOptions.Controls.AddRange([content, contentLabel]);
+        imageOptions.Controls.AddRange([image, imageLabel]);
         var ratioLabel = InspectorLabel("分区占比");
         var ratioHeading = new Panel { Dock = DockStyle.Top };
         ratioHeading.Controls.AddRange([ratioLabel, percentage]);
@@ -122,9 +139,9 @@ internal sealed class WorkspaceLayoutEditor : UserControl
         size.BackColor = Surface;
         size.AccessibleName = "分区占比";
         size.Dock = DockStyle.Top;
-        size.TabIndex = 1;
+        size.TabIndex = 2;
         var fieldSpacing = new Panel { Dock = DockStyle.Top, TabStop = false };
-        details.Controls.AddRange([size, ratioHeading, fieldSpacing, nameField, nameLabel]);
+        details.Controls.AddRange([size, ratioHeading, fieldSpacing, imageOptions, viewOptions, nameField, nameLabel]);
 
         split =
         [
@@ -135,16 +152,17 @@ internal sealed class WorkspaceLayoutEditor : UserControl
         ];
         swap = MakeAction("交换位置", ActionIcon.Sort, SwapPanes, AccentHover);
         remove = MakeAction("删除分区", ActionIcon.Trash, RemovePane, MemoInk(MemoColor.Red));
-        tips.SetToolTip(remove, "删除分区，备忘会回到主备忘区");
-        remove.AccessibleDescription = "删除分区后，里面的备忘会回到主备忘区";
-        var splitLabel = InspectorLabel("拆分方向");
+        var kindLabel = InspectorLabel("新建分区类型");
+        newKind.Items.AddRange(Enum.GetValues<PartitionKind>().Select(value => new KindChoice(value)).ToArray());
+        newKind.SelectedIndex = 0;
+        var splitLabel = InspectorLabel("添加方向");
         var splitButtons = CommandRow(split.Select(item => item.Button).ToArray());
         var paneButtons = CommandRow(swap, remove);
-        splitButtons.TabIndex = 0;
-        paneButtons.TabIndex = 1;
+        splitButtons.TabIndex = 1;
+        paneButtons.TabIndex = 2;
         var rule = new Panel { Dock = DockStyle.Top, BackColor = Divider, TabStop = false };
         var actionSpacing = new Panel { Dock = DockStyle.Top, TabStop = false };
-        operations.Controls.AddRange([paneButtons, actionSpacing, splitButtons, splitLabel]);
+        operations.Controls.AddRange([paneButtons, actionSpacing, splitButtons, splitLabel, newKind, kindLabel]);
         inspectorContent.Controls.AddRange([details, operations, rule, displayContext]);
         inspector.Controls.Add(inspectorContent);
         workspace.Controls.AddRange([canvas, inspector]);
@@ -152,6 +170,8 @@ internal sealed class WorkspaceLayoutEditor : UserControl
         workspace.Layout += (_, _) => ArrangeWorkspace();
         inspectorContent.Resize += (_, _) => ArrangeInspector();
         size.VisibleChanged += (_, _) => ArrangeInspector();
+        viewOptions.VisibleChanged += (_, _) => ArrangeInspector();
+        imageOptions.VisibleChanged += (_, _) => ArrangeInspector();
         ArrangeWorkspace();
 
         enabled.CheckedChanged += (_, _) => UpdateUnappliedChanges();
@@ -160,6 +180,12 @@ internal sealed class WorkspaceLayoutEditor : UserControl
             if (!refreshing)
                 EditSelection(pane => pane with { Name = name.Text });
         };
+        content.SelectedIndexChanged += (_, _) =>
+        {
+            if (!refreshing && content.SelectedItem is ContentChoice choice)
+                EditSelection(pane => pane.IsCollection ? pane with { Content = choice.Value } : pane);
+        };
+        image.Click += (_, _) => ChooseImage();
         size.ValueChanged += (_, _) => ChangeSize();
         RefreshControls();
 
@@ -183,7 +209,7 @@ internal sealed class WorkspaceLayoutEditor : UserControl
             }
             else
             {
-                int preferredHeight = D(width >= D(540) ? 226 : 342);
+                int preferredHeight = D(width >= D(540) ? 285 : 438);
                 int inspectorHeight = Math.Min(preferredHeight, Math.Max(0, height - Math.Min(height / 2, D(120)) - gap));
                 canvas.SetBounds(0, 0, width, Math.Max(0, height - inspectorHeight - gap));
                 inspector.SetBounds(0, height - inspectorHeight, width, inspectorHeight);
@@ -198,10 +224,15 @@ internal sealed class WorkspaceLayoutEditor : UserControl
             int toolbarHeight = D(42);
             displayContext.Height = D(38);
             rule.Height = D(1);
-            nameLabel.Height = ratioHeading.Height = splitLabel.Height = labelHeight;
+            nameLabel.Height = contentLabel.Height = imageLabel.Height = ratioHeading.Height = splitLabel.Height =
+                kindLabel.Height = labelHeight;
             percentage.Width = D(54);
             nameField.Height = D(36);
             fieldSpacing.Height = D(10);
+            viewOptions.Padding = imageOptions.Padding = new Padding(0, D(8), 0, 0);
+            image.Height = D(34);
+            viewOptions.Height = labelHeight + content.Height + viewOptions.Padding.Vertical;
+            imageOptions.Height = labelHeight + image.Height + imageOptions.Padding.Vertical;
             size.Height = D(27);
             splitButtons.Height = paneButtons.Height = toolbarHeight;
             actionSpacing.Height = D(8);
@@ -212,8 +243,9 @@ internal sealed class WorkspaceLayoutEditor : UserControl
             swap.Margin = buttonGap;
 
             int top = displayContext.Height + rule.Height + D(10);
-            int detailsHeight = 2 * labelHeight + nameField.Height + fieldSpacing.Height + (size.Visible ? size.Height : 0);
-            int commandsHeight = labelHeight + 2 * toolbarHeight + actionSpacing.Height;
+            int optionHeight = viewOptions.Visible ? viewOptions.Height : imageOptions.Visible ? imageOptions.Height : 0;
+            int detailsHeight = 2 * labelHeight + nameField.Height + fieldSpacing.Height + optionHeight + (size.Visible ? size.Height : 0);
+            int commandsHeight = 2 * labelHeight + newKind.Height + 2 * toolbarHeight + actionSpacing.Height;
             bool sideBySide = width >= D(500);
             int gap = D(20);
             int detailsWidth = sideBySide ? Math.Max(0, (width - gap) / 2) : width;
@@ -269,7 +301,7 @@ internal sealed class WorkspaceLayoutEditor : UserControl
 
     public bool Apply()
     {
-        var changes = layouts.Where(item => !originalLayouts.TryGetValue(item.Key, out DesktopPartition? original) || original != item.Value)
+        var changes = layouts.Where(item => initialDraft[item.Key] != item.Value)
             .ToDictionary(item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase);
         return apply(new DisplayPartitions(enabled.Checked, changes));
     }
@@ -331,11 +363,20 @@ internal sealed class WorkspaceLayoutEditor : UserControl
             Size workArea = Display?.Screen.WorkingArea.Size ?? Size.Empty;
             RefreshPreviews();
 
-            displayContext.Text = Display is DisplayTarget active ? $"{previews[active.Id].Role}分区" : "无可用显示器";
-            string currentName = pane?.Name ?? pane?.Caption() ?? string.Empty;
+            displayContext.Text = Display is DisplayTarget active && pane is not null
+                ? $"{previews[active.Id].Role} · {pane.Kind.Label()}" : "无可用显示器";
+            string currentName = pane?.Name ?? string.Empty;
             if (name.Text != currentName)
                 name.Text = currentName;
+            name.PlaceholderText = pane?.DefaultCaption() ?? string.Empty;
             name.Enabled = pane is not null;
+            viewOptions.Visible = pane?.IsCollection == true;
+            content.SelectedIndex = (int)(pane?.ViewSource() ?? PartitionContent.Memo) - 1;
+            imageOptions.Visible = pane?.Kind == PartitionKind.Image;
+            string? imagePath = pane?.ImagePath;
+            image.Text = string.IsNullOrEmpty(imagePath) ? "选择图片" : Path.GetFileName(imagePath);
+            tips.SetToolTip(image, imagePath ?? "选择一张图片");
+            newKind.Enabled = pane is not null;
 
             Rectangle bounds = selected is Guid id ? Preview?.PaneBounds(id) ?? Rectangle.Empty : Rectangle.Empty;
             var layout = new PartitionLayout(new Rectangle(Point.Empty, workArea), LayoutDpi);
@@ -344,6 +385,9 @@ internal sealed class WorkspaceLayoutEditor : UserControl
 
             bool hasNeighbor = pane is not null && root?.ParentOf(pane.Id) is not null;
             remove.Enabled = hasNeighbor;
+            string removal = pane?.Kind == PartitionKind.Notes ? "删除分区，保留里面的条目" : "删除分区";
+            tips.SetToolTip(remove, removal);
+            remove.AccessibleDescription = removal;
             swap.Enabled = selected.HasValue && previews.Values.SelectMany(view => layouts[view.Display.Id].Leaves()).Skip(1).Any();
             RefreshProportion();
         }
@@ -394,11 +438,24 @@ internal sealed class WorkspaceLayoutEditor : UserControl
         if (Root is not DesktopPartition root || selected is not Guid id)
             return;
         DesktopPartition pane = root.Leaves().First(item => item.Id == id);
-        DesktopPartition divided = pane.Divide(direction);
+        PartitionKind kind = newKind.SelectedItem is KindChoice choice ? choice.Value : PartitionKind.Notes;
+        DesktopPartition divided = pane.Divide(direction, kind);
         selected = divided.Leaves().First(item => item.Id != id).Id;
         SetLayout(root.Replace(id, _ => divided));
         name.Focus();
         name.SelectAll();
+    }
+
+    private void ChooseImage()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "选择分区图片",
+            Filter = "图片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff",
+            CheckFileExists = true
+        };
+        if (dialog.ShowDialog(FindForm()) == DialogResult.OK)
+            EditSelection(pane => pane.Kind == PartitionKind.Image ? pane with { ImagePath = dialog.FileName } : pane);
     }
 
     private void RemovePane()

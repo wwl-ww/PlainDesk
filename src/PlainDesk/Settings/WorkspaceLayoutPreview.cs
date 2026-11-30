@@ -140,10 +140,16 @@ internal sealed class WorkspaceLayoutPreview : Control
         const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPrefix;
         Rectangle text = Rectangle.Inflate(bounds, -D(10), 0);
-        if (bounds.Width >= D(90))
+        if (bounds.Width >= D(90) && pane.Kind != PartitionKind.Blank)
         {
             int iconSize = D(15);
-            ActionGlyphs.Draw(graphics, ActionIcon.Note, new Point(text.Left, text.Top + (text.Height - iconSize) / 2), iconSize, tint);
+            ActionIcon symbol = pane.Kind switch
+            {
+                PartitionKind.View => ActionIcon.Search,
+                PartitionKind.Image => ActionIcon.Image,
+                _ => ActionIcon.Note
+            };
+            ActionGlyphs.Draw(graphics, symbol, new Point(text.Left, text.Top + (text.Height - iconSize) / 2), iconSize, tint);
             text.X += D(23);
             text.Width -= D(23);
         }

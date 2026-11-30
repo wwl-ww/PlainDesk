@@ -54,7 +54,7 @@ internal sealed class DisplayWorkspace : DesktopSurfaceForm
             ArrangePanes();
         else
             foreach (WorkspacePane pane in panes.Values)
-                UpdateNotes(pane);
+                UpdatePane(pane);
         return PresentDesktop();
     }
 
@@ -100,7 +100,7 @@ internal sealed class DisplayWorkspace : DesktopSurfaceForm
                     bottomEdge ? verticalMargin : paneMargin);
                 pane.Bounds = bounds;
                 pane.PlaceSettings(D(38), paneMargin, verticalMargin + D(5), topEdge && rightEdge);
-                UpdateNotes(pane);
+                UpdatePane(pane);
             }, placement =>
             {
                 remainingDividers.Remove(placement.Id);
@@ -133,15 +133,21 @@ internal sealed class DisplayWorkspace : DesktopSurfaceForm
         }
     }
 
-    private void UpdateNotes(WorkspacePane pane)
+    private void UpdatePane(WorkspacePane pane)
     {
+        if (!pane.Definition.ShowsEntries)
+        {
+            pane.UpdateSpecialContent();
+            return;
+        }
+
         Guid id = pane.Definition.Id;
         if (pane.Editor is not DesktopPanel editor)
         {
-            pane.Entries = session.SelectPartitionNotes(notes, id);
+            pane.Entries = session.SelectPartitionNotes(notes, pane.Definition);
             editor = new DesktopPanel(pane.Entries, updated =>
             {
-                Memo[] saved = session.SavePartitionNotes(id, pane.Entries, updated);
+                Memo[] saved = session.SavePartitionNotes(pane.Definition, pane.Entries, updated);
                 pane.Entries = saved;
                 return saved;
             }, store.ReadDraft(id), draft => store.SaveDraft(id, draft), preferences,
@@ -152,7 +158,7 @@ internal sealed class DisplayWorkspace : DesktopSurfaceForm
         }
         else if (!editor.IsEditing)
         {
-            Memo[] updated = session.SelectPartitionNotes(notes, id);
+            Memo[] updated = session.SelectPartitionNotes(notes, pane.Definition);
             if (!pane.Entries.SequenceEqual(updated))
             {
                 pane.Entries = updated;
@@ -162,14 +168,16 @@ internal sealed class DisplayWorkspace : DesktopSurfaceForm
 
         Size size = pane.ClientSize;
         editor.UpdateWorkspace(new DesktopWorkspace(size, new Rectangle(Point.Empty, size), dpi, preferences,
-            true, [], pane.Definition.Caption(), pane.ContentPadding));
+            true, [], pane.Definition.Caption(), pane.ContentPadding, pane.Definition.IsCollection));
     }
 
     public bool CanApplyLayout(DesktopPartition updated)
     {
-        var retained = updated.Leaves().Select(pane => pane.Id).ToHashSet();
+        var retained = updated.Leaves().ToDictionary(pane => pane.Id);
         foreach (WorkspacePane pane in panes.Values)
-            if (!retained.Contains(pane.Definition.Id) && pane.Editor is DesktopPanel memo &&
+            if ((!retained.TryGetValue(pane.Definition.Id, out DesktopPartition? next) || next.Kind != pane.Definition.Kind
+                || next.Content != pane.Definition.Content)
+                && pane.Editor is DesktopPanel memo &&
                 (memo.HasEditor || !memo.FlushDraft()))
                 return false;
         return true;
@@ -199,6 +207,7 @@ internal sealed class DisplayWorkspace : DesktopSurfaceForm
         public Memo[] Entries = [];
         public DesktopPanel? Editor;
         private readonly ActionButton settings;
+        private PartitionPicture? picture;
 
         public WorkspacePane(DesktopPartition definition, Action openSettings, ToolTip tips)
         {
@@ -221,9 +230,35 @@ internal sealed class DisplayWorkspace : DesktopSurfaceForm
 
         public void AddEditor(DesktopPanel editor)
         {
+            picture?.Dispose();
+            picture = null;
             Editor = editor;
             Controls.Add(editor);
             settings.BringToFront();
+        }
+
+        public void UpdateSpecialContent()
+        {
+            Editor?.Dispose();
+            Editor = null;
+            Entries = [];
+            if (Definition.Kind == PartitionKind.Blank)
+            {
+                picture?.Dispose();
+                picture = null;
+                return;
+            }
+
+            if (picture is null)
+            {
+                picture = new PartitionPicture();
+                Controls.Add(picture);
+                settings.BringToFront();
+            }
+            Padding padding = ContentPadding;
+            picture.SetBounds(padding.Left, padding.Top, Math.Max(0, Width - padding.Horizontal),
+                Math.Max(0, Height - padding.Vertical));
+            picture.ShowFile(Definition.ImagePath);
         }
     }
 }
