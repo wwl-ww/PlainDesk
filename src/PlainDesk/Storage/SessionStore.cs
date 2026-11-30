@@ -18,12 +18,13 @@ internal sealed class SessionStore : IDisposable
     public string DataDirectory => directory;
 
     public MemoDraft? ReadDraft() => ReadOptional<MemoDraft>("draft.json");
-    public MemoDraft? ReadDraft(Guid pane) => ReadOptional<MemoDraft>(PaneDraftName(pane));
+    public MemoDraft? ReadDraft(Guid pane, Guid? branch = null) => ReadOptional<MemoDraft>(PaneDraftName(pane, branch));
 
     public void SaveDraft(MemoDraft? draft) => SaveDraftFile("draft.json", draft);
-    public void SaveDraft(Guid pane, MemoDraft? draft) => SaveDraftFile(PaneDraftName(pane), draft);
+    public void SaveDraft(Guid pane, MemoDraft? draft, Guid? branch = null) => SaveDraftFile(PaneDraftName(pane, branch), draft);
 
-    private static string PaneDraftName(Guid pane) => $"draft-{pane:N}.json";
+    private static string PaneDraftName(Guid pane, Guid? branch) =>
+        branch is Guid id ? $"draft-{pane:N}-{id:N}.json" : $"draft-{pane:N}.json";
 
     private void SaveDraftFile(string name, MemoDraft? draft)
     {

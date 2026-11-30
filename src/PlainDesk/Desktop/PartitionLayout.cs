@@ -5,6 +5,7 @@ namespace PlainDesk;
 internal enum PartitionDirection { Left, Right, Above, Below }
 internal enum PartitionKind { Notes, View, Blank, Image }
 internal enum PartitionContent { Own, Memo, Script, Link, Software, File, Todo, Tip, Favorites }
+internal sealed record PartitionBranch(Guid Id, string Name);
 
 internal static class PartitionContents
 {
@@ -36,8 +37,12 @@ internal sealed record DesktopPartition(Guid Id, PartitionSplit? Split = null, s
     [property: JsonPropertyName("Source")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] PartitionContent Content = PartitionContent.Own,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] PartitionKind Kind = PartitionKind.Notes,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImagePath = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImagePath = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PartitionBranch[]? Branches = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ActiveBranchId = null)
 {
+    public const string DefaultBranchName = "main";
+
     public static DesktopPartition Create(string? name = null, PartitionKind kind = PartitionKind.Notes) =>
         new(Guid.NewGuid(), Name: name, Content: kind == PartitionKind.View ? PartitionContent.Memo : PartitionContent.Own, Kind: kind);
 
@@ -58,6 +63,11 @@ internal sealed record DesktopPartition(Guid Id, PartitionSplit? Split = null, s
     };
 
     public string Caption() => string.IsNullOrWhiteSpace(Name) ? DefaultCaption() : Name.Trim();
+
+    public PartitionBranch? FindBranch(Guid? id) => id is Guid branchId && branchId != Guid.Empty
+        ? Branches?.FirstOrDefault(branch => branch?.Id == branchId) : null;
+
+    public PartitionBranch? CurrentBranch() => FindBranch(ActiveBranchId);
 
     public DesktopPartition? ParentOf(Guid id)
     {

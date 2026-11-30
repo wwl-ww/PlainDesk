@@ -502,7 +502,7 @@ internal sealed partial class DesktopPanel
         Memo memo = new(original?.Id ?? newId, text, kind, kind == MemoKind.Todo && original?.Completed == true,
             string.IsNullOrEmpty(title) ? null : title, kind == MemoKind.Script ? EditorShell() : ScriptShell.PowerShell,
             original?.Color ?? draft?.Color ?? MemoColor.Default, original?.Emphasized ?? draft?.Emphasized ?? false,
-            Group: original?.Group, PartitionId: original?.PartitionId);
+            Group: original?.Group, PartitionId: original?.PartitionId, BranchId: original?.BranchId);
         if (!ValidateTarget(memo) || !FlushDraft())
             return;
         Memo[] updated;

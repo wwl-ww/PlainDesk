@@ -2,8 +2,8 @@ namespace PlainDesk;
 
 internal sealed class PartitionMemos(DisplayPartitions partitions)
 {
-    private readonly HashSet<Guid> panes = (partitions.Layouts?.Values ?? Enumerable.Empty<DesktopPartition>())
-        .SelectMany(root => root.Leaves()).Where(pane => pane.Kind == PartitionKind.Notes).Select(pane => pane.Id).ToHashSet();
+    private readonly Dictionary<Guid, DesktopPartition> panes = (partitions.Layouts?.Values ?? Enumerable.Empty<DesktopPartition>())
+        .SelectMany(root => root.Leaves()).Where(pane => pane.Kind == PartitionKind.Notes).ToDictionary(pane => pane.Id);
     private readonly Dictionary<string, Guid> legacy = new(partitions.LegacyGroupPanes ?? [], StringComparer.OrdinalIgnoreCase);
 
     public Guid? Owner(Memo memo)
@@ -12,15 +12,24 @@ internal sealed class PartitionMemos(DisplayPartitions partitions)
         if (!owner.HasValue && memo.Group is string group && legacy.TryGetValue(group, out Guid previousPane))
             owner = previousPane;
 
-        return owner is Guid id && panes.Contains(id) ? id : partitions.MainPane;
+        return owner is Guid id && panes.ContainsKey(id) ? id : partitions.MainPane;
     }
 
-    public Memo[] Select(Memo[] entries, Guid pane) => entries.Where(memo => Owner(memo) == pane).ToArray();
+    private bool IsInBranch(Memo memo, Guid pane, Guid? branch)
+    {
+        if (Owner(memo) != pane)
+            return false;
+        Guid? recorded = memo.PartitionId == pane ? panes.GetValueOrDefault(pane)?.FindBranch(memo.BranchId)?.Id : null;
+        return recorded == branch;
+    }
+
+    public Memo[] Select(Memo[] entries, Guid pane, Guid? branch = null) =>
+        entries.Where(memo => IsInBranch(memo, pane, branch)).ToArray();
 
     public Memo[] Select(Memo[] entries, DesktopPartition pane, Guid[]? favorites)
     {
         if (!pane.IsCollection)
-            return pane.ShowsEntries ? Select(entries, pane.Id) : [];
+            return pane.ShowsEntries ? Select(entries, pane.Id, pane.CurrentBranch()?.Id) : [];
         if (pane.ViewSource().EntryKind() is MemoKind kind)
             return entries.Where(memo => memo.Kind == kind).ToArray();
 
@@ -33,8 +42,9 @@ internal sealed class PartitionMemos(DisplayPartitions partitions)
             .ToArray();
     }
 
-    public (Memo[] Entries, bool Conflict) Apply(Memo[] entries, Guid pane, Memo[] baseline, Memo[] desired) =>
-        Merge(entries, baseline, desired, memo => Owner(memo) == pane, memo => memo with { PartitionId = pane, Group = null });
+    public (Memo[] Entries, bool Conflict) Apply(Memo[] entries, Guid pane, Memo[] baseline, Memo[] desired, Guid? branch = null) =>
+        Merge(entries, baseline, desired, memo => IsInBranch(memo, pane, branch),
+            memo => memo with { PartitionId = pane, BranchId = branch, Group = null });
 
     public static (Memo[] Entries, bool Conflict) ApplyView(Memo[] entries, Memo[] baseline, Memo[] desired)
     {

@@ -61,8 +61,10 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private bool searchExpanded;
     private Label? emptyNotes;
     private (View View, int Dpi, int Width, bool SearchExpanded, bool CanSort, bool ExistingEntry, string? PartitionTitle,
-        bool IsCollection)? headerLayout;
+        bool IsCollection, string? BranchTitle)? headerLayout;
     private string? partitionTitle;
+    private string? branchTitle;
+    private readonly Action<Control, Point>? openBranches;
     private Padding? contentPadding;
     private bool isCollection;
     private (View View, int Dpi, int TextSize)? notesLayout;
@@ -73,7 +75,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
 
     public DesktopPanel(Memo[] notes, Func<Memo[], Memo[]> save, MemoDraft? recoveredDraft, Action<MemoDraft?> saveDraft,
         DesktopPreferences preferences, Action<DesktopPreferences> savePreferences, Action<string>? writeClipboard = null,
-        Action<LauncherTarget>? openTarget = null, Func<Memo, Task<int?>>? runScript = null, Func<Guid, Memo?>? readScript = null)
+        Action<LauncherTarget>? openTarget = null, Func<Memo, Task<int?>>? runScript = null, Func<Guid, Memo?>? readScript = null,
+        Action<Control, Point>? openBranches = null)
     {
         this.notes = notes;
         this.save = save;
@@ -83,6 +86,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         this.openTarget = openTarget ?? LauncherTarget.Open;
         this.runScript = runScript;
         this.readScript = readScript;
+        this.openBranches = openBranches;
         reference = new ReferenceRegion(this.writeClipboard, ToggleTodo, this.openTarget, readScript, ReviewScript, runScript,
             SaveReferenceFolders) { Visible = false };
         this.preferences = preferences;
@@ -186,7 +190,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     public bool HasEditor => view == View.Editor;
 
     public DesktopWorkspace Workspace => new(ClientSize, workArea, dpi, preferences, referenceOnOtherDisplay, extensions,
-        partitionTitle, contentPadding, isCollection);
+        partitionTitle, contentPadding, isCollection, branchTitle);
 
     public void RefreshMemos(Memo[] updated)
     {
@@ -223,6 +227,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         referenceOnOtherDisplay = next.ReferenceOnOtherDisplay;
         extensions = next.Extensions;
         partitionTitle = next.PartitionTitle;
+        branchTitle = next.BranchTitle;
         contentPadding = next.ContentPadding;
         isCollection = next.IsCollection;
         if (ClientSize != next.DisplaySize)
@@ -231,7 +236,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         ReferencePlacement placement = LocalReferencePlacement();
         bool fontChanged = previous.Preferences.TextSize != preferences.TextSize;
         bool layoutChanged = previous.WorkArea != workArea || previous.Dpi != dpi || fontChanged ||
-            previous.PartitionTitle != partitionTitle || previous.ContentPadding != contentPadding || previous.IsCollection != isCollection ||
+            previous.PartitionTitle != partitionTitle || previous.BranchTitle != branchTitle ||
+            previous.ContentPadding != contentPadding || previous.IsCollection != isCollection ||
             previous.Preferences.ListWidth != preferences.ListWidth || oldPlacement != placement ||
             (placement != ReferencePlacement.Hidden && previous.Preferences.ReferenceWidth != preferences.ReferenceWidth);
         if (!layoutChanged)
@@ -319,7 +325,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         int actionsLeft = Math.Max(0, width - actionWidth);
         int statusLeft = actionsLeft - D(HeaderStatusWidth + 12);
         int captionWidth = statusInHeader ? statusLeft - D(8) : actionsLeft - D(12);
-        bool stackHeader = partitionTitle is not null && captionWidth < D(216);
+        bool stackHeader = partitionTitle is not null && captionWidth < D(branchTitle is null ? 216 : 290);
         int headerHeight = D(HeaderRowHeight) * (stackHeader ? 2 : 1);
         int bodyTop = headerTop + headerHeight + D(14);
         searchField.Visible = view == View.Notes && searchExpanded;
@@ -345,7 +351,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         header.SetBounds(left, headerTop, width, headerHeight);
         rule.SetBounds(left, header.Bottom + D(2), width, 1);
         var nextHeaderLayout = (view, dpi, width, view == View.Notes && searchExpanded,
-            view == View.Notes && notes.Length > 1, view == View.Editor && openId.HasValue, partitionTitle, isCollection);
+            view == View.Notes && notes.Length > 1, view == View.Editor && openId.HasValue, partitionTitle, isCollection, branchTitle);
         if (headerLayout != nextHeaderLayout)
         {
             ClearControls(header);
@@ -409,8 +415,8 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
             _ => string.Empty
         };
         if (partitionTitle is string name)
-            mode = mode.Length == 0 ? name : $"{name} · {mode}";
-        var title = new PromptCaption(mode, headingFont, interfaceFont, D(12));
+            mode = branchTitle is not null || mode.Length == 0 ? name : $"{name} · {mode}";
+        var title = new PromptCaption(mode, headingFont, interfaceFont, D(12), branchTitle, openBranches);
         title.SetBounds(0, 0, Math.Max(0, captionWidth), D(HeaderRowHeight));
         header.Controls.Add(title);
 
