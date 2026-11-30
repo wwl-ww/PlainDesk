@@ -5,10 +5,18 @@ namespace PlainDesk;
 
 internal sealed partial class DesktopPanel
 {
+    private CheckedListBox? folderPicker;
+    private List<Guid>? folderMembers;
+
+    private sealed record FolderCandidate(Memo Entry)
+    {
+        public override string ToString() => Entry.ListLabel();
+    }
+
     private int BuildEditorToolbar(int width)
     {
         MemoKind[] kinds = [MemoKind.Script, MemoKind.Link, MemoKind.Software, MemoKind.File,
-            MemoKind.Memo, MemoKind.Todo, MemoKind.Tip];
+            MemoKind.Memo, MemoKind.Todo, MemoKind.Tip, MemoKind.Folder];
         MemoKind current = EditorKind();
         int left = D(44);
         int buttonWidth = D(72);
@@ -76,38 +84,55 @@ internal sealed partial class DesktopPanel
     {
         MemoKind.Link => "链接网址",
         MemoKind.Software => "软件或快捷方式路径",
-        MemoKind.File => "文件路径",
+        MemoKind.File => "文件夹路径",
         MemoKind.Script => $"{EditorShell().Label()} 命令",
         MemoKind.Todo => "待办事项",
-        MemoKind.Tip => "贴士内容",
+        MemoKind.Tip => "生活贴士",
+        MemoKind.Folder => "选入已有条目",
         _ => "备忘正文"
     };
 
     private void ChooseEntryFile()
     {
-        bool software = EditorKind() == MemoKind.Software;
         using var dialog = new OpenFileDialog
         {
-            Title = software ? "选择软件或 Windows 快捷方式" : "选择文件",
-            Filter = software ? "应用和快捷方式 (*.exe;*.lnk)|*.exe;*.lnk" : "所有文件 (*.*)|*.*",
+            Title = "选择软件或 Windows 快捷方式",
+            Filter = "应用和快捷方式 (*.exe;*.lnk)|*.exe;*.lnk",
             DereferenceLinks = false
         };
         using var owner = partitionTitle is null ? null : new DesktopDialogOwner();
-        if (dialog.ShowDialog((IWin32Window?)owner ?? this) == DialogResult.OK && editor is not null)
-        {
-            editor.Text = dialog.FileName;
-            if (editor is MemoEditor)
-                Render();
-            editor?.Focus();
-        }
+        if (dialog.ShowDialog((IWin32Window?)owner ?? this) == DialogResult.OK)
+            SetPickedPath(dialog.FileName);
+    }
+
+    private void ChooseEntryFolder()
+    {
+        using var dialog = new FolderBrowserDialog { Description = "选择文件夹", UseDescriptionForTitle = true };
+        using var owner = partitionTitle is null ? null : new DesktopDialogOwner();
+        if (dialog.ShowDialog((IWin32Window?)owner ?? this) == DialogResult.OK)
+            SetPickedPath(dialog.SelectedPath);
+    }
+
+    private void SetPickedPath(string path)
+    {
+        if (editor is null)
+            return;
+        editor.Text = path;
+        if (editor is MemoEditor)
+            Render();
+        editor?.Focus();
     }
 
     private int BuildEditor(int width, int limit)
     {
         MemoKind kind = EditorKind();
         Memo? saved = CurrentMemo();
-        string text = draft?.Text ?? saved?.Text ?? string.Empty;
+        string text = draft?.Text ?? (saved?.Kind != MemoKind.Folder ? saved?.Text : null) ?? string.Empty;
+        bool collection = kind == MemoKind.Folder;
         bool address = kind is MemoKind.Link or MemoKind.Software or MemoKind.File;
+        bool folder = kind == MemoKind.File;
+        bool hasPicker = folder || kind == MemoKind.Software;
+        string fieldName = EditorFieldName();
         bool singleLine = address && !text.Contains('\n') && !text.Contains('\r');
         int labelHeight = D(32);
         int titleHeight = D(38);
@@ -116,12 +141,14 @@ internal sealed partial class DesktopPanel
         int shellGap = D(4);
         int cmdWidth = D(68);
         int powershellWidth = D(122);
+        int pickerWidth = D(folder ? 126 : 104);
+        int fieldCaptionWidth = hasPicker ? TextRenderer.MeasureText(fieldName, Font).Width : 0;
         int shellStep = labelHeight + shellGap;
         int contentLabelTop = shellTop + ShellRows(width) * shellStep;
-        int contentTop = contentLabelTop + labelHeight;
+        int contentTop = contentLabelTop + labelHeight + PickerOffset(width);
         int preferredContentHeight = singleLine ? 40 : kind switch
         {
-            MemoKind.Script or MemoKind.Memo => 232,
+            MemoKind.Script or MemoKind.Memo or MemoKind.Folder => 232,
             MemoKind.Todo or MemoKind.Tip => 104,
             _ => 92
         };
@@ -131,7 +158,7 @@ internal sealed partial class DesktopPanel
         {
             width = Math.Max(1, width - SystemInformation.VerticalScrollBarWidth);
             contentLabelTop = shellTop + ShellRows(width) * shellStep;
-            contentTop = contentLabelTop + labelHeight;
+            contentTop = contentLabelTop + labelHeight + PickerOffset(width);
             contentHeight = Math.Min(D(preferredContentHeight), Math.Max(D(singleLine ? 40 : 74), limit - contentTop));
             totalHeight = contentTop + contentHeight;
             body.AutoScroll = true;
@@ -139,9 +166,9 @@ internal sealed partial class DesktopPanel
         }
 
         AddFieldLabel("标题（可选）", 0);
-        if (openId.HasValue)
+        if (openId.HasValue && !collection)
             AddFieldAction("复制为新条目", ActionIcon.Add, DuplicateMemo, 0, D(126));
-        titleInput = CreateLineInput("标题", "留空时在桌面显示内容");
+        titleInput = CreateLineInput("标题", collection ? "留空时显示第一条的标题" : "留空时在桌面显示内容");
         titleInput.Text = draft?.Title ?? saved?.Title ?? string.Empty;
         AddEditorInput(titleInput, new Rectangle(0, labelHeight, width, titleHeight));
         titleInput.TextChanged += (_, _) => UpdateEditorDraft();
@@ -157,11 +184,20 @@ internal sealed partial class DesktopPanel
                 shellRows == 3 ? cmdTop + shellStep : cmdTop, powershellWidth);
         }
 
-        string fieldName = EditorFieldName();
         contentCaption = AddFieldLabel(fieldName, contentLabelTop);
-        if (kind is MemoKind.Software or MemoKind.File)
-            AddFieldAction("选择文件", ActionIcon.Paperclip, ChooseEntryFile, contentLabelTop, D(104));
-        editor = singleLine ? CreateLineInput(fieldName, kind == MemoKind.Link ? "https://" : "输入完整路径或选择文件")
+        if (collection)
+        {
+            var bounds = new Rectangle(0, contentTop, width, contentHeight);
+            string? members = draft?.FolderContent ?? (saved?.Kind == MemoKind.Folder ? saved.Text : null);
+            BuildFolderPicker(bounds, members);
+            return Math.Min(totalHeight, limit);
+        }
+        if (folder)
+            AddFieldAction("选择文件夹", ActionIcon.Folder, ChooseEntryFolder, contentLabelTop + PickerOffset(width), pickerWidth);
+        else if (hasPicker)
+            AddFieldAction("选择文件", ActionIcon.Paperclip, ChooseEntryFile, contentLabelTop + PickerOffset(width), pickerWidth);
+        string placeholder = kind == MemoKind.Link ? "https://" : folder ? "输入或选择文件夹路径" : "输入完整路径或选择文件";
+        editor = singleLine ? CreateLineInput(fieldName, placeholder)
             : new MemoEditor { Font = kind == MemoKind.Script ? memoFont : NoteFont(text), AccessibleName = fieldName };
         AddEditorInput(editor, new Rectangle(0, contentTop, width, contentHeight));
         editor.Text = text;
@@ -185,6 +221,9 @@ internal sealed partial class DesktopPanel
             body.Controls.Add(button);
         }
 
+        int PickerOffset(int availableWidth) => hasPicker && availableWidth < fieldCaptionWidth + pickerWidth + D(10)
+            ? labelHeight : 0;
+
         int ShellRows(int availableWidth)
         {
             if (kind != MemoKind.Script)
@@ -196,12 +235,57 @@ internal sealed partial class DesktopPanel
         void AddShellButton(ScriptShell shell, int left, int top, int size)
         {
             bool selected = shell == EditorShell();
-            var button = MakeButton(shell.Label(), ActionIcon.Code, () => SelectScriptShell(shell), primary: selected);
+            var button = MakeButton(shell.Label(), EntryTypeLabel.IconFor(MemoKind.Script, shell: shell),
+                () => SelectScriptShell(shell), primary: selected);
             button.AccessibleDescription = selected ? "当前命令解释器" : null;
             button.Tag = shell;
             button.SetBounds(left, top, Math.Min(size, width - left), labelHeight);
             body.Controls.Add(button);
         }
+    }
+
+    private void BuildFolderPicker(Rectangle bounds, string? contents)
+    {
+        Memo[] candidates = notes.Where(note => note.Kind != MemoKind.Folder && note.Id != openId).ToArray();
+        var byId = candidates.ToDictionary(note => note.Id);
+        // A folder created on the full desktop may reference entries outside this partition.
+        var selectedOrder = EntryFolders.ReadMembers(contents)
+            .Where(id => partitionTitle is not null || byId.ContainsKey(id)).ToList();
+        folderMembers = selectedOrder;
+        if (candidates.Length == 0)
+        {
+            body.Controls.Add(new Label
+            {
+                Bounds = bounds, ForeColor = Muted, Text = "创建其他条目后，可以把它们选入文件夹。",
+                Padding = new Padding(D(12), D(8), D(8), 0)
+            });
+            return;
+        }
+
+        var selected = selectedOrder.ToHashSet();
+        var picker = new CheckedListBox
+        {
+            Bounds = bounds, BackColor = Surface, ForeColor = DesktopTheme.Text, BorderStyle = BorderStyle.None,
+            IntegralHeight = false, CheckOnClick = true, AccessibleName = "选入已有条目",
+            AccessibleDescription = "如果条目已经在另一个文件夹里，保存后会移到这里。"
+        };
+        foreach (Guid id in selectedOrder)
+            if (byId.TryGetValue(id, out Memo? member))
+                picker.Items.Add(new FolderCandidate(member), true);
+        foreach (Memo note in candidates)
+            if (!selected.Contains(note.Id))
+                picker.Items.Add(new FolderCandidate(note), false);
+        picker.ItemCheck += (_, e) =>
+        {
+            Guid id = ((FolderCandidate)picker.Items[e.Index]).Entry.Id;
+            if (e.NewValue == CheckState.Checked)
+                selectedOrder.Add(id);
+            else
+                selectedOrder.Remove(id);
+            UpdateEditorDraft();
+        };
+        folderPicker = picker;
+        body.Controls.Add(picker);
     }
 
     private static TextBox CreateLineInput(string label, string placeholder) => new()
@@ -241,12 +325,24 @@ internal sealed partial class DesktopPanel
 
     private int BuildReader(int limit)
     {
-        string text = CurrentMemo()?.Text ?? string.Empty;
+        Memo? entry = CurrentMemo();
+        bool tip = entry?.Kind == MemoKind.Tip;
+        string text = entry?.Text ?? string.Empty;
         body.Padding = new Padding(D(18), D(15), D(15), D(15));
-        var reader = new MemoEditor { Font = NoteFont(text), ReadOnly = true, AccessibleName = "条目全文" };
+        var reader = new MemoEditor
+        {
+            Font = NoteFont(text), ReadOnly = true, AcceptsTab = !tip,
+            AccessibleName = tip ? "贴士正文" : "条目全文"
+        };
         body.Controls.Add(reader);
+        if (tip && !string.IsNullOrWhiteSpace(entry?.Title))
+            body.Controls.Add(new Label
+            {
+                Text = entry.Title, AutoEllipsis = true, Dock = DockStyle.Top, Height = D(36),
+                ForeColor = Accent, UseMnemonic = false
+            });
         reader.Text = text;
-        reader.ApplyDisplayOptions(preferences.Wrap, preferences.TabWidth);
+        reader.ApplyDisplayOptions(tip || preferences.Wrap, preferences.TabWidth);
         return Math.Min(D(490), limit);
     }
 
@@ -273,14 +369,19 @@ internal sealed partial class DesktopPanel
             editor.SelectionStart = editor.TextLength;
             editor.Focus();
         }
+        else if (folderPicker?.Focus() != true)
+            titleInput?.Focus();
     }
 
     private void OpenReader(Guid id)
     {
+        readerReturnView = view == View.Order ? View.Order : View.Notes;
         openId = id;
         ChangeView(View.Reader);
         body.Controls[0].Focus();
     }
+
+    private void CloseReader() => ChangeView(readerReturnView);
 
     private void ReturnToNotes() => ChangeView(View.Notes);
 
@@ -300,13 +401,15 @@ internal sealed partial class DesktopPanel
 
     private void UpdateEditorDraft(MemoKind? kind = null, ScriptShell? shell = null)
     {
-        if (editor is not null)
+        if (editor is not null || folderMembers is not null)
         {
             MemoKind currentKind = kind ?? EditorKind();
-            UpdateDraft(new MemoDraft(openId, editor.Text, openId.HasValue ? null : draft?.NewMemoId ?? Guid.NewGuid(),
+            string text = editor?.Text ?? draft?.Text ?? string.Empty;
+            string? folderContent = folderMembers is null ? draft?.FolderContent : EntryFolders.WriteMembers(folderMembers);
+            UpdateDraft(new MemoDraft(openId, text, openId.HasValue ? null : draft?.NewMemoId ?? Guid.NewGuid(),
                 openId.HasValue ? draft?.OriginalText ?? CurrentMemo()?.Text : null,
                 currentKind, titleInput?.Text ?? string.Empty, currentKind == MemoKind.Script ? shell ?? EditorShell() : null,
-                draft?.Color, draft?.Emphasized));
+                draft?.Color, draft?.Emphasized, folderContent));
         }
     }
 
@@ -367,14 +470,15 @@ internal sealed partial class DesktopPanel
 
     private void SaveEditor()
     {
-        if (editor is null)
+        MemoKind kind = EditorKind();
+        if (editor is null && folderMembers is null)
             return;
 
-        string text = editor.Text;
-        if (string.IsNullOrWhiteSpace(text))
+        string text = kind == MemoKind.Folder ? EntryFolders.WriteMembers(folderMembers ?? []) : editor!.Text;
+        if (kind != MemoKind.Folder && string.IsNullOrWhiteSpace(text))
         {
             SetStatus($"请输入{EditorFieldName()}。");
-            editor.Focus();
+            editor?.Focus();
             return;
         }
         string? title = titleInput?.Text.Trim();
@@ -392,7 +496,6 @@ internal sealed partial class DesktopPanel
             ? notes[index].Text
             : text.Replace("\n", "\r\n");
         Guid newId = draft?.NewMemoId is Guid id && id != Guid.Empty ? id : Guid.NewGuid();
-        MemoKind kind = EditorKind();
         Memo? original = index >= 0 ? notes[index] : null;
         Memo memo = new(original?.Id ?? newId, text, kind, kind == MemoKind.Todo && original?.Completed == true,
             string.IsNullOrEmpty(title) ? null : title, kind == MemoKind.Script ? EditorShell() : ScriptShell.PowerShell,
@@ -400,9 +503,22 @@ internal sealed partial class DesktopPanel
             Group: original?.Group, PartitionId: original?.PartitionId);
         if (!ValidateTarget(memo) || !FlushDraft())
             return;
-        Memo[] updated = index >= 0 ? (Memo[])notes.Clone() : [.. notes, memo];
-        if (index >= 0)
-            updated[index] = memo;
+        Memo[] updated;
+        if (kind == MemoKind.Folder && original?.Kind != MemoKind.Folder)
+        {
+            var ordered = notes.Where(entry => entry.Id != memo.Id).ToList();
+            int firstRegular = ordered.FindIndex(entry => entry.Kind != MemoKind.Folder);
+            ordered.Insert(firstRegular >= 0 ? firstRegular : ordered.Count, memo);
+            updated = ordered.ToArray();
+        }
+        else
+        {
+            updated = index >= 0 ? (Memo[])notes.Clone() : [.. notes, memo];
+            if (index >= 0)
+                updated[index] = memo;
+        }
+        if (kind == MemoKind.Folder)
+            EntryFolders.RemoveFromOtherFolders(updated, memo.Id, EntryFolders.ReadMembers(memo.Text).Append(memo.Id).ToHashSet());
         if (!TrySave(updated))
             return;
 

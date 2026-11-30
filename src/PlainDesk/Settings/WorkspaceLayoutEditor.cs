@@ -407,7 +407,7 @@ internal sealed class WorkspaceLayoutEditor : UserControl
     {
         if (selected is not Guid id)
             return;
-        var menu = new WorkspaceMenu(swap, "交换分区位置");
+        var menu = new DesktopMenu(swap, "交换分区位置");
         foreach (MonitorPreview monitor in previews.Values)
         {
             var screen = new ToolStripMenuItem(monitor.Role) { BackColor = Surface, ForeColor = DesktopTheme.Text };

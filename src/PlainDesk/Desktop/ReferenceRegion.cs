@@ -2,23 +2,44 @@ namespace PlainDesk;
 
 internal sealed class ReferenceRegion : UserControl
 {
-    private readonly Func<Memo, EntryActionResult> activate;
+    private readonly Func<Memo, Action<EntryActionResult>, EntryActionResult> activate;
+    private readonly Action<Guid[]>? saveOpenFolders;
     private readonly ListBox items = new();
     private readonly Label title = new();
     private readonly Label status = new();
+    private readonly Panel tipPanel = new() { Dock = DockStyle.Fill, Visible = false };
+    private MemoEditor? tipText;
     private readonly FlowLayoutPanel extensionArea = new();
     private readonly System.Windows.Forms.Timer feedback = new() { Interval = 1600 };
+    private int activation;
+    private Guid? scriptFeedbackId;
+    private Memo? readingTip;
     private ExtensionManifest[] extensions = [];
-    private sealed record Entry(Memo Memo)
+    private Memo[] sourceNotes = [];
+    private Guid[]? favorites;
+    private Guid[]? openFolders;
+    private EntryFolders folders = new([]);
+
+    private sealed record Entry(EntryListRow Row)
     {
-        public override string ToString() => Memo.ListLabel();
+        public Memo Memo => Row.Memo;
+
+        public override string ToString()
+        {
+            if (Row.FolderTitle is string title)
+                return $"{(Row.Expanded ? "▾" : "▸")} {title}";
+            string label = Memo.ListLabel();
+            return Row.IsMember ? $"    {label}" : label;
+        }
     }
 
     public ReferenceRegion(Action<string> copy, Action<Guid>? toggleTodo = null, Action<LauncherTarget>? open = null,
-        Func<Guid, Memo?>? readScript = null, Action<Memo>? reviewScript = null)
+        Func<Guid, Memo?>? readScript = null, Action<Memo>? reviewScript = null, Func<Memo, Task<int?>>? runScript = null,
+        Action<Guid[]>? saveOpenFolders = null)
     {
-        activate = entry => EntryActions.Activate(entry, copy, open ?? LauncherTarget.Open, toggleTodo,
-            readScript: readScript, reviewScript: reviewScript);
+        this.saveOpenFolders = saveOpenFolders;
+        activate = (entry, finished) => EntryActions.Activate(entry, copy, open ?? LauncherTarget.Open, toggleTodo,
+            runScript, readScript, reviewScript, finished);
         DoubleBuffered = true;
         BackColor = DesktopTheme.Surface;
         ForeColor = DesktopTheme.Text;
@@ -28,6 +49,8 @@ internal sealed class ReferenceRegion : UserControl
         title.Dock = DockStyle.Top;
         title.Height = 32;
         title.TextAlign = ContentAlignment.MiddleLeft;
+        title.AutoEllipsis = true;
+        title.UseMnemonic = false;
         status.TextAlign = ContentAlignment.MiddleLeft;
         status.Dock = DockStyle.Bottom;
         status.Height = 30;
@@ -44,12 +67,16 @@ internal sealed class ReferenceRegion : UserControl
         };
         items.KeyDown += (_, e) =>
         {
-            if (e.KeyCode == Keys.Enter)
+            if (e.KeyCode == Keys.Enter || (e.KeyCode == Keys.Space && items.SelectedItem is Entry { Memo.Kind: MemoKind.Folder }))
             {
                 e.SuppressKeyPress = true;
                 ActivateSelected();
             }
         };
+        var closeTip = new ActionButton("返回常用条目", ActionIcon.Cancel, primary: false, radius: 7,
+            focusStroke: 1, iconSize: 14, iconGap: 6) { Dock = DockStyle.Bottom, Height = 36 };
+        closeTip.Click += (_, _) => CloseTip(restoreFocus: true);
+        tipPanel.Controls.Add(closeTip);
         feedback.Tick += (_, _) =>
         {
             feedback.Stop();
@@ -62,7 +89,8 @@ internal sealed class ReferenceRegion : UserControl
         extensionArea.Visible = false;
         extensionArea.AccessibleName = "扩展文字区域";
         Resize += (_, _) => ArrangeExtensions();
-        Controls.AddRange([items, extensionArea, status, title]);
+        Controls.AddRange([items, tipPanel, extensionArea, status, title]);
+        ResetFeedback();
     }
 
     protected override CreateParams CreateParams
@@ -107,23 +135,55 @@ internal sealed class ReferenceRegion : UserControl
             region.Width = Math.Max(1, ClientSize.Width - Padding.Horizontal - SystemInformation.VerticalScrollBarWidth);
     }
 
-    public void ShowMemos(IEnumerable<Memo> notes, Guid[]? favorites)
+    public void ShowMemos(Memo[] notes, Guid[]? favorites, Guid[]? opened = null)
     {
-        var selected = favorites?.ToHashSet() ?? [];
-        var updated = notes.Where(note => selected.Contains(note.Id)).ToArray();
-        if (items.Items.Cast<Entry>().Select(item => item.Memo).SequenceEqual(updated))
-        {
-            if (!feedback.Enabled)
-                ResetFeedback();
+        if (sourceNotes == notes && this.favorites == favorites && openFolders == opened)
             return;
+        if (sourceNotes != notes)
+        {
+            sourceNotes = notes;
+            folders = new EntryFolders(notes);
         }
+        this.favorites = favorites;
+        openFolders = opened;
+        UpdateRows();
+    }
+
+    private void UpdateRows()
+    {
+        EntryListRow[] updated = folders.List(openFolders, favorites, onlyFavorites: true);
+        if (items.Items.Cast<Entry>().Select(item => item.Row).SequenceEqual(updated))
+            return;
         Guid? focused = (items.SelectedItem as Entry)?.Memo.Id;
+        int top = items.TopIndex;
         items.BeginUpdate();
-        items.Items.Clear();
-        items.Items.AddRange(updated.Select(note => new Entry(note)).ToArray());
-        items.SelectedIndex = Array.FindIndex(updated, note => note.Id == focused);
-        items.EndUpdate();
-        ResetFeedback();
+        try
+        {
+            items.Items.Clear();
+            items.Items.AddRange(updated.Select(row => new Entry(row)).ToArray());
+            items.SelectedIndex = Array.FindIndex(updated, row => row.Memo.Id == focused);
+            if (items.Items.Count > 0)
+                items.TopIndex = Math.Clamp(top, 0, items.Items.Count - 1);
+        }
+        finally
+        {
+            items.EndUpdate();
+        }
+        if (readingTip is Memo current)
+        {
+            Memo? updatedTip = updated.FirstOrDefault(row => row.Memo.Id == current.Id && row.Memo.Kind == MemoKind.Tip).Memo;
+            if (updatedTip is null)
+                CloseTip(restoreFocus: tipPanel.ContainsFocus);
+            else if (updatedTip != current)
+                ShowTip(updatedTip);
+        }
+        if (scriptFeedbackId is Guid id && !updated.Any(row => row.Memo.Id == id && row.Memo.Kind == MemoKind.Script))
+        {
+            scriptFeedbackId = null;
+            activation++;
+        }
+        if (scriptFeedbackId is null)
+            ResetFeedback();
     }
 
     private void ResetFeedback()
@@ -137,12 +197,87 @@ internal sealed class ReferenceRegion : UserControl
     {
         if (items.SelectedItem is not Entry item)
             return;
-        EntryActionResult result = activate(item.Memo);
-        status.ForeColor = result.Success ? DesktopTheme.Success : DesktopTheme.Warning;
+        if (item.Memo.Kind == MemoKind.Folder)
+        {
+            Guid id = item.Memo.Id;
+            Guid[] opened = openFolders ?? [];
+            Guid[] next = item.Row.Expanded ? opened.Where(folder => folder != id).ToArray() : [.. opened, id];
+            try
+            {
+                saveOpenFolders?.Invoke(next);
+                openFolders = next;
+                UpdateRows();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                SetFeedback(new("无法保存文件夹状态。", false));
+            }
+            return;
+        }
+        int current = ++activation;
+        scriptFeedbackId = item.Memo.Kind == MemoKind.Script ? item.Memo.Id : null;
+        if (item.Memo.Kind == MemoKind.Tip)
+        {
+            feedback.Stop();
+            ResetFeedback();
+            ShowTip(item.Memo);
+            tipText?.Focus();
+            return;
+        }
+        EntryActionResult result = activate(item.Memo, EntryActions.PostScriptFeedback(this, finished =>
+        {
+            if (activation == current)
+                SetFeedback(finished);
+        }));
+        SetFeedback(result);
+    }
+
+    private void ShowTip(Memo tip)
+    {
+        if (tipText is null)
+        {
+            tipText = new MemoEditor { ReadOnly = true, AcceptsTab = false, AccessibleName = "贴士正文" };
+            tipPanel.Controls.Add(tipText);
+            tipText.BringToFront();
+        }
+        readingTip = tip;
+        title.Text = string.IsNullOrWhiteSpace(tip.Title) ? "生活贴士" : tip.Title;
+        tipText.Text = tip.Text;
+        tipText.SelectionStart = 0;
+        items.Hide();
+        tipPanel.Show();
+    }
+
+    private void CloseTip(bool restoreFocus)
+    {
+        readingTip = null;
+        title.Text = "常用条目";
+        tipPanel.Hide();
+        tipText?.Dispose();
+        tipText = null;
+        items.Show();
+        if (restoreFocus)
+            items.Focus();
+    }
+
+    protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+    {
+        if (keyData == Keys.Escape && readingTip is not null)
+        {
+            CloseTip(restoreFocus: true);
+            return true;
+        }
+        return base.ProcessCmdKey(ref message, keyData);
+    }
+
+    private void SetFeedback(EntryActionResult result)
+    {
+        status.ForeColor = result.Pending ? DesktopTheme.Accent : result.Success ? DesktopTheme.Success : DesktopTheme.Warning;
         status.AccessibleName = result.Copied ? result.Message : null;
         status.Text = result.DisplayText;
         feedback.Stop();
-        feedback.Start();
+        if (scriptFeedbackId is null)
+            feedback.Start();
     }
 
     protected override void Dispose(bool disposing)

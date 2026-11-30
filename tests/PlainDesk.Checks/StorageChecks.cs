@@ -124,7 +124,8 @@ internal static partial class Program
         Memo? launched = null;
         Memo? offered = null;
         EntryActionResult blocked = EntryActions.Activate(script, _ => { }, _ => { }, null,
-            runScript: memo => launched = memo, readScript: id => store.Refresh().Single(memo => memo.Id == id),
+            runScript: memo => { launched = memo; return Task.FromResult<int?>(0); },
+            readScript: id => store.Refresh().Single(memo => memo.Id == id),
             reviewScript: memo => offered = memo);
         Require(!blocked.Success && launched is null && offered is { ScriptNeedsReview: true, Text: "echo external" },
             "script activation checks live text before launching a cached row");

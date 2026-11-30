@@ -2,17 +2,19 @@ using static PlainDesk.DesktopTheme;
 
 namespace PlainDesk;
 
-internal sealed class WorkspaceMenu : ContextMenuStrip
+internal sealed class DesktopMenu : ContextMenuStrip
 {
     private readonly Control owner;
     private Action? chosen;
     private bool closeQueued;
 
-    public WorkspaceMenu(Control owner, string label)
+    public DesktopMenu(Control owner, string label, bool themed = true)
     {
         this.owner = owner;
-        Font = owner.Font;
         AccessibleName = label;
+        if (!themed)
+            return;
+        Font = owner.Font;
         BackColor = Surface;
         ForeColor = DesktopTheme.Text;
         ShowImageMargin = false;

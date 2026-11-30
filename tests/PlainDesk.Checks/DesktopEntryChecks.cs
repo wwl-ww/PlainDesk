@@ -332,7 +332,8 @@ internal static partial class Program
                     "copy confirms the latest row and uses the full text");
                 denyClipboard = true;
                 previews[2].PerformClick();
-                Require(previews[2].Parent!.Controls.OfType<Label>().Any(label => label.Text == "复制失败"), "clipboard failure is shown by the row");
+                Require(previews[2].Parent!.Controls.OfType<Label>().Any(label => label.Text == "×" && label.AccessibleName == "复制失败"),
+                    "clipboard failure has a visual icon and an accessible description");
                 denyClipboard = false;
 
                 ActionButton[] options = OpenRowActions(panel, 1);
@@ -419,8 +420,9 @@ internal static partial class Program
             {
                 ClickRowAction(panel, "编辑备忘");
                 var types = Descendants(panel).OfType<ActionButton>().Where(button => button.Tag is MemoKind).ToArray();
-                Require(types.Length == 7 && types.Single(button => button.AccessibleDescription == "当前类型").Tag is MemoKind.Memo
-                    && types.Any(button => button.AccessibleName == "软件（快捷方式）"), "show seven named type buttons and select the existing type");
+                Require(types.Length == 8 && types.Single(button => button.AccessibleDescription == "当前类型").Tag is MemoKind.Memo
+                    && types.Any(button => button.AccessibleName == "软件（快捷方式）")
+                    && types.Any(button => button.AccessibleName == "文件夹"), "show eight named type buttons and select the existing type");
                 Click(panel, "链接");
                 Require(ContentInput(panel) is TextBox { Multiline: false, AccessibleName: "链接网址" }, "link uses a dedicated single-line URL field");
                 TitleInput(panel).Text = "项目资料";
@@ -446,7 +448,7 @@ internal static partial class Program
                 var typeLabel = scriptRow.Controls.OfType<EntryTypeLabel>().Single();
                 var feedback = scriptRow.Controls.OfType<Label>().Single(label => label.AccessibleName == "已复制");
                 var more = scriptRow.Controls.OfType<ActionButton>().Single(button => button.Icon == ActionIcon.More);
-                Require(scriptPreview.Text == "构建脚本" && typeLabel.Icon == ActionIcon.Code && scriptPreview.Left == 0
+                Require(scriptPreview.Text == "构建脚本" && typeLabel.Icon == ActionIcon.Code && typeLabel.Text.Length == 0 && scriptPreview.Left == 0
                     && scriptPreview.Right <= typeLabel.Left && typeLabel.Right <= more.Left
                     && feedback.Left == typeLabel.Left && feedback.Right == typeLabel.Right && feedback.Bottom <= scriptRow.Height,
                     "preview starts on the left and the type and feedback share the right-side space");
@@ -461,19 +463,28 @@ internal static partial class Program
                     "a completed task is saved and marked in the list");
                 RunEntry(3);
                 Require(!saved[3].Completed, "the task can be reopened");
-                Add(MemoKind.Tip, "检查路径时先复制原文");
-                RunEntry(4);
-                Require(saved[4].Kind == MemoKind.Tip && copied == saved[4].Text, "tip action copies its text");
-                const string filename = "会议资料 example.txt";
-                string path = Path.Combine(directory, filename);
-                File.WriteAllText(path, "文件正文");
+                Add(MemoKind.Tip, "今天也可以只完成一件小事。");
+                string? clipboardBeforeTip = copied;
+                Descendants(panel).OfType<MemoPreview>().ElementAt(4).PerformClick();
+                Require(saved[4].Kind == MemoKind.Tip && copied == clipboardBeforeTip
+                    && Descendants(panel).OfType<MemoEditor>().Single().Text == saved[4].Text,
+                    "a tip opens for reading without changing the clipboard");
+                Click(panel, "返回");
+                string path = Directory.CreateDirectory(Path.Combine(directory, "会议资料 example")).FullName;
                 Add(MemoKind.File, path);
                 RunEntry(5);
-                Require(saved[5].Kind == MemoKind.File && opened?.Kind == LauncherKind.File && opened.Resolve() == path,
-                    "clicking a file uses the full, exact path for its associated application");
-                Require(Descendants(panel).OfType<MemoPreview>().ElementAt(5).Text == path, "a blank file title uses the full path");
-                Expect<FileNotFoundException>(() => (opened! with { Address = directory }).Resolve());
-                Expect<FileNotFoundException>(() => (opened! with { Address = path + ".missing" }).Resolve());
+                Require(saved[5].Kind == MemoKind.File && opened?.Kind == LauncherKind.Folder && opened.Resolve() == path,
+                    "clicking a folder entry opens its exact directory");
+                Require(Descendants(panel).OfType<MemoPreview>().ElementAt(5).Text == path, "a blank folder title uses the full path");
+                Expect<DirectoryNotFoundException>(() => (opened! with { Address = path + ".missing" }).Resolve());
+                string legacyFile = Path.Combine(directory, "原有文件.txt");
+                File.WriteAllText(legacyFile, "保留原文件");
+                ClickRowAction(panel, "编辑文件", 5);
+                ContentInput(panel).Text = legacyFile;
+                Click(panel, "保存");
+                Require(saved[5].Text == path && Descendants(panel).OfType<Label>().Any(label => label.Text == "请选择文件夹。"),
+                    "a folder entry rejects a file without replacing the saved path");
+                Click(panel, "取消");
 
                 Click(panel, "全文搜索");
                 var search = Descendants(panel).OfType<TextBox>().Single();
@@ -510,9 +521,12 @@ internal static partial class Program
                 Require(saved[0].Title is null && Descendants(panel).OfType<MemoPreview>().First().Text == saved[0].Text,
                     "clearing a title restores the content on the desktop");
                 panel.RefreshMemos([.. saved, Memo.Create("会议记录\r\n把下周需要核对的资料列在这里。")]);
-                Require(Descendants(panel).OfType<EntryTypeLabel>().Select(label => label.Icon).SequenceEqual(
-                    [ActionIcon.Link, ActionIcon.Code, ActionIcon.Window, ActionIcon.Checkbox, ActionIcon.Bulb, ActionIcon.Paperclip, ActionIcon.Note]),
+                var typeLabels = Descendants(panel).OfType<EntryTypeLabel>().ToArray();
+                Require(typeLabels.Select(label => label.Icon).SequenceEqual(
+                    [ActionIcon.Link, ActionIcon.Terminal, ActionIcon.Window, ActionIcon.Checkbox, ActionIcon.Bulb, ActionIcon.Folder, ActionIcon.Note]),
                     "each type has its own icon and reopening a task clears its checkmark");
+                Require(typeLabels.All(label => label.Text.Length == 0 && !string.IsNullOrWhiteSpace(label.AccessibleName)),
+                    "row type indicators use icons with accessible names and no visible text");
                 using Graphics graphics = panel.CreateGraphics();
                 var preview = MemoPreviewLayout.Measure(graphics, "首行\r\n保留在内容里", 500, 0, panel.Font, panel.Font);
                 Require(preview.Line.HasValue && preview.IsTruncated, "the desktop uses one line even when the content has several");
@@ -543,7 +557,9 @@ internal static partial class Program
                     Require((ContentInput(panel) is TextBox { Multiline: false }) == (kind is MemoKind.Software or MemoKind.File),
                         "the editor uses an input appropriate to the selected kind");
                     Require(Descendants(panel).OfType<ActionButton>().Any(button => button.Text == "选择文件" && button.Visible)
-                        == (kind is MemoKind.Software or MemoKind.File), "only path-based entries offer a file picker");
+                        == (kind == MemoKind.Software), "only software offers a file picker");
+                    Require(Descendants(panel).OfType<ActionButton>().Any(button => button.Text == "选择文件夹" && button.Visible)
+                        == (kind == MemoKind.File), "only folder entries offer a folder picker");
                     TitleInput(panel).Text = title ?? string.Empty;
                     ContentInput(panel).Text = text;
                     if (capture is not null && kind is MemoKind.Script or MemoKind.File)
@@ -569,7 +585,7 @@ internal static partial class Program
                     if (denyClipboard)
                         throw new System.Runtime.InteropServices.ExternalException("test clipboard unavailable");
                     copied = text;
-                }, target => opened = target, entry => startedScript = entry);
+                }, target => opened = target, entry => { startedScript = entry; return Task.FromResult<int?>(0); });
             host.Controls.Add(panel);
             panel.Show();
             panel.UpdateWorkspace(panel.Workspace with { DisplaySize = host.ClientSize, WorkArea = host.ClientRectangle, Dpi = panel.DeviceDpi });
@@ -626,9 +642,12 @@ internal static partial class Program
         trigger.PerformClick();
         var actions = Descendants(root).OfType<Panel>().Single(panel => panel.AccessibleName == "条目操作");
         var options = actions.Controls.OfType<ActionButton>().ToArray();
+        ActionIcon[] expected = [ActionIcon.Read, ActionIcon.Edit, ActionIcon.Copy, ActionIcon.Palette,
+            ActionIcon.Bold, ActionIcon.Star, ActionIcon.Trash];
+        if (trigger.Tag is Memo { Kind: MemoKind.Tip })
+            expected = expected.Where(icon => icon != ActionIcon.Copy).ToArray();
         Require(trigger.Text == "收起条目操作" && actions.Visible &&
-            options.Select(button => button.Icon).SequenceEqual([ActionIcon.Read, ActionIcon.Edit, ActionIcon.Copy,
-                ActionIcon.Palette, ActionIcon.Bold, ActionIcon.Star, ActionIcon.Trash]), "the selected row expands its seven actions");
+            options.Select(button => button.Icon).SequenceEqual(expected), "the selected row expands its available actions");
         Require(options.All(button => button.AccessibleName == button.Text && button.Left == options[0].Left) &&
             options.Zip(options.Skip(1)).All(pair => pair.First.Bottom <= pair.Second.Top),
             "row actions have accessible names and stack vertically");

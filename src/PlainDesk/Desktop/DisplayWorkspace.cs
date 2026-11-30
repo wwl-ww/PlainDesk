@@ -145,7 +145,8 @@ internal sealed class DisplayWorkspace : DesktopSurfaceForm
                 pane.Entries = saved;
                 return saved;
             }, store.ReadDraft(id), draft => store.SaveDraft(id, draft), preferences,
-                session.SavePreferences, readScript: session.ReadScript);
+                updated => session.SavePartitionPreferences(pane.Editor?.Workspace.Preferences ?? preferences, updated),
+                readScript: session.ReadScript);
             pane.AddEditor(editor);
             editor.Show();
         }

@@ -5,11 +5,14 @@ namespace PlainDesk;
 
 internal sealed partial class DesktopPanel
 {
-    private const int TypeLabelWidth = 60;
+    private const int TypeIconWidth = 32;
+    private readonly Dictionary<Guid, (object Token, EntryActionResult Result)> scriptRuns = new();
     private const int WindowedListThreshold = 64;
     private const int OverscanRows = 2;
     private readonly Dictionary<Guid, CachedPreview> previews = new();
-    private Memo[] listEntries = [];
+    private EntryListRow[] listEntries = [];
+    private Memo[]? folderNotes;
+    private EntryFolders? folderLayout;
     private string listQuery = string.Empty;
     private int listWidth;
     private int listToolsWidth;
@@ -18,13 +21,32 @@ internal sealed partial class DesktopPanel
 
     private sealed record CachedPreview(string Source, int Width, bool Bold, MemoPreviewLayout Layout);
 
+    private EntryFolders Folders
+    {
+        get
+        {
+            if (folderLayout is null || folderNotes != notes)
+            {
+                folderLayout = new EntryFolders(notes);
+                folderNotes = notes;
+            }
+            return folderLayout;
+        }
+    }
+
     private int BuildNotes(int width, int limit)
     {
         listQuery = view == View.Order ? string.Empty : search.Text.Trim();
-        listEntries = listQuery.Length == 0 ? notes : notes.Where(note => note.Matches(listQuery)).ToArray();
+        listEntries = Folders.List(view == View.Order ? null : preferences.OpenFolders, query: listQuery);
         var entryIds = notes.Select(note => note.Id).ToHashSet();
         foreach (Guid id in previews.Keys.Where(id => !entryIds.Contains(id)).ToArray())
             previews.Remove(id);
+        if (scriptRuns.Count > 0)
+        {
+            var scriptIds = notes.Where(note => note.Kind == MemoKind.Script).Select(note => note.Id).ToHashSet();
+            foreach (Guid id in scriptRuns.Keys.Where(id => !scriptIds.Contains(id)).ToArray())
+                scriptRuns.Remove(id);
+        }
 
         if (listEntries.Length == 0)
         {
@@ -47,12 +69,12 @@ internal sealed partial class DesktopPanel
         emptyNotes?.Dispose();
         emptyNotes = null;
         using Graphics graphics = CreateGraphics();
-        int regular = MeasureMemo(graphics, listEntries[0] with { Emphasized = false }, " ", width).Height;
-        int bold = MeasureMemo(graphics, listEntries[0] with { Emphasized = true }, " ", width).Height;
+        int regular = MeasureMemo(graphics, listEntries[0].Memo with { Emphasized = false }, " ", width).Height;
+        int bold = MeasureMemo(graphics, listEntries[0].Memo with { Emphasized = true }, " ", width).Height;
         listRowHeight = Math.Max(D(46), Math.Max(regular, bold) + D(20));
         int totalHeight = listRowHeight * listEntries.Length;
         listWidth = Math.Max(1, width - (totalHeight > limit ? SystemInformation.VerticalScrollBarWidth : 0));
-        listToolsWidth = D(TypeLabelWidth) + D(view == View.Order ? 126 : 50);
+        listToolsWidth = D(TypeIconWidth) + D(view == View.Order ? 126 : 50);
         SetListScroll(totalHeight > limit ? totalHeight : 0);
         return Math.Min(totalHeight, limit);
     }
@@ -75,10 +97,11 @@ internal sealed partial class DesktopPanel
         {
             for (int i = start; i < end; i++)
             {
-                Memo note = listEntries[i];
+                EntryListRow item = listEntries[i];
+                Memo note = item.Memo;
                 realized.Add(note.Id);
-                string content = SearchPreview(note, listQuery);
-                int previewWidth = listWidth - listToolsWidth;
+                string content = item.FolderTitle ?? SearchPreview(note, listQuery);
+                int previewWidth = listWidth - listToolsWidth - (item.IsMember ? D(18) : 0);
                 if (!previews.TryGetValue(note.Id, out CachedPreview? cached)
                     || cached.Source != content || cached.Width != previewWidth || cached.Bold != note.Emphasized)
                 {
@@ -88,11 +111,12 @@ internal sealed partial class DesktopPanel
                 }
 
                 Point location = new(0, i * listRowHeight - offset);
-                if (!rows.TryGetValue(note.Id, out EntryRow? row) || row.Entry != note ||
+                if (!rows.TryGetValue(note.Id, out EntryRow? row) || row.Entry != note || row.IsMember != item.IsMember
+                    || row.FolderExpanded != item.Expanded ||
                     row.Width != listWidth || row.Height != listRowHeight)
                 {
                     RemoveNoteRow(note.Id);
-                    row = BuildRow(note, content, listWidth, listToolsWidth, listRowHeight, cached.Layout);
+                    row = BuildRow(item, content, listWidth, listToolsWidth, listRowHeight, cached.Layout);
                     row.Location = location;
                     body.Controls.Add(row);
                     rows.Add(note.Id, row);
@@ -100,8 +124,7 @@ internal sealed partial class DesktopPanel
                 else
                 {
                     row.Location = location;
-                    row.Preview.UpdateContent(content, cached.Layout, view == View.Order
-                        ? $"复制{note.Kind.Label()}" : note.ActionLabel());
+                    row.Preview.UpdateContent(content, cached.Layout, PreviewAction(note, view == View.Order, item.Expanded));
                 }
                 row.TabIndex = i;
                 if (view == View.Order)
@@ -122,7 +145,7 @@ internal sealed partial class DesktopPanel
             }
             for (int i = start; i < end; i++)
             {
-                EntryRow row = rows[listEntries[i].Id];
+                EntryRow row = rows[listEntries[i].Memo.Id];
                 if (body.Controls.GetChildIndex(row) != i - start)
                     body.Controls.SetChildIndex(row, i - start);
             }
@@ -150,7 +173,7 @@ internal sealed partial class DesktopPanel
     {
         if (!body.AutoScroll || listRowHeight == 0)
             return;
-        int index = Array.FindIndex(listEntries, entry => entry.Id == id);
+        int index = Array.FindIndex(listEntries, entry => entry.Memo.Id == id);
         if (index < 0)
             return;
         int offset = -body.AutoScrollPosition.Y;
@@ -172,7 +195,7 @@ internal sealed partial class DesktopPanel
             active != (forward ? tabStops[^1] : tabStops[0]))
             return false;
 
-        Guid id = listEntries[next].Id;
+        Guid id = listEntries[next].Memo.Id;
         RevealListEntry(id);
         RenderListRows();
         var candidates = rows[id].Controls.Cast<Control>().Where(control => control.TabStop && control.Enabled)
@@ -235,28 +258,32 @@ internal sealed partial class DesktopPanel
 
     private Font NoteFont(string text) => HasCjkText(text) ? readingFont : memoFont;
 
-    private EntryRow BuildRow(Memo note, string content, int width, int toolsWidth, int contentHeight,
+    private EntryRow BuildRow(EntryListRow item, string content, int width, int toolsWidth, int contentHeight,
         MemoPreviewLayout layout)
     {
+        Memo note = item.Memo;
         bool ordering = view == View.Order;
-        var typeLabel = new EntryTypeLabel(note, D(16), D(5));
-        var preview = new MemoPreview(content, layout, D(12), ordering ? $"复制{note.Kind.Label()}" : note.ActionLabel());
-        var row = new EntryRow(note, preview, typeLabel) { Size = new Size(width, contentHeight), BackColor = Background, Tag = note };
+        var typeLabel = new EntryTypeLabel(note, D(16), D(5), item.Expanded);
+        var preview = new MemoPreview(content, layout, D(12), PreviewAction(note, ordering, item.Expanded));
+        var row = new EntryRow(item, preview, typeLabel) { Size = new Size(width, contentHeight), BackColor = Background, Tag = note };
         var separator = new Label { BackColor = Divider, TabStop = false };
         separator.SetBounds(0, contentHeight - 1, width, 1);
         int contentWidth = Math.Max(1, width - toolsWidth);
-        typeLabel.SetBounds(contentWidth, (contentHeight - D(20)) / 2, D(TypeLabelWidth), D(20));
+        typeLabel.SetBounds(contentWidth, (contentHeight - D(20)) / 2, D(TypeIconWidth), D(20));
         row.Controls.Add(typeLabel);
-        if (!ordering && note.Kind == MemoKind.Todo)
+        if (!ordering && note.Kind is MemoKind.Todo or MemoKind.Folder)
         {
             typeLabel.Cursor = Cursors.Hand;
             typeLabel.Click += (_, _) => ActivateEntry(row.Entry);
         }
         preview.ApplyAppearance(note, layout);
-        preview.SetBounds(0, 0, contentWidth, contentHeight - 1);
+        int indent = item.IsMember ? D(18) : 0;
+        preview.SetBounds(indent, 0, Math.Max(1, contentWidth - indent), contentHeight - 1);
         preview.Click += (_, _) =>
         {
-            if (ordering)
+            if (ordering && row.Entry.Kind == MemoKind.Folder)
+                OpenEditor(row.Entry.Id);
+            else if (ordering && row.Entry.Kind != MemoKind.Tip)
                 Copy(row.Entry);
             else
                 ActivateEntry(row.Entry);
@@ -280,13 +307,15 @@ internal sealed partial class DesktopPanel
             var feedback = new Label
             {
                 AutoEllipsis = true, LiveSetting = AutomationLiveSetting.Polite,
-                TextAlign = ContentAlignment.MiddleRight, Visible = false
+                TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, D(5), 0), Visible = false
             };
             feedback.SetBounds(typeLabel.Left, typeLabel.Bottom, typeLabel.Width, D(18));
             row.Controls.Add(feedback);
             row.Feedback = feedback;
             if (feedbackId == note.Id)
                 LayoutRowMetadata(row, rowFeedback);
+            else if (scriptRuns.TryGetValue(note.Id, out var scriptRun))
+                LayoutRowMetadata(row, scriptRun.Result);
             bool expanded = expandedMemoId == note.Id;
             var more = MakeButton(MemoActionLabel(expanded), ActionIcon.More, () => ToggleMemoActions(note.Id),
                 iconOnly: true, tint: Accent);
@@ -350,8 +379,14 @@ internal sealed partial class DesktopPanel
         int index = Array.FindIndex(notes, note => note.Id == id);
         if (index < 0)
             return;
-        if (!TrySave(notes.Where(note => note.Id != id).ToArray()))
+        var updated = notes.Where(note => note.Id != id).ToArray();
+        EntryFolders.RemoveFromOtherFolders(updated, null, [id]);
+        Memo deleted = notes[index];
+        Memo[] children = deleted.Kind == MemoKind.Folder ? Folders.MembersOf(id) : [];
+        if (!TrySave(updated))
             return;
+        if (deleted.Kind == MemoKind.Folder)
+            RemoveFolderPreferences(id, children);
         expandedMemoId = null;
         openId = null;
         view = View.Notes;
@@ -371,6 +406,10 @@ internal sealed partial class DesktopPanel
     private void MoveNote(int from, int to, ActionIcon direction)
     {
         var updated = notes.ToList();
+        Guid fromId = listEntries[from].Memo.Id;
+        Guid toId = listEntries[to].Memo.Id;
+        from = updated.FindIndex(note => note.Id == fromId);
+        to = updated.FindIndex(note => note.Id == toId);
         Memo moved = updated[from];
         updated.RemoveAt(from);
         updated.Insert(to, moved);
@@ -385,13 +424,111 @@ internal sealed partial class DesktopPanel
         }
     }
 
+    private static string PreviewAction(Memo entry, bool ordering, bool expanded) => entry.Kind switch
+    {
+        MemoKind.Folder when ordering => "编辑文件夹",
+        MemoKind.Folder when expanded => "折叠文件夹",
+        MemoKind.Tip or MemoKind.Folder => entry.ActionLabel(),
+        _ => ordering ? $"复制{entry.Kind.Label()}" : entry.ActionLabel()
+    };
+
+    private void ToggleFolder(Guid id)
+    {
+        Guid[] opened = preferences.OpenFolders ?? [];
+        bool searching = listQuery.Length > 0;
+        bool collapse = !searching && opened.Contains(id);
+        Guid[] next = collapse ? opened.Where(folder => folder != id).ToArray()
+            : opened.Contains(id) ? opened : [.. opened, id];
+        try
+        {
+            var updated = preferences with { OpenFolders = next };
+            savePreferences(updated);
+            preferences = updated;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            SetStatus("无法保存文件夹状态。");
+            return;
+        }
+        expandedMemoId = null;
+        if (searching)
+            search.Clear();
+        Render(preserveScroll: true, revealId: id);
+        FocusMemo(id);
+    }
+
+    private void SaveReferenceFolders(Guid[] opened)
+    {
+        var updated = preferences with { OpenReferenceFolders = opened };
+        savePreferences(updated);
+        preferences = updated;
+    }
+
+    private void RemoveFolderPreferences(Guid id, Memo[] children)
+    {
+        Guid[] favorites = preferences.Favorites ?? [];
+        Guid[] opened = preferences.OpenFolders ?? [];
+        Guid[] referenceOpened = preferences.OpenReferenceFolders ?? [];
+        if (!favorites.Contains(id) && !opened.Contains(id) && !referenceOpened.Contains(id))
+            return;
+        var updated = preferences with
+        {
+            Favorites = favorites.Contains(id) ? favorites.Where(favorite => favorite != id)
+                .Concat(children.Select(child => child.Id)).Distinct().ToArray() : preferences.Favorites,
+            OpenFolders = opened.Where(folder => folder != id).ToArray(),
+            OpenReferenceFolders = referenceOpened.Where(folder => folder != id).ToArray()
+        };
+        try
+        {
+            savePreferences(updated);
+            preferences = updated;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // The entries stay in the library even when the favorites settings cannot be written.
+        }
+    }
+
     private void ActivateEntry(Memo entry)
     {
+        if (entry.Kind == MemoKind.Folder)
+        {
+            ToggleFolder(entry.Id);
+            return;
+        }
+        if (entry.Kind == MemoKind.Tip)
+        {
+            OpenReader(entry.Id);
+            return;
+        }
+
+        object? runToken = entry.Kind == MemoKind.Script ? new object() : null;
         EntryActionResult result = EntryActions.Activate(entry, writeClipboard, openTarget, ToggleTodo, runScript,
-            readScript, ReviewScript);
+            readScript, ReviewScript, runToken is null ? null : EntryActions.PostScriptFeedback(this,
+                finished => CompleteScriptRun(entry.Id, runToken, finished)));
+        if (runToken is not null)
+        {
+            scriptRuns[entry.Id] = (runToken, result);
+            if (feedbackId == entry.Id)
+            {
+                feedbackId = null;
+                rowFeedbackTimer.Stop();
+            }
+            RestoreRowFeedback(entry.Id);
+            return;
+        }
         ShowRowFeedback(entry.Id, result);
         if (result.Success && entry.Kind == MemoKind.Todo)
             FocusMemo(entry.Id);
+    }
+
+    private void CompleteScriptRun(Guid id, object runToken, EntryActionResult result)
+    {
+        if (IsDisposed || !scriptRuns.TryGetValue(id, out var active) || active.Token != runToken)
+            return;
+        scriptRuns[id] = (runToken, result);
+        if (feedbackId != id)
+            RestoreRowFeedback(id);
     }
 
     public void ReviewScript(Memo current)
@@ -423,8 +560,8 @@ internal sealed partial class DesktopPanel
 
     private void ShowRowFeedback(Guid id, EntryActionResult result)
     {
-        if (feedbackId is Guid previous && previous != id && rows.TryGetValue(previous, out EntryRow? priorRow))
-            LayoutRowMetadata(priorRow);
+        if (feedbackId is Guid previous && previous != id)
+            RestoreRowFeedback(previous);
         feedbackId = id;
         rowFeedback = result;
         if (rows.TryGetValue(id, out EntryRow? row) && row.Feedback is not null)
@@ -433,6 +570,12 @@ internal sealed partial class DesktopPanel
             SetStatus(result.DisplayText, transient: result.Success, accessibleName: result.Copied ? result.Message : null);
         rowFeedbackTimer.Stop();
         rowFeedbackTimer.Start();
+    }
+
+    private void RestoreRowFeedback(Guid id)
+    {
+        if (rows.TryGetValue(id, out EntryRow? row))
+            LayoutRowMetadata(row, scriptRuns.TryGetValue(id, out var scriptRun) ? scriptRun.Result : null);
     }
 
     private static void LayoutRowMetadata(EntryRow row, EntryActionResult? result = null)
@@ -445,9 +588,9 @@ internal sealed partial class DesktopPanel
         type.Top = (row.Height - stackHeight) / 2;
         type.Visible = !copied;
         feedback.Top = copied ? (row.Height - feedback.Height) / 2 : type.Bottom;
-        feedback.ForeColor = result?.Success == true ? Success : Warning;
-        feedback.AccessibleName = copied ? result?.Message : null;
-        feedback.Text = result?.DisplayText ?? string.Empty;
+        feedback.ForeColor = result?.Pending == true ? Accent : result?.Success == true ? Success : Warning;
+        feedback.AccessibleName = result?.Message;
+        feedback.Text = result is { } action ? (action.Pending ? "…" : action.Success ? "✓" : "×") : string.Empty;
         feedback.Visible = result.HasValue;
     }
 
@@ -462,7 +605,7 @@ internal sealed partial class DesktopPanel
         {
             savePreferences(updated);
             preferences = updated;
-            reference.ShowMemos(notes, preferences.Favorites);
+            reference.ShowMemos(notes, preferences.Favorites, preferences.OpenReferenceFolders);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -471,9 +614,11 @@ internal sealed partial class DesktopPanel
         UpdateMemoActions(null, id);
     }
 
-    private sealed class EntryRow(Memo entry, MemoPreview preview, EntryTypeLabel typeLabel) : Panel
+    private sealed class EntryRow(EntryListRow entry, MemoPreview preview, EntryTypeLabel typeLabel) : Panel
     {
-        public Memo Entry { get; private set; } = entry;
+        public Memo Entry { get; private set; } = entry.Memo;
+        public bool IsMember { get; } = entry.IsMember;
+        public bool FolderExpanded { get; } = entry.Expanded;
         public MemoPreview Preview { get; } = preview;
         public EntryTypeLabel TypeLabel { get; } = typeLabel;
         public Label? Feedback;

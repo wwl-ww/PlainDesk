@@ -43,7 +43,7 @@ internal static partial class Program
         using var dialog = new WorkspaceLayoutDialog(editor, primary.Screen);
         using var owner = new DesktopDialogOwner();
         var swap = Descendants(dialog).OfType<WorkspacePartitionButton>().Single(button => button.Text == "交换位置");
-        using var menu = new WorkspaceMenu(swap, "交换位置");
+        using var menu = new DesktopMenu(swap, "交换位置");
         using var finish = new System.Windows.Forms.Timer { Interval = 100 };
         WorkspaceLayoutPreview? destination = null;
         var choice = new ToolStripMenuItem("候选分区");
@@ -138,7 +138,13 @@ internal static partial class Program
         reopened.SavePartitions(loaded with { Layouts = new Dictionary<string, DesktopPartition> { ["MAIN"] = main } });
         var removed = new PartitionMemos(reopened.ReadPartitions());
         Require(removed.Select(afterRestart, main.Id).Length == afterRestart.Length, "route a deleted pane's memos back to the main pane");
-        Console.WriteLine("PASS per-pane drafts, TXT ownership, concurrent memo edit and removal fallback");
+
+        DesktopPreferences snapshot = new(Favorites: [mainMemo.Id], OpenFolders: [main.Id]);
+        DesktopPreferences current = snapshot with { TextSize = 130, Favorites = [mainMemo.Id, newMemo.Id], OpenFolders = [main.Id, other.Id] };
+        DesktopPreferences changedPrefs = current.ApplyEntryChanges(snapshot, snapshot with { Favorites = [], OpenFolders = [] });
+        Require(changedPrefs.TextSize == 130 && changedPrefs.Favorites!.SequenceEqual([newMemo.Id]) &&
+            changedPrefs.OpenFolders!.SequenceEqual([other.Id]), "stale pane settings do not overwrite another pane's favorites or folder state");
+        Console.WriteLine("PASS per-pane drafts, TXT ownership, concurrent memo edit, removal fallback and shared entry settings");
     }
 
     private static void CheckSplitPanelPresentation()
@@ -156,8 +162,11 @@ internal static partial class Program
         for (int i = 0; i < titles.Length; i++)
         {
             var preferences = new DesktopPreferences();
-            Memo[] notes = [Memo.Create("一"), Memo.Create("二")];
-            using var panel = new DesktopPanel(notes, updated => updated, null, _ => { }, preferences, _ => { });
+            Memo first = Memo.Create("一");
+            Guid outside = Guid.NewGuid();
+            var folder = new Memo(Guid.NewGuid(), EntryFolders.WriteMembers([outside, first.Id]), MemoKind.Folder, Title: "资料");
+            Memo[] notes = [first, folder];
+            using var panel = new DesktopPanel(notes, updated => notes = updated, null, _ => { }, preferences, _ => { });
             Size size = new(440, 580);
             var bounds = new Rectangle(host.PointToScreen(new Point(i * 440, 0)), size);
             Require(panel.PlaceOnDesktop(host.Handle, bounds), "position a partition on the desktop host");
@@ -174,6 +183,18 @@ internal static partial class Program
             var add = title.Parent!.Controls.OfType<ActionButton>().Single(button => button.Text == "新增");
             Require(!title.Bounds.IntersectsWith(add.Bounds), "keep the pane title clear of the add action");
             Require(panel.PresentDesktop(), "present the pane after applying its layout");
+            if (i == 0)
+            {
+                var row = Descendants(panel).OfType<MemoPreview>().Single(preview => preview.Tag is Memo memo && memo.Id == folder.Id);
+                row.Parent!.Controls.OfType<ActionButton>().Single(button => button.Icon == ActionIcon.More).PerformClick();
+                Click(panel, "编辑文件夹");
+                var picker = Descendants(panel).OfType<CheckedListBox>().Single();
+                Require(picker.Items.Count == 1 && picker.GetItemChecked(0), "show only selectable entries from the current partition");
+                TitleInput(panel).Text = "分区里的资料";
+                Click(panel, "保存");
+                Require(notes.Single(memo => memo.Id == folder.Id) == folder with { Title = "分区里的资料" },
+                    "editing a folder in a partition preserves member IDs from other partitions");
+            }
         }
         Console.WriteLine("PASS partition title, original outer margin and action clearance on the desktop host");
     }
