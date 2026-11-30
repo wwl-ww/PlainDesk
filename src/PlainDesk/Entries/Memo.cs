@@ -27,7 +27,8 @@ internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo,
     ScriptShell Shell = ScriptShell.PowerShell, MemoColor Color = MemoColor.Default, bool Emphasized = false,
     bool ScriptNeedsReview = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Group = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? PartitionId = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? PartitionId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? BranchId = null)
 {
     public static Memo Create(string text) => new(Guid.NewGuid(), text);
 
