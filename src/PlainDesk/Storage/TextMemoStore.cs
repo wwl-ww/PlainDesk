@@ -108,9 +108,12 @@ internal sealed class TextMemoStore(string directory)
 
     public SaveResult Save(Memo[] baseline, Memo[] desired)
     {
+        var next = desired.Select(memo => memo.Id).ToHashSet();
+        if (next.Count != desired.Length || next.Contains(Guid.Empty))
+            throw new IOException("无法保存包含重复或空条目 ID 的备忘列表。");
+
         MemoWriteTransaction.Recover(directory);
         var before = baseline.ToDictionary(memo => memo.Id);
-        var next = desired.Select(memo => memo.Id).ToHashSet();
         FileMemo[] current = ReadDisk();
         var disk = current.ToDictionary(file => file.Memo.Id);
         var result = new List<FileMemo>();

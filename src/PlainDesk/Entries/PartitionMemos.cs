@@ -29,9 +29,14 @@ internal sealed class PartitionMemos(DisplayPartitions partitions)
         {
             before.TryGetValue(memo.Id, out Memo? original);
             current.TryGetValue(memo.Id, out Memo? latest);
-            if (original is null || latest == original || latest == memo)
+            Memo owned = Own(memo);
+            if (latest == original)
             {
-                merged.Add(original == memo ? memo : Own(memo));
+                merged.Add(original == memo ? memo : owned);
+            }
+            else if (latest == owned || latest == memo && Owner(memo) == pane)
+            {
+                merged.Add(latest);
             }
             else if (memo == original)
             {

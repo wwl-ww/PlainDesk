@@ -82,6 +82,7 @@ internal static partial class Program
 
     private static void CheckTextSaveRecovery(string root)
     {
+        CheckPartitionSaveIsolation(Path.Combine(root, "partition-conflict"));
         Memo old = Memo.Create("原文") with { Title = "原标题" };
         Memo deleted = Memo.Create("删除后仍可恢复");
         Memo script = Memo.Create("echo reviewed") with { Kind = MemoKind.Script };
@@ -144,6 +145,38 @@ internal static partial class Program
                 File.ReadAllText(path) == "external write during interruption"),
             "rollback preserves a concurrent external write separately from the restored record");
         Console.WriteLine("PASS locked-index rollback, interrupted write recovery, unreadable TXT, durable recycle and changed-script review");
+    }
+
+    private static void CheckPartitionSaveIsolation(string root)
+    {
+        DesktopPartition first = DesktopPartition.Create("日常备忘");
+        DesktopPartition second = DesktopPartition.Create("临时记录");
+        var layouts = new Dictionary<string, DesktopPartition> { ["MAIN"] = first, ["SECOND"] = second };
+        var routing = new PartitionMemos(new DisplayPartitions(true, layouts, first.Id));
+        Memo existing = Memo.Create("主区已有条目") with { PartitionId = first.Id };
+        Memo resumedDraft = new(existing.Id, "另一分区恢复的草稿");
+
+        var merged = routing.Apply([existing], second.Id, [], [resumedDraft]);
+        Require(merged.Conflict && merged.Entries.Length == 2 && merged.Entries[0] == existing,
+            "a new draft with a stale ID does not overwrite or duplicate an ID in another pane");
+        Memo preserved = merged.Entries[1];
+        Require(preserved.Id != existing.Id && preserved.PartitionId == second.Id && preserved.Text == resumedDraft.Text,
+            "keep the recovered draft under a new ID in the correct pane");
+        var retry = routing.Apply(merged.Entries, second.Id, [], [preserved with { PartitionId = null }]);
+        Require(!retry.Conflict && retry.Entries.SequenceEqual(merged.Entries),
+            "a retry of an identical saved draft keeps the same entry");
+
+        var store = new TextMemoStore(root);
+        Memo[] loaded = store.Open(() => [existing], () => false);
+        string index = Path.Combine(root, "notes.index.json");
+        string previous = File.ReadAllText(index);
+        Expect<IOException>(() => store.Save(loaded, [existing, resumedDraft]), error => error.Message.Contains("ID"));
+        Require(File.ReadAllText(index) == previous && new TextMemoStore(root).Open(() => [], () => false).SequenceEqual(loaded),
+            "reject duplicate IDs without replacing the TXT index or changing existing notes");
+        Memo[] committed = store.Save(loaded, merged.Entries).Notes;
+        Require(new TextMemoStore(root).Open(() => [], () => false).SequenceEqual(committed),
+            "successfully reopen both isolated entries after resolving the conflict");
+        Console.WriteLine("PASS split draft ID conflicts, idempotent saves and duplicate-ID rollback");
     }
 
     private static void CheckStore(string folder)
