@@ -92,7 +92,8 @@ internal sealed partial class DesktopPanel
             Filter = software ? "应用和快捷方式 (*.exe;*.lnk)|*.exe;*.lnk" : "所有文件 (*.*)|*.*",
             DereferenceLinks = false
         };
-        if (dialog.ShowDialog(this) == DialogResult.OK && editor is not null)
+        using var owner = partitionTitle is null ? null : new DesktopDialogOwner();
+        if (dialog.ShowDialog((IWin32Window?)owner ?? this) == DialogResult.OK && editor is not null)
         {
             editor.Text = dialog.FileName;
             if (editor is MemoEditor)
@@ -395,7 +396,8 @@ internal sealed partial class DesktopPanel
         Memo? original = index >= 0 ? notes[index] : null;
         Memo memo = new(original?.Id ?? newId, text, kind, kind == MemoKind.Todo && original?.Completed == true,
             string.IsNullOrEmpty(title) ? null : title, kind == MemoKind.Script ? EditorShell() : ScriptShell.PowerShell,
-            original?.Color ?? draft?.Color ?? MemoColor.Default, original?.Emphasized ?? draft?.Emphasized ?? false);
+            original?.Color ?? draft?.Color ?? MemoColor.Default, original?.Emphasized ?? draft?.Emphasized ?? false,
+            Group: original?.Group, PartitionId: original?.PartitionId);
         if (!ValidateTarget(memo) || !FlushDraft())
             return;
         Memo[] updated = index >= 0 ? (Memo[])notes.Clone() : [.. notes, memo];

@@ -7,7 +7,8 @@ internal sealed class PreferencesDialog : Form
         public override string ToString() => Text;
     }
 
-    public PreferencesDialog(DesktopPreferences preferences, DisplayTarget[] displays, Action<DesktopPreferences> save)
+    public PreferencesDialog(DesktopPreferences preferences, DisplayTarget[] displays, Action<DesktopPreferences> save,
+        Action? openWorkspaceLayout = null)
     {
         Text = "PlainDesk 桌面设置";
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -80,6 +81,12 @@ internal sealed class PreferencesDialog : Form
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, WrapContents = false,
             AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.RightToLeft, TabIndex = 1 };
         actions.Controls.AddRange([apply, close]);
+        if (openWorkspaceLayout is not null)
+        {
+            var layout = new Button { Text = "分屏布局…", AutoSize = true };
+            layout.Click += (_, _) => openWorkspaceLayout();
+            actions.Controls.Add(layout);
+        }
         Controls.AddRange([fields, actions]);
         AcceptButton = apply;
         CancelButton = close;
