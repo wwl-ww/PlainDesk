@@ -3,7 +3,7 @@ namespace PlainDesk;
 internal sealed class PartitionMemos(DisplayPartitions partitions)
 {
     private readonly HashSet<Guid> panes = (partitions.Layouts?.Values ?? Enumerable.Empty<DesktopPartition>())
-        .SelectMany(root => root.Leaves()).Select(pane => pane.Id).ToHashSet();
+        .SelectMany(root => root.Leaves()).Where(pane => pane.Kind == PartitionKind.Notes).Select(pane => pane.Id).ToHashSet();
     private readonly Dictionary<string, Guid> legacy = new(partitions.LegacyGroupPanes ?? [], StringComparer.OrdinalIgnoreCase);
 
     public Guid? Owner(Memo memo)
@@ -17,7 +17,38 @@ internal sealed class PartitionMemos(DisplayPartitions partitions)
 
     public Memo[] Select(Memo[] entries, Guid pane) => entries.Where(memo => Owner(memo) == pane).ToArray();
 
-    public (Memo[] Entries, bool Conflict) Apply(Memo[] entries, Guid pane, Memo[] baseline, Memo[] desired)
+    public Memo[] Select(Memo[] entries, DesktopPartition pane, Guid[]? favorites)
+    {
+        if (!pane.IsCollection)
+            return pane.ShowsEntries ? Select(entries, pane.Id) : [];
+        if (pane.ViewSource().EntryKind() is MemoKind kind)
+            return entries.Where(memo => memo.Kind == kind).ToArray();
+
+        var pinned = (favorites ?? []).ToHashSet();
+        if (pinned.Count == 0)
+            return [];
+        var members = entries.Where(memo => memo.Kind == MemoKind.Folder && pinned.Contains(memo.Id))
+            .SelectMany(memo => EntryFolders.ReadMembers(memo.Text)).ToHashSet();
+        return entries.Where(memo => pinned.Contains(memo.Id) || (memo.Kind != MemoKind.Folder && members.Contains(memo.Id)))
+            .ToArray();
+    }
+
+    public (Memo[] Entries, bool Conflict) Apply(Memo[] entries, Guid pane, Memo[] baseline, Memo[] desired) =>
+        Merge(entries, baseline, desired, memo => Owner(memo) == pane, memo => memo with { PartitionId = pane, Group = null });
+
+    public static (Memo[] Entries, bool Conflict) ApplyView(Memo[] entries, Memo[] baseline, Memo[] desired)
+    {
+        var before = baseline.ToDictionary(memo => memo.Id);
+        Memo[] changes = desired.Where(memo => before.GetValueOrDefault(memo.Id) != memo).ToArray();
+        if (changes.Length == 0)
+            return (entries, false);
+        var changedIds = changes.Select(memo => memo.Id).ToHashSet();
+        return Merge(entries, baseline.Where(memo => changedIds.Contains(memo.Id)).ToArray(),
+            changes, memo => changedIds.Contains(memo.Id), memo => memo);
+    }
+
+    private static (Memo[] Entries, bool Conflict) Merge(Memo[] entries, Memo[] baseline, Memo[] desired,
+        Func<Memo, bool> inScope, Func<Memo, Memo> updateOwnership)
     {
         var before = baseline.ToDictionary(memo => memo.Id);
         var current = entries.ToDictionary(memo => memo.Id);
@@ -29,30 +60,30 @@ internal sealed class PartitionMemos(DisplayPartitions partitions)
         {
             before.TryGetValue(memo.Id, out Memo? original);
             current.TryGetValue(memo.Id, out Memo? latest);
-            Memo owned = Own(memo);
+            Memo owned = updateOwnership(memo);
             if (latest == original)
             {
                 merged.Add(original == memo ? memo : owned);
             }
-            else if (latest == owned || latest == memo && Owner(memo) == pane)
+            else if (latest is not null && inScope(latest) && (latest == owned || latest == memo))
             {
                 merged.Add(latest);
             }
             else if (memo == original)
             {
-                if (latest is not null && Owner(latest) == pane)
+                if (latest is not null && inScope(latest))
                     merged.Add(latest);
             }
             else
             {
-                if (latest is not null && Owner(latest) == pane)
+                if (latest is not null && inScope(latest))
                     merged.Add(latest);
-                merged.Add(Own(memo with { Id = Guid.NewGuid() }));
+                merged.Add(updateOwnership(memo with { Id = Guid.NewGuid() }));
                 conflict = true;
             }
         }
 
-        foreach (Memo memo in entries.Where(memo => Owner(memo) == pane && !requested.Contains(memo.Id)))
+        foreach (Memo memo in entries.Where(memo => inScope(memo) && !requested.Contains(memo.Id)))
         {
             if (!before.TryGetValue(memo.Id, out Memo? original))
                 merged.Add(memo);
@@ -67,14 +98,12 @@ internal sealed class PartitionMemos(DisplayPartitions partitions)
         int index = 0;
         foreach (Memo memo in entries)
         {
-            if (Owner(memo) != pane)
+            if (!inScope(memo))
                 result.Add(memo);
             else if (index < merged.Count)
                 result.Add(merged[index++]);
         }
         result.AddRange(merged.Skip(index));
         return (result.ToArray(), conflict);
-
-        Memo Own(Memo memo) => memo with { PartitionId = pane, Group = null };
     }
 }

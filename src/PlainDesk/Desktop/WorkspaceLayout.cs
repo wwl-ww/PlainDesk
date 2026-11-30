@@ -2,7 +2,7 @@ namespace PlainDesk;
 
 internal readonly record struct DesktopWorkspace(Size DisplaySize, Rectangle WorkArea, int Dpi,
     DesktopPreferences Preferences, bool ReferenceOnOtherDisplay, ExtensionManifest[] Extensions,
-    string? PartitionTitle = null, Padding? ContentPadding = null);
+    string? PartitionTitle = null, Padding? ContentPadding = null, bool IsCollection = false);
 
 internal readonly record struct WorkspaceLayout(Rectangle Notes, Rectangle Reference)
 {

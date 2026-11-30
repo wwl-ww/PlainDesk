@@ -6,7 +6,7 @@ internal enum ActionIcon
 {
     Add, Sort, Check, Cancel, Edit, Up, Down, Top, Read, Copy, Search, More, Star,
     Code, Link, Window, Note, Checkbox, CheckboxChecked, Bulb, Trash, Paperclip, Palette, Swatch, Bold, Terminal, Folder,
-    EntryFolder, EntryFolderOpen, Settings, Left, Right
+    EntryFolder, EntryFolderOpen, Settings, Left, Right, Image
 }
 
 internal static class ActionGlyphs
@@ -29,6 +29,11 @@ internal static class ActionGlyphs
             case ActionIcon.Add:
                 graphics.DrawLine(pen, 3, 8, 13, 8);
                 graphics.DrawLine(pen, 8, 3, 8, 13);
+                break;
+            case ActionIcon.Image:
+                graphics.DrawRectangle(pen, 2, 3, 12, 10);
+                graphics.DrawEllipse(pen, 9.5f, 5, 1.5f, 1.5f);
+                graphics.DrawLines(pen, new PointF[] { new(2, 11), new(6, 7.5f), new(8.5f, 10), new(10.5f, 8.5f), new(14, 12) });
                 break;
             case ActionIcon.Settings:
                 graphics.DrawPolygon(pen, new PointF[]

@@ -156,7 +156,7 @@ internal sealed class DesktopSession : ApplicationContext
             }
             if (workspaces.TryGetValue(display, out DisplayWorkspace? workspace) && !workspace.CanApplyLayout(layout))
             {
-                warning = "要移动或删除的分区正在编辑备忘。请先保存或取消编辑。";
+                warning = "要移动、删除或更改内容来源的分区正在编辑条目。请先保存或取消编辑。";
                 return false;
             }
             layouts[display] = layout;
@@ -246,13 +246,14 @@ internal sealed class DesktopSession : ApplicationContext
     private Guid? ChooseMainPane(Dictionary<string, DesktopPartition> layouts, DisplayTarget[] displays)
     {
         if (partitions.MainPane is Guid current &&
-            layouts.Values.Any(root => root.Leaves().Any(pane => pane.Id == current)))
+            layouts.Values.Any(root => root.Leaves().Any(pane => pane.Id == current && pane.Kind == PartitionKind.Notes)))
             return current;
 
         DisplayTarget? preferred = DisplayTarget.Select(displays, preferences.DisplayId);
-        if (preferred is not null && layouts.TryGetValue(preferred.Id, out DesktopPartition? selected))
-            return selected.Leaves().First().Id;
-        return layouts.Values.SelectMany(root => root.Leaves()).FirstOrDefault()?.Id;
+        if (preferred is not null && layouts.TryGetValue(preferred.Id, out DesktopPartition? selected) &&
+            selected.Leaves().FirstOrDefault(pane => pane.Kind == PartitionKind.Notes) is DesktopPartition onPreferred)
+            return onPreferred.Id;
+        return layouts.Values.SelectMany(root => root.Leaves()).FirstOrDefault(pane => pane.Kind == PartitionKind.Notes)?.Id;
     }
 
     private bool TrySavePartitions(DisplayPartitions updated)
@@ -273,13 +274,17 @@ internal sealed class DesktopSession : ApplicationContext
 
     public Memo[] SelectPartitionNotes(Memo[] entries, Guid pane) => partitionMemos.Select(entries, pane);
 
-    public Memo[] SavePartitionNotes(Guid pane, Memo[] baseline, Memo[] desired)
+    public Memo[] SelectPartitionNotes(Memo[] entries, DesktopPartition pane) =>
+        partitionMemos.Select(entries, pane, preferences.Favorites);
+
+    public Memo[] SavePartitionNotes(DesktopPartition pane, Memo[] baseline, Memo[] desired)
     {
-        var updated = partitionMemos.Apply(notes, pane, baseline, desired);
+        var updated = pane.IsCollection ? PartitionMemos.ApplyView(notes, baseline, desired)
+            : partitionMemos.Apply(notes, pane.Id, baseline, desired);
         Memo[] saved = Save(updated.Entries);
         if (updated.Conflict)
             tray.ShowBalloonTip(3000, "PlainDesk", "条目已在另一分区发生变化，原有内容已保留。", ToolTipIcon.Warning);
-        return partitionMemos.Select(saved, pane);
+        return SelectPartitionNotes(saved, pane);
     }
 
     private bool UpdateReference(nint host, Screen? screen)

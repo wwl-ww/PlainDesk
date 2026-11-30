@@ -70,6 +70,10 @@ internal static partial class Program
 
             var input = Descendants(dialog).OfType<TextBox>().Single();
             Require(input.Text == first.Name && !editor.HasUnappliedChanges, "start with the selected pane and a clean draft");
+            var source = Descendants(dialog).OfType<SettingsComboBox>().Single(combo => combo.AccessibleName == "内容来源");
+            var newKind = Descendants(dialog).OfType<SettingsComboBox>().Single(combo => combo.AccessibleName == "新建分区类型");
+            Require(!source.Visible && newKind.Items.Count == 4 && newKind.SelectedIndex == 0,
+                "keep the selected ordinary pane intact while offering four choices for a newly split pane");
             menu.Show(swap, Point.Empty);
             choice.PerformClick();
             if (menu.Visible)
@@ -88,13 +92,23 @@ internal static partial class Program
                 .Invoke(destination, [drop]);
             Require(drop.Effect == DragDropEffects.Move && input.Text == first.Name, "move the selected pane across monitors by dragging");
             input.Text = "随手记";
+            var newKind = Descendants(dialog).OfType<SettingsComboBox>().Single(combo => combo.AccessibleName == "新建分区类型");
+            newKind.SelectedIndex = (int)PartitionKind.View;
+            var direction = Descendants(dialog).OfType<WorkspacePartitionButton>().First(button =>
+                button.Enabled && button.Text.EndsWith("拆分", StringComparison.Ordinal));
+            direction.PerformClick();
+            var source = Descendants(dialog).OfType<SettingsComboBox>().Single(combo => combo.AccessibleName == "内容来源");
+            Require(source.Visible && source.Items.Count == 8, "show the seven types and favorites inside the new view pane");
+            source.SelectedIndex = (int)PartitionContent.Script - 1;
             Require(editor.HasUnappliedChanges && applied is null, "stage changes until Apply");
             if (capture is not null)
                 CaptureSettingsWindow(dialog, Path.ChangeExtension(capture, ".settings-layout.png"));
             Click(dialog, "应用分屏布局");
             Require(applied?.Layouts?.Count == 2 && applied.Layouts[primary.Id] == second &&
-                applied.Layouts[other.Id] == first with { Name = "随手记" },
-                "apply a cross-monitor exchange and a rename without changing pane identities");
+                applied.Layouts[other.Id].Leaves().Any(pane => pane == first with { Name = "随手记" }) &&
+                applied.Layouts[other.Id].Leaves().Any(pane => pane.Id != first.Id && pane.IsCollection &&
+                    pane.ViewSource() == PartitionContent.Script),
+                "save the new collection as a separate view while keeping the existing ordinary panes");
         };
         dialog.ShowDialog(owner);
         Console.WriteLine("PASS split geometry at 100%, 150%, and 200%, two-preview dialog, native popup and staged cross-monitor edit");
@@ -102,6 +116,7 @@ internal static partial class Program
 
     private static void CheckPartitionPersistence(string directory)
     {
+        CheckPartitionCollections(Path.Combine(directory, "collection"));
         DesktopPartition main = DesktopPartition.Create("主区");
         DesktopPartition other = DesktopPartition.Create("命令区");
         var layouts = new Dictionary<string, DesktopPartition> { ["MAIN"] = main, ["SECOND"] = other };
@@ -175,6 +190,77 @@ internal static partial class Program
             repaired.Layouts["THIRD"] == independent && repaired.MainPane is null,
             "reject a display with duplicated pane identities without dropping a later valid display or keeping a divider as the main pane");
         Console.WriteLine("PASS per-pane drafts, TXT ownership, concurrent memo edit, removal fallback and shared entry settings");
+    }
+
+    private static void CheckPartitionCollections(string directory)
+    {
+        using var store = new SessionStore(directory);
+        DesktopPartition first = DesktopPartition.Create();
+        DesktopPartition other = DesktopPartition.Create();
+        DesktopPartition view = DesktopPartition.Create(kind: PartitionKind.View) with { Content = PartitionContent.Script };
+        var layouts = new Dictionary<string, DesktopPartition> { ["main"] = first, ["other"] = other, ["view"] = view };
+        store.SavePartitions(new DisplayPartitions(true, layouts, first.Id));
+        DisplayPartitions settings = store.ReadPartitions();
+        Require(settings.Layouts!["view"] == view && view.Caption() == "脚本", "persist a collection and show its type as the default title");
+        var routing = new PartitionMemos(settings);
+
+        (PartitionContent Source, MemoKind Kind)[] formats =
+        [
+            (PartitionContent.Memo, MemoKind.Memo), (PartitionContent.Script, MemoKind.Script),
+            (PartitionContent.Link, MemoKind.Link), (PartitionContent.Software, MemoKind.Software),
+            (PartitionContent.File, MemoKind.File), (PartitionContent.Todo, MemoKind.Todo), (PartitionContent.Tip, MemoKind.Tip)
+        ];
+        Memo[] entries = formats.Select((format, index) => new Memo(Guid.NewGuid(), format.Kind.Label(), format.Kind,
+            PartitionId: index % 2 == 0 ? first.Id : other.Id)).ToArray();
+        Memo script = entries[1];
+        Memo anotherScript = new(Guid.NewGuid(), "另一个脚本", MemoKind.Script, PartitionId: first.Id);
+        var folder = new Memo(Guid.NewGuid(), EntryFolders.WriteMembers([script.Id]), MemoKind.Folder, PartitionId: other.Id);
+        entries = [.. entries, anotherScript, folder];
+        foreach (var (source, kind) in formats)
+            Require(routing.Select(entries, view with { Content = source }, null).SequenceEqual(entries.Where(item => item.Kind == kind)),
+                $"collect {kind} across independent panes without moving entries");
+        Require(routing.Select(entries, first, null).All(memo => memo.PartitionId == first.Id), "retain the independent pane scope");
+        Require(routing.Select(entries, view with { Content = PartitionContent.Favorites }, [folder.Id, anotherScript.Id])
+            .SequenceEqual([script, anotherScript, folder]), "include favorite folders' original members and each matching entry once");
+
+        var renamed = script with { Title = "统一命令" };
+        Memo[] matches = routing.Select(entries, view, null);
+        var saved = PartitionMemos.ApplyView(entries, matches, [renamed, anotherScript]);
+        Require(!saved.Conflict && saved.Entries.SequenceEqual(entries.Select(memo => memo.Id == script.Id ? renamed : memo))
+            && saved.Entries.Single(memo => memo.Id == script.Id).PartitionId == other.Id,
+            "editing through a collection updates the original entry without moving other entries");
+
+        AtomicFile.WriteJson(Path.Combine(directory, "workspaces.json"), new
+        {
+            Enabled = true,
+            Layouts = new { old = new { first.Id, Content = 1, Key = "以前的分组" } }
+        });
+        DesktopPartition migrated = store.ReadPartitions().Layouts!["old"];
+        Require(migrated.Content == PartitionContent.Own && migrated.Name == "以前的分组",
+            "do not interpret the legacy group content field as a new type collection");
+
+        DesktopPartition mixed = first.Divide(PartitionDirection.Below, PartitionKind.Blank);
+        Guid blankId = mixed.Leaves().Single(pane => pane.Kind == PartitionKind.Blank).Id;
+        mixed = mixed.Replace(first.Id, pane => pane.Divide(PartitionDirection.Right, PartitionKind.Image));
+        DesktopPartition image = mixed.Leaves().Single(pane => pane.Kind == PartitionKind.Image);
+        string file = Path.Combine(directory, "picture.png");
+        using (var sample = new Bitmap(48, 24))
+            sample.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+        mixed = mixed.Replace(image.Id, pane => pane with { ImagePath = file });
+        store.SavePartitions(new DisplayPartitions(true, new() { ["main"] = mixed }, blankId));
+        DisplayPartitions withSpecials = store.ReadPartitions();
+        Require(withSpecials.MainPane is null && withSpecials.Layouts!["main"] == mixed &&
+            new PartitionMemos(withSpecials).Select(entries, image, null).Length == 0,
+            "round-trip blank and image panes without assigning them ordinary entries");
+        using var picture = new PartitionPicture();
+        picture.ShowFile(file);
+        Require(picture.Image?.Size == new Size(48, 24) && picture.SizeMode == PictureBoxSizeMode.Zoom,
+            "show an image with its original aspect ratio");
+        File.Delete(file);
+        picture.ShowFile(Path.Combine(directory, "missing.png"));
+        Require(picture.Image is null && picture.AccessibleDescription?.Contains("无法显示图片") == true,
+            "release the source image file and handle an unavailable one");
+        Console.WriteLine("PASS seven global type collections, favorite folders, original-entry updates and legacy layouts");
     }
 
     private static void CheckSplitPanelPresentation()
