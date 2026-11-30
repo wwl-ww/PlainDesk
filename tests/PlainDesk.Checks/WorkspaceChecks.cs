@@ -1,0 +1,180 @@
+using System.Reflection;
+using PlainDesk;
+
+internal static partial class Program
+{
+    private static void CheckSplitLayout()
+    {
+        DesktopPartition first = DesktopPartition.Create("日常备忘");
+        DesktopPartition second = DesktopPartition.Create("命令");
+        foreach (int dpi in new[] { 96, 144, 192 })
+        {
+            var area = new Rectangle(-1600, 0, 1600, 1100);
+            var geometry = new PartitionLayout(area, dpi);
+            foreach (PartitionDirection direction in Enum.GetValues<PartitionDirection>())
+            {
+                var panes = new Dictionary<Guid, Rectangle>();
+                DesktopPartition divided = first.Divide(direction).WithRatio(0);
+                geometry.Arrange(divided, (pane, bounds) => panes.Add(pane.Id, bounds), divider =>
+                {
+                    double minimum = divider.RatioAt(divider.Container.Location);
+                    Require(minimum > 0 && minimum < 1, $"clamp divider drag to a usable ratio at {dpi} DPI");
+                });
+                Require(panes.Count == 2 && panes.Values.All(bounds => area.Contains(bounds) &&
+                    bounds.Width >= geometry.MinimumLeaf.Width && bounds.Height >= geometry.MinimumLeaf.Height) &&
+                    !panes.Values.First().IntersectsWith(panes.Values.Last()),
+                    $"preserve two distinct panes when splitting {direction} at {dpi} DPI");
+                Require(divided.Remove(divided.Leaves().Single(pane => pane.Id != first.Id).Id) == first,
+                    "removing the new pane retains the original pane identity");
+            }
+        }
+
+        DisplayTarget primary = DisplayTarget.List().First(display => display.Screen.Primary);
+        DisplayTarget other = DisplayTarget.List().FirstOrDefault(display => !display.Screen.Primary)
+            ?? new DisplayTarget(primary.Screen, "test-second", "副屏");
+        var initial = new DisplayPartitions(true, new Dictionary<string, DesktopPartition>
+        {
+            [primary.Id] = first,
+            [other.Id] = second
+        }, first.Id);
+        DisplayPartitions? applied = null;
+        using var editor = new WorkspaceLayoutEditor(initial, [primary, other], primary.Id,
+            update => { applied = update; return true; }, primary.Id);
+        using var dialog = new WorkspaceLayoutDialog(editor, primary.Screen);
+        using var owner = new DesktopDialogOwner();
+        var swap = Descendants(dialog).OfType<WorkspacePartitionButton>().Single(button => button.Text == "交换位置");
+        using var menu = new WorkspaceMenu(swap, "交换位置");
+        using var finish = new System.Windows.Forms.Timer { Interval = 100 };
+        WorkspaceLayoutPreview? destination = null;
+        var choice = new ToolStripMenuItem("候选分区");
+        bool chosen = false;
+        menu.BindChoice(choice, () => chosen = true);
+        menu.Items.Add(choice);
+        dialog.Load += (_, _) => dialog.Left = Screen.AllScreens.Max(screen => screen.Bounds.Right) + 120;
+        dialog.Shown += (_, _) =>
+        {
+            var toggle = Descendants(dialog).OfType<WorkspaceToggle>().Single();
+            Require(toggle.Width >= TextRenderer.MeasureText(toggle.Text, toggle.Font).Width + 35,
+                "size the split mode switch to fit its entire label");
+            var previews = Descendants(dialog).OfType<WorkspaceLayoutPreview>().ToArray();
+            Require(previews.Length == 2 && previews.All(preview => preview.Visible && preview.Width > 0),
+                "show both monitor layouts in the same dialog");
+            destination = previews.Single(preview => !preview.PaneBounds(second.Id).IsEmpty);
+
+            var input = Descendants(dialog).OfType<TextBox>().Single();
+            Require(input.Text == first.Name && !editor.HasUnappliedChanges, "start with the selected pane and a clean draft");
+            menu.Show(swap, Point.Empty);
+            choice.PerformClick();
+            if (menu.Visible)
+                menu.Close();
+            finish.Start();
+        };
+        finish.Tick += (_, _) =>
+        {
+            finish.Stop();
+            Require(chosen, "complete a native menu choice after closing the popup");
+            var input = Descendants(dialog).OfType<TextBox>().Single();
+            Point target = destination!.PointToScreen(new Point(destination.Width / 2, destination.Height / 2));
+            var payload = new DataObject("PlainDesk.WorkspacePane", first.Id.ToString("N"));
+            var drop = new DragEventArgs(payload, 0, target.X, target.Y, DragDropEffects.Move, DragDropEffects.None);
+            typeof(WorkspaceLayoutPreview).GetMethod("OnDragDrop", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(destination, [drop]);
+            Require(drop.Effect == DragDropEffects.Move && input.Text == first.Name, "move the selected pane across monitors by dragging");
+            input.Text = "随手记";
+            Require(editor.HasUnappliedChanges && applied is null, "stage changes until Apply");
+            Click(dialog, "应用分屏布局");
+            Require(applied?.Layouts?.Count == 2 && applied.Layouts[primary.Id] == second &&
+                applied.Layouts[other.Id] == first with { Name = "随手记" },
+                "apply a cross-monitor exchange and a rename without changing pane identities");
+        };
+        dialog.ShowDialog(owner);
+        Console.WriteLine("PASS split geometry at 100%, 150%, and 200%, two-preview dialog, native popup and staged cross-monitor edit");
+    }
+
+    private static void CheckPartitionPersistence(string directory)
+    {
+        DesktopPartition main = DesktopPartition.Create("主区");
+        DesktopPartition other = DesktopPartition.Create("命令区");
+        var layouts = new Dictionary<string, DesktopPartition> { ["MAIN"] = main, ["SECOND"] = other };
+        var settings = new DisplayPartitions(true, layouts, main.Id,
+            new Dictionary<string, Guid> { ["旧区"] = other.Id });
+        var mainMemo = Memo.Create("原有备忘");
+        var oldMemo = Memo.Create("旧分组条目") with { Group = "旧区" };
+        var newMemo = Memo.Create("分区里新增");
+        Memo[] baseline = [mainMemo, oldMemo];
+        var draft = new MemoDraft(null, "这个分区有自己的草稿", Guid.NewGuid());
+
+        using (var settingsStore = new SessionStore(directory))
+        {
+            settingsStore.SavePartitions(settings);
+            settingsStore.SaveDraft(other.Id, draft);
+            Require(settingsStore.ReadDraft(main.Id) is null && settingsStore.ReadDraft() is null, "keep partition drafts separate");
+        }
+        using var reopened = new SessionStore(directory);
+        DisplayPartitions loaded = reopened.ReadPartitions();
+        Require(loaded.Enabled && loaded.MainPane == main.Id && loaded.Layouts!["second"] == other &&
+            reopened.ReadDraft(other.Id) == draft, "restore pane identity, position and drafts after opening the session again");
+        var routing = new PartitionMemos(loaded);
+        Require(routing.Select(baseline, main.Id).SequenceEqual([mainMemo]) &&
+            routing.Select(baseline, other.Id).SequenceEqual([oldMemo]), "route old memos and the legacy group to their own panes");
+
+        Memo changed = oldMemo with { Text = "分区编辑" };
+        var merged = routing.Apply(baseline, other.Id, [oldMemo], [changed, newMemo]);
+        Require(!merged.Conflict && merged.Entries[0] == mainMemo &&
+            merged.Entries.Skip(1).All(memo => memo.PartitionId == other.Id && memo.Group is null),
+            "a pane save records ownership for edited and new memos and leaves the other pane intact");
+        var library = new TextMemoStore(directory);
+        Memo[] stored = library.Open(() => baseline, () => false);
+        library.Save(stored, merged.Entries);
+        Memo[] afterRestart = new TextMemoStore(directory).Open(() => [], () => false);
+        Require(afterRestart.SequenceEqual(merged.Entries), "retain pane ownership through the TXT index and restart");
+
+        var editedElsewhere = oldMemo with { Text = "磁盘上的更新" };
+        var conflict = routing.Apply([mainMemo, editedElsewhere], other.Id, [oldMemo], [changed]);
+        Require(conflict.Conflict && conflict.Entries.Contains(editedElsewhere) &&
+            conflict.Entries.Any(memo => memo.Text == changed.Text && memo.Id != oldMemo.Id && memo.PartitionId == other.Id),
+            "keep the original and the conflicting local edit");
+
+        reopened.SavePartitions(loaded with { Layouts = new Dictionary<string, DesktopPartition> { ["MAIN"] = main } });
+        var removed = new PartitionMemos(reopened.ReadPartitions());
+        Require(removed.Select(afterRestart, main.Id).Length == afterRestart.Length, "route a deleted pane's memos back to the main pane");
+        Console.WriteLine("PASS per-pane drafts, TXT ownership, concurrent memo edit and removal fallback");
+    }
+
+    private static void CheckSplitPanelPresentation()
+    {
+        using var host = new OffscreenHost
+        {
+            StartPosition = FormStartPosition.Manual,
+            FormBorderStyle = FormBorderStyle.None,
+            ShowInTaskbar = false,
+            Location = new Point(Screen.AllScreens.Max(screen => screen.Bounds.Right) + 120, 60),
+            Size = new Size(1000, 620)
+        };
+        host.Show();
+        string[] titles = ["日常备忘", "常用命令"];
+        for (int i = 0; i < titles.Length; i++)
+        {
+            var preferences = new DesktopPreferences();
+            Memo[] notes = [Memo.Create("一"), Memo.Create("二")];
+            using var panel = new DesktopPanel(notes, updated => updated, null, _ => { }, preferences, _ => { });
+            Size size = new(440, 580);
+            var bounds = new Rectangle(host.PointToScreen(new Point(i * 440, 0)), size);
+            Require(panel.PlaceOnDesktop(host.Handle, bounds), "position a partition on the desktop host");
+            panel.Show();
+            int dpi = panel.DeviceDpi;
+            int margin = WorkspaceLayout.DesktopMargin(host.Width, dpi);
+            var padding = new Padding(i == 0 ? margin : 8, margin, 8, 8);
+            panel.UpdateWorkspace(new DesktopWorkspace(size, new Rectangle(Point.Empty, size), dpi, preferences,
+                true, [], titles[i], padding));
+
+            var title = Descendants(panel).OfType<PromptCaption>().Single();
+            Require(title.Text == $"PlainDesk {titles[i]}" && title.Parent!.Left == padding.Left && title.Parent.Top == margin,
+                "each partition uses the brand and its own name with the original margin along the screen edge");
+            var add = title.Parent!.Controls.OfType<ActionButton>().Single(button => button.Text == "新增");
+            Require(!title.Bounds.IntersectsWith(add.Bounds), "keep the pane title clear of the add action");
+            Require(panel.PresentDesktop(), "present the pane after applying its layout");
+        }
+        Console.WriteLine("PASS partition title, original outer margin and action clearance on the desktop host");
+    }
+}

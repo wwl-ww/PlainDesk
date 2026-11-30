@@ -3,6 +3,7 @@ internal static partial class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.SetHighDpiMode(HighDpiMode.SystemAware);
         Application.EnableVisualStyles();
         using var storage = new TemporaryDirectory(Directory.CreateTempSubdirectory("PlainDesk-check-").FullName);
@@ -13,6 +14,9 @@ internal static partial class Program
         CheckTextSaveRecovery(Path.Combine(textStorage.Path, "audit"));
         CheckDesktop();
         CheckArrangement();
+        CheckSplitLayout();
+        CheckPartitionPersistence(Path.Combine(storage.Path, "partitions"));
+        CheckSplitPanelPresentation();
         CheckWorkspacePresentation();
         CheckPreferences();
         CheckDesktopTargets();
