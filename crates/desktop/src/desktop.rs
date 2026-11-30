@@ -18,7 +18,7 @@ use plaindesk_storage::WorkspaceStore;
 use plaindesk_windows::{APP_ICON_RESOURCE_ID, DesktopHost, Monitor, SystemEvent};
 use slint::winit_030::winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
 use slint::winit_030::winit::window::Icon;
-use slint::{Model, SharedString, Timer};
+use slint::{ComponentHandle, Model, SharedString, Timer};
 
 use crate::persistence::{SaveFinished, SaveWorker};
 use crate::view::{self, Projection, Source};
@@ -204,7 +204,7 @@ impl Session {
                 .position(|pane| matches!(pane.kind.as_str(), "notes" | "view"))
                 .map_or(-1, |index| index as i32),
         );
-        surface.window.set_partitions(view::model(partitions));
+        surface.partitions.set_vec(partitions);
         let workspace = self.app.workspace();
         let candidate = match &surface.spec.source {
             Source::Layout(key) => workspace.layouts.get(key),
@@ -241,7 +241,7 @@ impl Session {
             .set_reference_width(workspace.preferences.reference_width);
         surface
             .window
-            .set_layout_panes(self.projection.layout_panes(candidate));
+            .set_layout_panes(Projection::layout_panes(candidate));
         if let Some(bounds) = surface.spec.bounds {
             surface.window.set_layout_preview_width(bounds.width);
             surface.window.set_layout_preview_height(bounds.height);
@@ -265,19 +265,25 @@ impl Session {
         } else {
             Default::default()
         });
-        surface.window.set_reference_entries(if reference_visible {
-            let favorites = workspace
-                .preferences
-                .favorites
-                .iter()
-                .filter_map(|id| workspace.memo(id))
-                .collect();
-            view::entry_rows(workspace, favorites, true, &surface.query)
-        } else {
-            Default::default()
-        });
+        Self::render_reference_entries(workspace, surface);
         surface.window.set_status(self.status.clone());
         surface.window.set_status_error(self.status_error);
+    }
+
+    fn render_reference_entries(workspace: &plaindesk_core::Workspace, surface: &Surface) {
+        surface
+            .window
+            .set_reference_entries(if surface.window.get_reference_visible() {
+                let favorites = workspace
+                    .preferences
+                    .favorites
+                    .iter()
+                    .filter_map(|id| workspace.memo(id))
+                    .collect();
+                view::entry_rows(workspace, favorites, true, &surface.query)
+            } else {
+                Default::default()
+            });
     }
 
     fn place(&mut self, id: &str, retries: u8) {
@@ -320,10 +326,30 @@ impl Session {
     }
 
     fn search(&mut self, surface: &str, query: SharedString) {
-        if let Some(window) = self.surfaces.get_mut(surface) {
-            window.query = query;
-            self.render(surface);
+        let Some(surface) = self.surfaces.get_mut(surface) else {
+            return;
+        };
+        if surface.query == query {
+            return;
         }
+        surface.query = query;
+        let workspace = self.app.workspace();
+        for (index, mut pane) in surface.partitions.iter().enumerate() {
+            if !matches!(pane.kind.as_str(), "notes" | "view") {
+                continue;
+            }
+            let entries = match surface.spec.source {
+                Source::AllEntries => workspace.entries_without_partitions(""),
+                Source::Layout(_) => workspace
+                    .partition(&pane.id)
+                    .map(|partition| workspace.entries_for(partition, ""))
+                    .unwrap_or_default(),
+                Source::Empty => continue,
+            };
+            pane.entries = view::entry_rows(workspace, entries, false, &surface.query);
+            surface.partitions.set_row_data(index, pane);
+        }
+        Self::render_reference_entries(workspace, surface);
     }
 
     fn dispatch(&mut self, surface: &str, command: Command) -> bool {
@@ -331,10 +357,19 @@ impl Session {
             self.say("正在保存并退出。", false);
             return false;
         }
-        let layout = matches!(
-            &command,
-            Command::EditLayout(_) | Command::UpdatePreferences(_)
-        );
+        let layout = matches!(&command, Command::EditLayout(_));
+        let previous_main = layout.then(|| self.app.workspace().main_partition_id.clone());
+        let rehost = match &command {
+            Command::EditLayout(LayoutEdit::SetEnabled(_) | LayoutEdit::EnsureDisplay { .. }) => {
+                true
+            }
+            Command::UpdatePreferences(next) => {
+                let current = &self.app.workspace().preferences;
+                next.display_id != current.display_id
+                    || next.reference_display_id != current.reference_display_id
+            }
+            _ => false,
+        };
         let feedback_entry = match &command {
             Command::CopyMemo { memo_id } | Command::InteractMemo { memo_id } => {
                 Some(memo_id.clone())
@@ -349,11 +384,17 @@ impl Session {
             }
         };
         if change.changed {
-            if layout {
+            let main_changed =
+                previous_main.is_some_and(|id| id != self.app.workspace().main_partition_id);
+            if rehost || main_changed {
                 if let Err(error) = self.reconcile() {
                     self.say(format!("更新桌面失败：{error}"), true);
                 }
             } else {
+                if layout {
+                    self.projection
+                        .retain_partition_images(self.app.workspace());
+                }
                 for id in self.surfaces.keys().cloned().collect::<Vec<_>>() {
                     self.render(&id);
                 }
@@ -610,7 +651,12 @@ impl Session {
             SystemEvent::SettingsRequested => {
                 self.open(false);
                 if let Some(primary) = self.surfaces.values().find(|surface| surface.spec.primary) {
-                    primary.window.invoke_open_settings();
+                    let window = primary.window.as_weak();
+                    Timer::single_shot(Duration::ZERO, move || {
+                        if let Some(window) = window.upgrade() {
+                            window.invoke_open_settings();
+                        }
+                    });
                 }
             }
             SystemEvent::ShowDesktop => {

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
@@ -195,16 +196,21 @@ impl Projection {
         if partition.kind == PartitionKind::Image
             && let Some(path) = &partition.image_path
         {
-            return self
-                .images
-                .entry(path.clone())
-                .or_insert_with(|| Image::load_from_path(Path::new(path)).unwrap_or_default())
-                .clone();
+            return self.stored_image(path);
         }
         Image::default()
     }
 
-    pub fn layout_panes(&mut self, root: Option<&Partition>) -> ModelRc<LayoutPaneView> {
+    pub fn stored_image(&mut self, path: &str) -> Image {
+        if let Some(image) = self.images.get(path) {
+            return image.clone();
+        }
+        let image = Image::load_from_path(Path::new(path)).unwrap_or_default();
+        self.images.insert(path.to_owned(), image.clone());
+        image
+    }
+
+    pub fn layout_panes(root: Option<&Partition>) -> ModelRc<LayoutPaneView> {
         let mut rows = Vec::new();
         if let Some(root) = root {
             layout_areas(root, Area::FULL, &mut |pane, area| {
@@ -215,7 +221,6 @@ impl Projection {
                     kind: crate::settings::kind_name(pane.kind).into(),
                     source: crate::settings::source_name(pane.source).into(),
                     image_path: pane.image_path.as_deref().unwrap_or_default().into(),
-                    image: self.partition_image(pane),
                     picture: picture_placement(pane.image_presentation),
                     left: area.left,
                     top: area.top,
@@ -396,9 +401,8 @@ fn entry(row: &FolderRow<'_>, favorite: bool, query: &str) -> EntryView {
         title: memo.title.as_deref().unwrap_or_default().into(),
         preview: row
             .caption
-            .map(SharedString::from)
+            .map(|caption| bounded_preview(caption).as_ref().into())
             .unwrap_or_else(|| memo_preview(memo, query)),
-        body: memo.text.as_str().into(),
         kind: kind_name(memo.kind).into(),
         label: label.into(),
         completed: memo.completed,
@@ -439,17 +443,29 @@ fn memo_preview(memo: &Memo, query: &str) -> SharedString {
             .find(|line| *line != heading.trim() && line.to_lowercase().contains(query))
     {
         return if heading.trim().is_empty() {
-            excerpt.into()
+            bounded_preview(excerpt).as_ref().into()
         } else {
-            format!("{excerpt}  ·  {}", heading.trim()).into()
+            format!(
+                "{}  ·  {}",
+                bounded_preview(excerpt),
+                bounded_preview(heading.trim())
+            )
+            .into()
         };
     }
-    let heading = heading.replace('\t', "    ");
-    if continued {
+    let heading = bounded_preview(heading).replace('\t', "    ");
+    if continued && !heading.ends_with('…') {
         format!("{heading}…").into()
     } else {
         heading.into()
     }
+}
+
+fn bounded_preview(value: &str) -> Cow<'_, str> {
+    if let Some((end, _)) = value.char_indices().nth(240) {
+        return format!("{}…", &value[..end]).into();
+    }
+    value.into()
 }
 
 #[cfg(test)]

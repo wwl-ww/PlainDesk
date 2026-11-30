@@ -1,10 +1,11 @@
 use std::io;
+use std::rc::Rc;
 
 use plaindesk_core::{ScriptShell, Workspace};
-use plaindesk_ui::DesktopWindow;
+use plaindesk_ui::{DesktopWindow, PartitionView};
 use plaindesk_windows::{DesktopHost, Monitor, NativeWindow, Rect};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use slint::{ComponentHandle, LogicalSize, SharedString};
+use slint::{ComponentHandle, LogicalSize, SharedString, VecModel};
 
 use super::input::connect;
 use crate::view::Source;
@@ -23,6 +24,7 @@ pub(super) struct Surface {
     pub(super) window: DesktopWindow,
     pub(super) spec: SurfaceSpec,
     pub(super) query: SharedString,
+    pub(super) partitions: Rc<VecModel<PartitionView>>,
     pub(super) script_under_review: Option<(String, ScriptShell)>,
     pub(super) feedback_generation: u64,
     shown: bool,
@@ -35,12 +37,15 @@ impl Surface {
         window.set_surface_ready(spec.bounds.is_none());
         window.window().set_size(LogicalSize::new(960.0, 700.0));
         connect(&window, &spec.id);
+        let partitions = Rc::new(VecModel::default());
+        window.set_partitions(partitions.clone().into());
         Ok(Self {
             host: None,
             native: None,
             window,
             spec,
             query: SharedString::default(),
+            partitions,
             script_under_review: None,
             feedback_generation: 0,
             shown: false,

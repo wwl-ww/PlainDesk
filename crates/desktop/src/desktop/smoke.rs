@@ -150,7 +150,13 @@ fn slint_branch_edit_persists_through_clean_exit() {
                 0
             );
             window.invoke_branch_selected(partition.as_str().into(), branch.id.clone());
+            let panes_before_search = window.get_partitions();
             window.invoke_search_edited("Second".into());
+            assert!(panes_before_search == window.get_partitions());
+            assert_eq!(
+                window.invoke_entry_body(entry.id.clone()),
+                "第一行\nSecond line"
+            );
             assert_eq!(
                 window
                     .get_partitions()

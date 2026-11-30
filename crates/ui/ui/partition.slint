@@ -273,7 +273,10 @@ export component EntryRow inherits Rectangle {
     height: max(46px, ceil(root.text-size * 1.17 / 1px) * 1px + 23px);
     background: DeskTheme.background;
 
-    private property <length> tools-width: root.ordering ? 158px : 82px;
+    private property <bool> compact: root.width < 200px;
+    private property <bool> compact-type: root.compact && !root.ordering
+        && (root.entry.kind == "todo" || root.entry.kind == "folder");
+    private property <length> tools-width: root.ordering ? 158px : root.compact ? 44px : 82px;
     private property <length> preview-width: max(0px, root.width - root.tools-width);
     private property <color> text-ink: root.entry.color.alpha == 0 ? DeskTheme.text : root.entry.color;
     private property <bool> choosing-color;
@@ -295,7 +298,8 @@ export component EntryRow inherits Rectangle {
         width: max(0px, root.preview-width - self.x);
         height: max(0px, parent.height - 1px);
         accessible-role: button;
-        accessible-label: root.entry.label + "：" + root.entry.preview;
+        accessible-label: root.entry.label + "：" + root.entry.preview
+            + (root.entry.kind == "todo" ? (root.entry.completed ? "，已完成" : "，未完成") : "");
         accessible-id: "entry-" + root.entry.id;
         accessible-action-default => { root.activate(); }
 
@@ -305,7 +309,8 @@ export component EntryRow inherits Rectangle {
             width: max(0px, parent.width - 2px);
             height: max(0px, parent.height - 2px);
             border-radius: 6px;
-            background: pointer.has-hover || keyboard.has-focus ? DeskTheme.hover : transparent;
+            background: pointer.pressed ? DeskTheme.pressed
+                : pointer.has-hover || keyboard.has-focus ? DeskTheme.hover : transparent;
         }
         if keyboard.has-focus || root.entry.emphasized: Rectangle {
             x: 3px;
@@ -314,9 +319,18 @@ export component EntryRow inherits Rectangle {
             height: max(0px, parent.height - 12px);
             background: keyboard.has-focus ? DeskTheme.accent : root.text-ink;
         }
+        if root.compact-type: ClassicIcon {
+            name: root.type-icon;
+            x: 10px;
+            y: (parent.height - 14px) / 2;
+            width: 14px;
+            height: 14px;
+            tint: root.entry.completed ? DeskTheme.success : DeskTheme.subtle;
+            accessible-role: none;
+        }
         Text {
-            x: 12px;
-            width: max(0px, parent.width - 24px);
+            x: root.compact-type ? 30px : 12px;
+            width: max(0px, parent.width - self.x - (root.compact && root.feedback != "" ? 29px : 12px));
             text: root.entry.preview;
             font-family: DeskTheme.mono-font;
             font-size: root.text-size;
@@ -350,15 +364,14 @@ export component EntryRow inherits Rectangle {
     }
 
     type-meta := ClassicIcon {
-        visible: root.feedback != "copied";
+        visible: (!root.compact || root.ordering) && root.feedback != "copied";
         x: root.preview-width + 11px;
         y: (root.height - 16px) / 2 - (root.feedback == "" ? 0px : 9px);
         name: root.type-icon;
         tint: root.entry.completed ? DeskTheme.success : DeskTheme.subtle;
-        accessible-role: image;
-        accessible-label: root.entry.label;
+        accessible-role: none;
     }
-    if !root.ordering && (root.entry.kind == "todo" || root.entry.kind == "folder"): TouchArea {
+    if !root.compact && !root.ordering && (root.entry.kind == "todo" || root.entry.kind == "folder"): TouchArea {
         x: root.preview-width;
         y: (parent.height - 24px) / 2;
         width: 32px;
@@ -367,8 +380,8 @@ export component EntryRow inherits Rectangle {
         clicked => { root.activate(); }
     }
     if root.feedback != "": Text {
-        x: root.preview-width;
-        y: (parent.height - 18px) / 2 + (root.feedback == "copied" ? 0px : 9px);
+        x: root.compact && !root.ordering ? max(0px, root.preview-width - 29px) : root.preview-width;
+        y: (parent.height - 18px) / 2 + (root.feedback == "copied" || root.compact ? 0px : 9px);
         width: 27px;
         height: 18px;
         text: root.feedback == "pending" ? "…" : root.feedback == "error" ? "×" : "✓";
@@ -377,6 +390,8 @@ export component EntryRow inherits Rectangle {
         horizontal-alignment: right;
         vertical-alignment: center;
         accessible-live-region: polite;
+        accessible-label: root.feedback == "copied" ? "已复制"
+            : root.feedback == "error" ? "操作失败" : root.feedback == "pending" ? "处理中" : "操作成功";
     }
 
     if root.ordering: HorizontalLayout {
@@ -615,10 +630,13 @@ export component PartitionPane inherits Rectangle {
             y: root.body-top;
             width: max(0px, parent.width - 20px);
             height: min(73px, root.body-limit);
-            text: root.searching || root.collection ? "没有匹配的条目。" : "点「新增」创建条目。";
+            text: root.searching ? "没有匹配的条目，试试其他关键词。"
+                : root.collection ? "没有匹配的条目。" : "点「新增」创建条目。";
             color: DeskTheme.subtle;
             font-size: 13.33px;
             vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
         }
         if root.partition.entries.length > 0: ListView {
             y: root.body-top;

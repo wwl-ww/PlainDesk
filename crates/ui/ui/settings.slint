@@ -257,6 +257,7 @@ export component LayoutSettings inherits Rectangle {
     callback update(string, string, string, string, string, PicturePlacement) -> bool;
     callback select-image() -> string;
     callback preview-image(string) -> image;
+    callback stored-image(string) -> image;
     callback fit-image(string) -> bool;
     callback text-preferences-changed(int, bool) -> bool;
     callback reference-placement-changed(string) -> bool;
@@ -329,9 +330,10 @@ export component LayoutSettings inherits Rectangle {
         root.original-source = root.draft-source;
         root.draft-image-path = pane.image-path;
         root.original-image-path = pane.image-path;
-        root.draft-image = pane.image;
+        root.draft-image = pane.kind == "image" && pane.image-path != ""
+            ? root.stored-image(pane.image-path) : root.empty-image;
         root.preview-path = pane.image-path;
-        root.image-error = pane.kind == "image" && pane.image-path != "" && pane.image.width <= 0
+        root.image-error = pane.kind == "image" && pane.image-path != "" && root.draft-image.width <= 0
             ? "无法读取此图片，请检查路径或重新选择。" : "";
         root.original-picture = pane.picture;
         root.draft-cover = pane.picture.cover;
@@ -460,12 +462,14 @@ export component LayoutSettings inherits Rectangle {
 
                     work := Rectangle {
                         private property <bool> wide: self.width >= 700px;
+                        private property <length> inspector-width: clamp(self.width * 0.38, 308px, 380px);
                         height: self.wide ? max(canvas.height, inspector.height)
                             : canvas.height + 16px + inspector.height;
 
                         canvas := LayoutCanvas {
-                            width: work.wide ? parent.width - 326px : parent.width;
-                            height: work.wide ? 292px : clamp(self.width * 0.58, 153px, 252px);
+                            width: work.wide ? parent.width - work.inspector-width - 16px : parent.width;
+                            height: work.wide ? clamp(self.width * 0.63, 242px, 350px)
+                                : clamp(self.width * 0.58, 153px, 252px);
                             panes: root.panes;
                             selected-id: root.selected-id;
                             display-role: root.display-role;
@@ -479,7 +483,7 @@ export component LayoutSettings inherits Rectangle {
                         inspector := Rectangle {
                             x: work.wide ? parent.width - self.width : 0px;
                             y: work.wide ? 0px : canvas.height + 16px;
-                            width: work.wide ? 310px : parent.width;
+                            width: work.wide ? work.inspector-width : parent.width;
                             height: fields.preferred-height;
                             border-radius: 12px;
                             border-width: 1px;
@@ -777,6 +781,8 @@ export component LayoutSettings inherits Rectangle {
                 SettingsLabel {
                     text: root.status;
                     color: root.status-error ? DeskTheme.danger : DeskTheme.subtle;
+                    wrap: word-wrap;
+                    height: 40px;
                     horizontal-stretch: 1;
                     accessible-live-region: polite;
                 }

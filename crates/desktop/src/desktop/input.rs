@@ -9,6 +9,17 @@ use super::{Session, with_session};
 use crate::{settings, view};
 
 pub(super) fn connect(window: &DesktopWindow, id: &str) {
+    window.on_entry_body(|id| {
+        with_session(|session| {
+            session
+                .app
+                .workspace()
+                .memo(&id)
+                .map(|memo| slint::SharedString::from(memo.text.as_str()))
+        })
+        .flatten()
+        .unwrap_or_default()
+    });
     let surface = id.to_owned();
     window.on_search_edited(move |query| {
         with_session(|session| session.search(&surface, query));
@@ -255,6 +266,9 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
             )
         })
         .unwrap_or(false)
+    });
+    window.on_stored_partition_image(|path| {
+        with_session(|session| session.projection.stored_image(&path)).unwrap_or_default()
     });
     window.on_preview_partition_image(|path| {
         with_session(

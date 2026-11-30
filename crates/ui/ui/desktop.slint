@@ -3,7 +3,7 @@ import { BranchEditor, EntryEditor, EntryReader } from "editor.slint";
 import { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView, PicturePlacement } from "models.slint";
 import { PartitionPane, PromptCaption } from "partition.slint";
 import { LayoutSettings } from "settings.slint";
-import { ClassicButton, DeskTheme } from "theme.slint";
+import { ClassicButton, ClassicIcon, DeskTheme } from "theme.slint";
 
 export { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView }
 
@@ -132,6 +132,7 @@ export component DesktopWindow inherits Window {
     callback search-edited(string);
     callback settings-requested();
     callback entry-activated(string, string);
+    callback entry-body(string) -> string;
     callback copy-entry(string);
     callback create-branch(string, string) -> bool;
     callback entry-saved(string, string, string, string, string, string) -> bool;
@@ -147,6 +148,7 @@ export component DesktopWindow inherits Window {
     callback layout-updated(string, string, string, string, string, PicturePlacement) -> bool;
     callback select-partition-image() -> string;
     callback preview-partition-image(string) -> image;
+    callback stored-partition-image(string) -> image;
     callback fit-partition-image(string, float, float) -> bool;
     callback text-preferences-changed(int, bool) -> bool;
     callback reference-placement-changed(string) -> bool;
@@ -156,6 +158,7 @@ export component DesktopWindow inherits Window {
     private property <string> editor-partition-id;
     private property <string> editor-entry-id;
     private property <EntryView> original-entry;
+    private property <string> original-body;
     private property <length> entry-font-size: clamp(root.entry-text-size, 90, 180) * 2px / 15;
     private property <int> active-pane-index: 0;
     private property <int> search-pane-index: -1;
@@ -169,7 +172,7 @@ export component DesktopWindow inherits Window {
     private property <bool> modal-view: root.editor-mode == "branch" || root.editor-mode == "layout";
     out property <bool> has-unsaved-entry: root.editor-mode == "entry" && (
         entry-form.draft-title != root.original-entry.title
-        || entry-form.body != root.original-entry.body
+        || entry-form.body != root.original-body
         || entry-form.kind != root.original-entry.kind
         || entry-form.script-shell != root.original-entry.script-shell
     );
@@ -215,15 +218,15 @@ export component DesktopWindow inherits Window {
         root.editor-partition-id = partition-id;
         root.editor-entry-id = entry.id;
         entry-form.draft-title = entry.title;
-        entry-form.body = entry.body;
+        entry-form.body = entry.id == "" ? "" : root.entry-body(entry.id);
         entry-form.kind = entry.kind == "" ? "memo" : entry.kind;
         entry-form.script-shell = entry.script-shell == "cmd" ? "cmd" : "powershell";
         root.original-entry = {
             title: entry-form.draft-title,
-            body: entry-form.body,
             kind: entry-form.kind,
             script-shell: entry-form.script-shell,
         };
+        root.original-body = entry-form.body;
         root.editor-mode = "entry";
         entry-form.focus-editor();
     }
@@ -236,6 +239,7 @@ export component DesktopWindow inherits Window {
         entry-form.draft-title = "";
         entry-form.body = "";
         root.original-entry = {};
+        root.original-body = "";
         branch-form.name = "";
         entry-reader.body = "";
         if (was-settings && root.has-settings) { settings-button.focus(); }
@@ -379,7 +383,7 @@ export component DesktopWindow inherits Window {
                             root.active-pane-index = index;
                             if (entry.kind == "folder") { root.entry-activated(partition.id, entry.id); }
                             else {
-                                root.show-entry(entry.id, entry.title, entry.body);
+                                root.show-entry(entry.id, entry.title, root.entry-body(entry.id));
                                 entry-reader.show-heading = entry.kind == "tip" && entry.title != "";
                             }
                         }
@@ -473,26 +477,32 @@ export component DesktopWindow inherits Window {
             height: 36px;
             background: DeskTheme.surface;
             border-radius: 9px;
+            border-width: 1px;
+            border-color: search.has-focus ? DeskTheme.accent : DeskTheme.divider;
+            clip: true;
 
-            if search.has-focus: Rectangle {
-                x: 5px;
+            ClassicIcon {
+                name: "search";
+                x: 11px;
                 y: 10px;
-                width: 2px;
+                width: 16px;
                 height: 16px;
-                background: DeskTheme.accent;
+                tint: search.has-focus ? DeskTheme.accent : DeskTheme.subtle;
             }
-            if root.search-query == "": Text {
-                x: 12px;
-                width: max(0px, parent.width - 24px);
+            if root.search-query == "" && search.preedit-text == "": Text {
+                x: search.x;
+                width: search.width;
                 text: "搜索标题、内容或类型";
                 color: DeskTheme.subtle;
                 vertical-alignment: center;
                 font-size: 13.33px;
+                overflow: elide;
+                accessible-role: none;
             }
             search := TextInput {
                 enabled: search-frame.visible;
-                x: 12px;
-                width: max(0px, parent.width - 24px);
+                x: 36px;
+                width: max(0px, parent.width - self.x - (root.search-query != "" && parent.width >= 92px ? 36px : 12px));
                 height: parent.height;
                 color: DeskTheme.text;
                 text <=> root.search-query;
@@ -501,7 +511,19 @@ export component DesktopWindow inherits Window {
                 font-size: 13.33px;
                 vertical-alignment: center;
                 accessible-label: "全文搜索";
+                accessible-placeholder-text: "搜索标题、内容或类型";
                 edited => { root.search-edited(self.text); }
+            }
+            if root.search-query != "" && parent.width >= 92px: ClassicButton {
+                x: parent.width - self.width;
+                y: -1px;
+                width: 34px;
+                height: 38px;
+                icon: "cancel";
+                icon-size: 13px;
+                radius: 7px;
+                label: "清空搜索";
+                clicked => { root.search-query = ""; root.search-edited(""); search.focus(); }
             }
         }
 
@@ -589,6 +611,7 @@ export component DesktopWindow inherits Window {
             duplicate => {
                 root.editor-entry-id = "";
                 root.original-entry = {};
+                root.original-body = "";
             }
             save => {
                 if (root.entry-saved(root.editor-partition-id, root.editor-entry-id,
@@ -657,6 +680,7 @@ export component DesktopWindow inherits Window {
             update(id, name, kind, source, path, picture) => { root.layout-updated(id, name, kind, source, path, picture) }
             select-image => { root.select-partition-image() }
             preview-image(path) => { root.preview-partition-image(path) }
+            stored-image(path) => { root.stored-partition-image(path) }
             fit-image(id) => {
                 root.fit-partition-image(id, root.width / 1px, root.height / 1px)
             }

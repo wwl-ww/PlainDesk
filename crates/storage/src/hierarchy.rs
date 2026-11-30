@@ -140,7 +140,6 @@ struct BodyRemoval {
 }
 
 struct ApplyPlan {
-    directories: BTreeSet<Scope>,
     replacements: Vec<(PathBuf, String)>,
     removals: Vec<PathBuf>,
 }
@@ -211,25 +210,30 @@ pub(super) fn commit(
         .prefix(".workspace-stage-")
         .tempdir_in(directory)
         .map_err(|error| StorageError::new(directory, error))?;
-    let (journal, committed) = prepare(staged.path(), revision, workspace, previous)?;
-    let plan = preflight(directory, staged.path(), &journal)?;
+    let layout = Layout::of(workspace);
+    let (journal, files) = prepare(staged.path(), revision, workspace, &layout, previous)?;
+    let plan = preflight(directory, staged.path(), &journal, &layout)?;
     write_json(&staged.path().join(JOURNAL_FILE), &journal)?;
     let pending = directory.join(PENDING);
     fs::rename(staged.path(), &pending).map_err(|error| StorageError::new(&pending, error))?;
     let _ = staged.keep();
     sync_directory(directory)?;
-    apply(directory, &pending, journal, plan)?;
-    Ok(committed)
+    apply(directory, &pending, journal, &layout.directories, plan)?;
+    Ok(Committed {
+        revision,
+        directories: layout.directories,
+        files,
+    })
 }
 
 fn prepare(
     staging: &Path,
     revision: Revision,
     workspace: &Workspace,
+    layout: &Layout,
     previous: Option<&Committed>,
-) -> Result<(Journal, Committed), StorageError> {
+) -> Result<(Journal, BTreeMap<String, SavedBody>), StorageError> {
     let mut metadata = workspace.clone();
-    let layout = Layout::of(workspace);
     let mut files = BTreeMap::new();
     let mut writes = BTreeMap::new();
     for memo in &mut metadata.memos {
@@ -301,14 +305,7 @@ fn prepare(
         removals,
         obsolete_directories,
     };
-    Ok((
-        journal,
-        Committed {
-            revision,
-            directories: layout.directories,
-            files,
-        },
-    ))
+    Ok((journal, files))
 }
 
 /// The pending directory is the commit intent. It survives until every replacement and the index are complete.
@@ -318,10 +315,11 @@ pub(super) fn recover(directory: &Path) -> Result<bool, StorageError> {
         return Ok(false);
     }
     let path = pending.join(JOURNAL_FILE);
-    let journal = read_regular_json(&path)?
+    let journal: Journal = read_regular_json(&path)?
         .ok_or_else(|| StorageError::new(&path, "缺少待恢复的保存记录。"))?;
-    let plan = preflight(directory, &pending, &journal)?;
-    apply(directory, &pending, journal, plan)?;
+    let layout = journal.index.layout(&path)?;
+    let plan = preflight(directory, &pending, &journal, &layout)?;
+    apply(directory, &pending, journal, &layout.directories, plan)?;
     Ok(true)
 }
 
@@ -329,9 +327,9 @@ fn preflight(
     directory: &Path,
     staging: &Path,
     journal: &Journal,
+    layout: &Layout,
 ) -> Result<ApplyPlan, StorageError> {
     let journal_path = staging.join(JOURNAL_FILE);
-    let layout = journal.index.layout(&journal_path)?;
     let index_path = directory.join(INDEX_FILE);
     let current = read_regular_json::<Index>(&index_path)?;
     if current.as_ref().map(|index| index.revision) != journal.base
@@ -393,13 +391,13 @@ fn preflight(
                 "保存记录指定了无效的旧目录。",
             ));
         }
-        check_directories(directory, &scope.directory(), false)?;
+        directories_exist(directory, &scope.directory())?;
     }
+    ordinary_directory(&directory.join(PARTITIONS))?;
     for scope in &layout.directories {
-        check_directories(directory, &scope.directory(), false)?;
+        ordinary_directory(&directory.join(scope.directory()))?;
     }
     Ok(ApplyPlan {
-        directories: layout.directories,
         replacements,
         removals,
     })
@@ -409,11 +407,13 @@ fn apply(
     directory: &Path,
     pending: &Path,
     journal: Journal,
+    directories: &BTreeSet<Scope>,
     plan: ApplyPlan,
 ) -> Result<(), StorageError> {
-    check_directories(directory, Path::new(PARTITIONS), true)?;
-    for scope in &plan.directories {
-        check_directories(directory, &scope.directory(), true)?;
+    ensure_directory(&directory.join(PARTITIONS))?;
+    // Scope order visits each parent before its branches and folders.
+    for scope in directories {
+        ensure_directory(&directory.join(scope.directory()))?;
     }
     for (relative, text) in plan.replacements {
         atomic_write(&directory.join(relative), |file| {
@@ -460,7 +460,7 @@ fn read_regular_json<T: serde::de::DeserializeOwned>(
 
 fn read_body(root: &Path, relative: &Path) -> Result<Option<String>, StorageError> {
     let parent = relative.parent().expect("body path has a parent");
-    if !check_directories(root, parent, false)? {
+    if !directories_exist(root, parent)? {
         return Ok(None);
     }
     let path = root.join(relative);
@@ -472,16 +472,12 @@ fn read_body(root: &Path, relative: &Path) -> Result<Option<String>, StorageErro
         .map_err(|error| StorageError::new(&path, error))
 }
 
-fn check_directories(root: &Path, relative: &Path, create: bool) -> Result<bool, StorageError> {
+fn directories_exist(root: &Path, relative: &Path) -> Result<bool, StorageError> {
     let mut path = root.to_owned();
     for component in relative.components() {
         path.push(component);
         if !ordinary_directory(&path)? {
-            if !create {
-                return Ok(false);
-            }
-            fs::create_dir(&path).map_err(|error| StorageError::new(&path, error))?;
-            sync_directory(path.parent().expect("scope path has a parent"))?;
+            return Ok(false);
         }
     }
     Ok(true)
@@ -489,6 +485,14 @@ fn check_directories(root: &Path, relative: &Path, create: bool) -> Result<bool,
 
 fn ordinary_directory(path: &Path) -> Result<bool, StorageError> {
     ordinary(path, true)
+}
+
+fn ensure_directory(path: &Path) -> Result<(), StorageError> {
+    if !ordinary_directory(path)? {
+        fs::create_dir(path).map_err(|error| StorageError::new(path, error))?;
+        sync_directory(path.parent().expect("scope path has a parent"))?;
+    }
+    Ok(())
 }
 
 fn ordinary(path: &Path, directory: bool) -> Result<bool, StorageError> {
@@ -557,10 +561,12 @@ mod tests {
         workspace.memos[1].text = "另一条恢复后的正文".into();
         let pending = directory.join(PENDING);
         fs::create_dir(&pending).unwrap();
-        let (journal, expected) = prepare(&pending, 2, &workspace, Some(&current)).unwrap();
+        let layout = Layout::of(&workspace);
+        let (journal, expected) =
+            prepare(&pending, 2, &workspace, &layout, Some(&current)).unwrap();
         write_json(&pending.join(JOURNAL_FILE), &journal).unwrap();
 
-        let destination = directory.join(expected.files[&member.id].scope.body(&member.id));
+        let destination = directory.join(expected[&member.id].scope.body(&member.id));
         fs::write(&destination, &workspace.memos[0].text).unwrap();
         fs::remove_file(directory.join(&previous)).unwrap();
 
