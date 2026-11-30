@@ -111,6 +111,7 @@ pub enum DomainError {
     InvalidDisplay,
     InvalidPartitionName,
     InvalidSplit,
+    InvalidImagePresentation,
     LastNotesPartition,
     RevisionExhausted,
 }
@@ -133,6 +134,7 @@ impl std::fmt::Display for DomainError {
             Self::InvalidDisplay => "显示器 ID 为空。",
             Self::InvalidPartitionName => "分区名称请填写一行。",
             Self::InvalidSplit => "布局中没有该分割线或比例无效。",
+            Self::InvalidImagePresentation => "图片的缩放或裁切位置超出了允许范围。",
             Self::LastNotesPartition => "请至少保留一个普通分区。",
             Self::RevisionExhausted => "工作区修订号已达上限。",
         })

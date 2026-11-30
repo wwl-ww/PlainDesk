@@ -3,12 +3,17 @@ use std::path::Path;
 use std::rc::Rc;
 
 use plaindesk_core::{
-    FolderRow, Memo, MemoColor, MemoKind, Partition, PartitionKind, ScriptShell, Workspace,
+    FolderRow, ImageFit, ImagePresentation, Memo, MemoColor, MemoKind, Partition, PartitionKind,
+    ScriptShell, Workspace,
 };
 use plaindesk_ui::{
     BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView,
+    PicturePlacement,
 };
 use slint::{Color, Image, ModelRc, SharedString, VecModel};
+
+mod image_layout;
+pub use image_layout::{ImageViewport, fit_image_partition};
 
 pub fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
     Rc::new(VecModel::from(rows)).into()
@@ -36,6 +41,34 @@ impl Area {
         width: 1.0,
         height: 1.0,
     };
+
+    fn split(self, side_by_side: bool, ratio: f64) -> (Self, Self) {
+        let ratio = ratio.clamp(0.05, 0.95) as f32;
+        if side_by_side {
+            let cut = self.width * ratio;
+            (
+                Self { width: cut, ..self },
+                Self {
+                    left: self.left + cut,
+                    width: self.width - cut,
+                    ..self
+                },
+            )
+        } else {
+            let cut = self.height * ratio;
+            (
+                Self {
+                    height: cut,
+                    ..self
+                },
+                Self {
+                    top: self.top + cut,
+                    height: self.height - cut,
+                    ..self
+                },
+            )
+        }
+    }
 }
 
 pub struct Projection {
@@ -122,21 +155,12 @@ impl Projection {
         } else {
             (ModelRc::default(), 0)
         };
-        let image = partition
-            .image_path
-            .as_ref()
-            .map(|path| {
-                self.images
-                    .entry(path.clone())
-                    .or_insert_with(|| Image::load_from_path(Path::new(path)).unwrap_or_default())
-                    .clone()
-            })
-            .unwrap_or_default();
         PartitionView {
             id: partition.id.as_str().into(),
             title: partition.caption().into(),
             kind: crate::settings::kind_name(partition.kind).into(),
-            image,
+            image: self.partition_image(partition),
+            picture: picture_placement(partition.image_presentation),
             branches,
             active_branch,
             entries: entry_rows(
@@ -148,35 +172,75 @@ impl Projection {
             ..geometry(area)
         }
     }
+    pub fn preview_image(&mut self, path: &str) -> Result<Image, String> {
+        if let Some(image) = self
+            .images
+            .get(path)
+            .filter(|image| image.size().width != 0)
+            && Path::new(path).is_file()
+        {
+            return Ok(image.clone());
+        }
+        let image = Image::load_from_path(Path::new(path)).map_err(|error| error.to_string())?;
+        self.images.insert(path.to_owned(), image.clone());
+        Ok(image)
+    }
+
+    pub fn partition_image(&mut self, partition: &Partition) -> Image {
+        if partition.kind == PartitionKind::Image
+            && let Some(path) = &partition.image_path
+        {
+            return self
+                .images
+                .entry(path.clone())
+                .or_insert_with(|| Image::load_from_path(Path::new(path)).unwrap_or_default())
+                .clone();
+        }
+        Image::default()
+    }
+
+    pub fn layout_panes(&mut self, root: Option<&Partition>) -> ModelRc<LayoutPaneView> {
+        let mut rows = Vec::new();
+        if let Some(root) = root {
+            layout_areas(root, Area::FULL, &mut |pane, area| {
+                rows.push(LayoutPaneView {
+                    id: pane.id.as_str().into(),
+                    title: pane.caption().into(),
+                    kind: crate::settings::kind_name(pane.kind).into(),
+                    source: crate::settings::source_name(pane.source).into(),
+                    image_path: pane.image_path.as_deref().unwrap_or_default().into(),
+                    image: self.partition_image(pane),
+                    picture: picture_placement(pane.image_presentation),
+                    left: area.left,
+                    top: area.top,
+                    width: area.width,
+                    height: area.height,
+                });
+            });
+        }
+        model(rows)
+    }
 }
 
-pub fn layout_panes(root: Option<&Partition>) -> ModelRc<LayoutPaneView> {
-    let mut rows = Vec::new();
-    if let Some(root) = root {
-        layout_areas(root, Area::FULL, &mut |pane, area| {
-            rows.push(LayoutPaneView {
-                id: pane.id.as_str().into(),
-                title: pane.caption().into(),
-                kind: crate::settings::kind_name(pane.kind).into(),
-                source: crate::settings::source_name(pane.source).into(),
-                image_path: pane.image_path.as_deref().unwrap_or_default().into(),
-                left: area.left,
-                top: area.top,
-                width: area.width,
-                height: area.height,
-            });
-        });
+fn picture_placement(options: ImagePresentation) -> PicturePlacement {
+    PicturePlacement {
+        cover: options.fit == ImageFit::Cover,
+        zoom: i32::from(options.zoom_percent),
+        crop_x: i32::from(options.crop_x),
+        crop_y: i32::from(options.crop_y),
     }
-    model(rows)
 }
 
 pub fn dividers(panes: &[PartitionView]) -> Vec<PartitionDivider> {
-    let occupied: Vec<_> = panes.iter().filter(|pane| pane.kind != "blank").collect();
+    let text_panes: Vec<_> = panes
+        .iter()
+        .filter(|pane| matches!(pane.kind.as_str(), "notes" | "view"))
+        .collect();
     let mut dividers = Vec::new();
-    for (index, first) in occupied.iter().enumerate() {
+    for (index, first) in text_panes.iter().enumerate() {
         let first_x = (first.left, first.left + first.width);
         let first_y = (first.top, first.top + first.height);
-        for second in &occupied[index + 1..] {
+        for second in &text_panes[index + 1..] {
             let second_x = (second.left, second.left + second.width);
             let second_y = (second.top, second.top + second.height);
             if let Some(left) = shared_edge(first_x, second_x)
@@ -228,31 +292,7 @@ fn layout_areas(partition: &Partition, area: Area, place: &mut impl FnMut(&Parti
         place(partition, area);
         return;
     };
-    let ratio = split.ratio.clamp(0.05, 0.95) as f32;
-    let (first, second) = if split.side_by_side {
-        let cut = area.width * ratio;
-        (
-            Area { width: cut, ..area },
-            Area {
-                left: area.left + cut,
-                width: area.width - cut,
-                ..area
-            },
-        )
-    } else {
-        let cut = area.height * ratio;
-        (
-            Area {
-                height: cut,
-                ..area
-            },
-            Area {
-                top: area.top + cut,
-                height: area.height - cut,
-                ..area
-            },
-        )
-    };
+    let (first, second) = area.split(split.side_by_side, split.ratio);
     layout_areas(&split.first, first, place);
     layout_areas(&split.second, second, place);
 }
@@ -430,20 +470,22 @@ mod divider_tests {
     }
 
     #[test]
-    fn divider_stops_at_the_edge_of_a_blank_neighbor() {
+    fn divider_stops_at_the_edge_of_a_blank_or_image_neighbor() {
         let left = pane("notes", 0.0, 0.0, 0.5, 1.0);
-        let top_right = pane("blank", 0.5, 0.0, 0.5, 0.5);
         let bottom_right = pane("view", 0.5, 0.5, 0.5, 0.5);
-        let result = dividers(&[left, top_right, bottom_right]);
-        assert_eq!(result.len(), 1);
-        let line = &result[0];
-        assert!(line.vertical);
-        assert_eq!((line.left, line.top, line.length), (0.5, 0.5, 0.5));
+        for kind in ["blank", "image"] {
+            let top_right = pane(kind, 0.5, 0.0, 0.5, 0.5);
+            let result = dividers(&[left.clone(), top_right, bottom_right.clone()]);
+            assert_eq!(result.len(), 1);
+            let line = &result[0];
+            assert!(line.vertical);
+            assert_eq!((line.left, line.top, line.length), (0.5, 0.5, 0.5));
+        }
     }
 
     #[test]
     fn ordinary_horizontal_divider_is_preserved() {
-        let top = pane("image", 0.0, 0.0, 1.0, 0.5);
+        let top = pane("view", 0.0, 0.0, 1.0, 0.5);
         let bottom = pane("notes", 0.0, 0.5, 1.0, 0.5);
         let result = dividers(&[top, bottom]);
         assert_eq!(result.len(), 1);

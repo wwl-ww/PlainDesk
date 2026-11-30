@@ -19,11 +19,19 @@ export struct EntryView {
     folder-member: bool,
 }
 
+export struct PicturePlacement {
+    cover: bool,
+    zoom: int,
+    crop-x: int,
+    crop-y: int,
+}
+
 export struct PartitionView {
     id: string,
     title: string,
     kind: string,
     image: image,
+    picture: PicturePlacement,
     left: float,
     top: float,
     width: float,
@@ -52,6 +60,8 @@ export struct LayoutPaneView {
     kind: string,
     source: string,
     image-path: string,
+    image: image,
+    picture: PicturePlacement,
     left: float,
     top: float,
     width: float,

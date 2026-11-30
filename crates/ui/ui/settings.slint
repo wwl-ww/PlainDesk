@@ -1,6 +1,7 @@
-import { ScrollView } from "std-widgets.slint";
+import { ScrollView, Slider } from "std-widgets.slint";
 import { ClassicLineField, ClassicSelect } from "form-chrome.slint";
-import { LayoutPaneView } from "models.slint";
+import { LayoutPaneView, PicturePlacement } from "models.slint";
+import { PictureFrame } from "picture.slint";
 import { ClassicButton, ClassicIcon, DeskButton, DeskTheme } from "theme.slint";
 
 global LayoutChoices {
@@ -140,7 +141,7 @@ component LayoutCanvas inherits Rectangle {
     in property <string> display-role;
     in property <int> display-width;
     in property <int> display-height;
-    callback selected(LayoutPaneView);
+    callback selected(int);
 
     background: DeskTheme.accent-ink;
     border-color: DeskTheme.divider;
@@ -182,14 +183,14 @@ component LayoutCanvas inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 background: DeskTheme.surface;
                 border-radius: 9px;
-                for pane in root.panes: PreviewPane {
+                for pane[index] in root.panes: PreviewPane {
                     pane: pane;
                     x: pane.left * parent.width + 3px;
                     y: pane.top * parent.height + 3px;
                     width: max(0px, pane.width * parent.width - 6px);
                     height: max(0px, pane.height * parent.height - 6px);
                     chosen: root.selected-id == pane.id;
-                    selected => { root.selected(pane); }
+                    selected => { root.selected(index); }
                 }
             }
         }
@@ -247,19 +248,24 @@ export component LayoutSettings inherits Rectangle {
     in property <string> display-role: "分区预览";
     in property <int> display-width;
     in property <int> display-height;
+    in property <length> viewport-width;
+    in property <length> viewport-height;
     callback close();
     callback toggle(bool) -> bool;
     callback rename(string, string) -> bool;
     callback split(string, string, string) -> bool;
     callback remove(string) -> bool;
-    callback update(string, string, string, string) -> bool;
+    callback update(string, string, string, string, PicturePlacement) -> bool;
     callback select-image() -> string;
+    callback preview-image(string) -> image;
+    callback fit-image(string) -> bool;
     callback text-preferences-changed(int, bool) -> bool;
     callback reference-placement-changed(string) -> bool;
     callback list-width-changed(int) -> bool;
 
     private property <int> page;
     private property <string> selected-id;
+    private property <int> selected-index: -1;
     private property <string> original-name;
     private property <string> draft-name;
     private property <int> selected-kind;
@@ -268,6 +274,19 @@ export component LayoutSettings inherits Rectangle {
     private property <int> original-source;
     private property <string> draft-image-path;
     private property <string> original-image-path;
+    private property <PicturePlacement> original-picture;
+    private property <image> draft-image;
+    private property <string> preview-path;
+    private property <bool> draft-cover;
+    private property <int> draft-zoom: 100;
+    private property <int> draft-crop-x;
+    private property <int> draft-crop-y;
+    private property <LayoutPaneView> selected-geometry: root.selected-index >= 0
+        && root.selected-index < root.panes.length ? root.panes[root.selected-index] : {};
+    private property <bool> have-image: root.draft-image.width > 0
+        && root.preview-path == root.draft-image-path;
+    private property <float> pane-aspect: max(1px, root.selected-geometry.width * root.viewport-width)
+        / max(1px, root.selected-geometry.height * root.viewport-height);
     private property <bool> confirm-remove;
     private property <length> inset: root.width < 480px ? 14px : 24px;
     private property <[SplitAction]> split-actions: [
@@ -278,7 +297,9 @@ export component LayoutSettings inherits Rectangle {
     ];
     private property <bool> appearance-changed: root.selected-kind != root.original-kind
         || (root.selected-kind == 1 && root.draft-source != root.original-source)
-        || (root.selected-kind == 3 && root.draft-image-path != root.original-image-path);
+        || (root.selected-kind == 3 && (root.draft-image-path != root.original-image-path
+            || root.draft-cover != root.original-picture.cover || root.draft-zoom != root.original-picture.zoom
+            || root.draft-crop-x != root.original-picture.crop-x || root.draft-crop-y != root.original-picture.crop-y));
     private property <bool> pending-edits: root.selected-id != ""
         && (root.appearance-changed || root.draft-name != root.original-name);
 
@@ -290,12 +311,15 @@ export component LayoutSettings inherits Rectangle {
 
     function select-first() {
         root.selected-id = "";
+        root.selected-index = -1;
         root.confirm-remove = false;
-        if (root.panes.length > 0) { root.select-pane(root.panes[0]); }
+        if (root.panes.length > 0) { root.select-pane(0); }
     }
 
-    function select-pane(pane: LayoutPaneView) {
+    function select-pane(index: int) {
+        let pane = root.panes[index];
         root.selected-id = pane.id;
+        root.selected-index = index;
         root.selected-kind = LayoutChoices.kind-index(pane.kind);
         root.original-kind = root.selected-kind;
         root.original-name = pane.title;
@@ -304,19 +328,39 @@ export component LayoutSettings inherits Rectangle {
         root.original-source = root.draft-source;
         root.draft-image-path = pane.image-path;
         root.original-image-path = pane.image-path;
+        root.draft-image = pane.image;
+        root.preview-path = pane.image-path;
+        root.original-picture = pane.picture;
+        root.draft-cover = pane.picture.cover;
+        root.draft-zoom = max(pane.picture.zoom, pane.picture.cover ? 100 : 25);
+        root.draft-crop-x = pane.picture.crop-x;
+        root.draft-crop-y = pane.picture.crop-y;
         root.confirm-remove = false;
+    }
+
+    function load-preview() {
+        if (root.draft-image-path != "") {
+            root.draft-image = root.preview-image(root.draft-image-path);
+            root.preview-path = root.draft-image-path;
+        }
     }
 
     function save-pane() -> bool {
         if (!root.pending-edits) { return true; }
         if (root.appearance-changed) {
+            let picture = { cover: root.draft-cover, zoom: root.draft-zoom,
+                crop-x: root.draft-crop-x, crop-y: root.draft-crop-y };
             if (!root.update(root.selected-id, LayoutChoices.kind-keys[root.selected-kind],
-                LayoutChoices.source-keys[root.draft-source], root.draft-image-path)) {
+                LayoutChoices.source-keys[root.draft-source], root.draft-image-path, picture)) {
                 return false;
             }
             root.original-kind = root.selected-kind;
             root.original-source = root.draft-source;
             root.original-image-path = root.draft-image-path;
+            root.original-picture = picture;
+            if (root.selected-kind == 3 && root.draft-image-path != "" && !root.have-image) {
+                root.load-preview();
+            }
         }
         if (root.draft-name != root.original-name) {
             if (!root.rename(root.selected-id, root.draft-name)) { return false; }
@@ -423,8 +467,8 @@ export component LayoutSettings inherits Rectangle {
                             display-role: root.display-role;
                             display-width: root.display-width;
                             display-height: root.display-height;
-                            selected(pane) => {
-                                if (pane.id != root.selected-id && root.save-pane()) { root.select-pane(pane); }
+                            selected(index) => {
+                                if (root.panes[index].id != root.selected-id && root.save-pane()) { root.select-pane(index); }
                             }
                         }
 
@@ -468,7 +512,10 @@ export component LayoutSettings inherits Rectangle {
                                             tint: DeskTheme.text;
                                             clicked => {
                                                 root.confirm-remove = false;
-                                                root.split(root.selected-id, action.key, "notes");
+                                                if (root.split(root.selected-id, action.key, "notes")
+                                                    && (action.key == "left" || action.key == "above")) {
+                                                    root.selected-index += 1;
+                                                }
                                             }
                                         }
                                         Rectangle { horizontal-stretch: 1; }
@@ -537,7 +584,7 @@ export component LayoutSettings inherits Rectangle {
                                             label: "分区图片路径";
                                             placeholder: "选择图片";
                                             text <=> root.draft-image-path;
-                                            accepted => { root.save-pane(); }
+                                            accepted => { root.load-preview(); }
                                         }
                                         DeskButton {
                                             text: "浏览…";
@@ -547,7 +594,86 @@ export component LayoutSettings inherits Rectangle {
                                                 let path = root.select-image();
                                                 if (path != "" && root.selected-id == pane && root.selected-kind == 3) {
                                                     root.draft-image-path = path;
+                                                    root.load-preview();
                                                 }
+                                            }
+                                        }
+                                    }
+                                    if root.selected-kind == 3 && root.have-image: VerticalLayout {
+                                        spacing: 9px;
+                                        Rectangle {
+                                            height: 146px;
+                                            background: DeskTheme.accent-ink;
+                                            border-radius: 8px;
+                                            clip: true;
+                                            image-preview := PictureFrame {
+                                                property <float> safe-aspect: clamp(root.pane-aspect, 0.05, 20);
+                                                width: min(parent.width - 12px, (parent.height - 12px) * self.safe-aspect);
+                                                height: self.width / self.safe-aspect;
+                                                x: (parent.width - self.width) / 2;
+                                                y: (parent.height - self.height) / 2;
+                                                source: root.draft-image;
+                                                cover: root.draft-cover;
+                                                zoom: root.draft-zoom;
+                                                crop-x <=> root.draft-crop-x;
+                                                crop-y <=> root.draft-crop-y;
+                                                interactive: true;
+                                                label: "图片裁切预览";
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            SettingsLabel { text: "显示方式"; width: 62px; }
+                                            ClassicSelect {
+                                                label: "图片显示方式";
+                                                options: ["完整显示", "填满并裁切"];
+                                                selected-index: root.draft-cover ? 1 : 0;
+                                                selected(index) => {
+                                                    root.draft-cover = index == 1;
+                                                    if (root.draft-cover) { root.draft-zoom = max(100, root.draft-zoom); }
+                                                }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            height: 34px;
+                                            spacing: 8px;
+                                            SettingsLabel { text: "缩放"; width: 38px; }
+                                            Slider {
+                                                minimum: root.draft-cover ? 100 : 25;
+                                                maximum: 400;
+                                                step: 1;
+                                                value: root.draft-zoom;
+                                                accessible-label: "图片缩放";
+                                                changed(value) => { root.draft-zoom = round(value); }
+                                            }
+                                            SettingsLabel {
+                                                width: 43px;
+                                                text: root.draft-zoom + "%";
+                                                horizontal-alignment: right;
+                                            }
+                                        }
+                                        if root.draft-cover || root.draft-zoom > 100: SettingsLabel {
+                                            height: 20px;
+                                            text: "拖动预览可调整裁切位置";
+                                            color: DeskTheme.subtle;
+                                            font-size: 12px;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            DeskButton {
+                                                text: "复位";
+                                                label: "复位缩放和裁切位置";
+                                                enabled: root.draft-zoom != 100 || root.draft-crop-x != 0 || root.draft-crop-y != 0;
+                                                clicked => {
+                                                    root.draft-zoom = 100;
+                                                    root.draft-crop-x = 0;
+                                                    root.draft-crop-y = 0;
+                                                }
+                                            }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            DeskButton {
+                                                text: "按图调整分区";
+                                                clicked => { if (root.save-pane()) { root.fit-image(root.selected-id); } }
                                             }
                                         }
                                     }

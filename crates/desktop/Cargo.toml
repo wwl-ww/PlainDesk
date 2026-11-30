@@ -16,3 +16,6 @@ url = "2"
 plaindesk-windows.workspace = true
 slint = { workspace = true, features = ["unstable-winit-030"] }
 tempfile = "3"
+
+[build-dependencies]
+embed-resource = "3.0.12"

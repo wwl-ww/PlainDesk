@@ -69,6 +69,9 @@ fn validate_tree<'a>(
         if !valid_id(&partition.id) || !all_ids.insert(partition.id.as_str()) {
             return Err(format!("分区 ID 无效或重复 {}。", partition.id));
         }
+        if !partition.image_presentation.is_valid() {
+            return Err(format!("分区 {} 的图片显示设置无效。", partition.id));
+        }
         if let Some(split) = &partition.split {
             if !(0.0..=1.0).contains(&split.ratio) {
                 return Err(format!("分区 {} 的分割比例无效。", partition.id));

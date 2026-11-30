@@ -37,6 +37,9 @@ use windows_sys::core::w;
 
 pub type NativeWindow = NonZeroIsize;
 
+/// Ordinal of the application icon group in the Windows executable.
+pub const APP_ICON_RESOURCE_ID: u16 = 1;
+
 pub fn system_directory() -> io::Result<PathBuf> {
     let mut buffer = vec![0; 260];
     loop {

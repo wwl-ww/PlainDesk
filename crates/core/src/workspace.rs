@@ -177,6 +177,45 @@ pub struct Branch {
     pub name: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFit {
+    #[default]
+    Contain,
+    Cover,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImagePresentation {
+    pub fit: ImageFit,
+    pub zoom_percent: u16,
+    pub crop_x: i16,
+    pub crop_y: i16,
+}
+
+impl Default for ImagePresentation {
+    fn default() -> Self {
+        Self {
+            fit: ImageFit::Contain,
+            zoom_percent: 100,
+            crop_x: 0,
+            crop_y: 0,
+        }
+    }
+}
+
+impl ImagePresentation {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn is_valid(self) -> bool {
+        (25..=400).contains(&self.zoom_percent)
+            && (-100..=100).contains(&self.crop_x)
+            && (-100..=100).contains(&self.crop_y)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Partition {
     pub id: String,
@@ -184,6 +223,8 @@ pub struct Partition {
     pub kind: PartitionKind,
     pub source: PartitionContent,
     pub image_path: Option<String>,
+    #[serde(default, skip_serializing_if = "ImagePresentation::is_default")]
+    pub image_presentation: ImagePresentation,
     pub branches: Vec<Branch>,
     pub active_branch_id: Option<String>,
     pub split: Option<PartitionSplit>,
@@ -208,6 +249,7 @@ impl Partition {
                 _ => PartitionContent::Own,
             },
             image_path: None,
+            image_presentation: ImagePresentation::default(),
             branches: Vec::new(),
             active_branch_id: None,
             split: None,

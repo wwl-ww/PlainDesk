@@ -1,4 +1,7 @@
-use crate::{DomainError, Partition, PartitionContent, PartitionKind, PartitionSplit, Workspace};
+use crate::{
+    DomainError, ImagePresentation, Partition, PartitionContent, PartitionKind, PartitionSplit,
+    Workspace,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitDirection {
@@ -25,6 +28,7 @@ pub enum LayoutEdit {
         kind: PartitionKind,
         source: PartitionContent,
         image_path: Option<String>,
+        image_presentation: ImagePresentation,
     },
     SetRatio {
         split_id: String,
@@ -55,7 +59,15 @@ impl Workspace {
                 kind,
                 source,
                 image_path,
-            } => self.set_partition(&partition_id, name, kind, source, image_path),
+                image_presentation,
+            } => self.set_partition(
+                &partition_id,
+                name,
+                kind,
+                source,
+                image_path,
+                image_presentation,
+            ),
             LayoutEdit::SetRatio { split_id, ratio } => self.set_split_ratio(&split_id, ratio),
             LayoutEdit::Remove { partition_id } => self.remove_partition(&partition_id),
         }
@@ -112,7 +124,11 @@ impl Workspace {
         kind: PartitionKind,
         source: PartitionContent,
         image_path: Option<String>,
+        image_presentation: ImagePresentation,
     ) -> Result<bool, DomainError> {
+        if !image_presentation.is_valid() {
+            return Err(DomainError::InvalidImagePresentation);
+        }
         let name = optional_trimmed(name);
         if name
             .as_deref()
@@ -142,11 +158,13 @@ impl Workspace {
         let changed = target.name != name
             || target.kind != kind
             || target.source != source
-            || target.image_path != image_path;
+            || target.image_path != image_path
+            || target.image_presentation != image_presentation;
         target.name = name;
         target.kind = kind;
         target.source = source;
         target.image_path = image_path;
+        target.image_presentation = image_presentation;
         if let Some(main) = next_main {
             self.main_partition_id = main;
         }

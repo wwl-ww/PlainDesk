@@ -8,6 +8,6 @@ pub use application::{Application, Change, Command, DomainError, Effect, MemoPos
 pub use folders::FolderRow;
 pub use layout::{LayoutEdit, SplitDirection};
 pub use workspace::{
-    Branch, Memo, MemoColor, MemoKind, Partition, PartitionContent, PartitionKind, PartitionSplit,
-    Preferences, ReferencePlacement, ScriptShell, Workspace,
+    Branch, ImageFit, ImagePresentation, Memo, MemoColor, MemoKind, Partition, PartitionContent,
+    PartitionKind, PartitionSplit, Preferences, ReferencePlacement, ScriptShell, Workspace,
 };

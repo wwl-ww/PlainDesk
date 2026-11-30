@@ -31,6 +31,7 @@ ArchitecturesAllowed={#SupportedArchitecture}
 ArchitecturesInstallIn64BitMode={#SupportedArchitecture}
 MinVersion=10.0
 WizardStyle=modern
+SetupIconFile=..\crates\desktop\assets\plaindesk.ico
 OutputBaseFilename=PlainDesk-{#ReleaseVersion}-win-{#ReleaseArch}-Setup
 VersionInfoVersion={#ReleaseVersion}
 UninstallDisplayIcon={app}\PlainDesk.exe

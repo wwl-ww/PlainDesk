@@ -1,4 +1,7 @@
-use plaindesk_core::{Application, Command, Memo, MemoColor, MemoKind, ScriptShell};
+use plaindesk_core::{
+    Application, Command, ImageFit, ImagePresentation, LayoutEdit, Memo, MemoColor, MemoKind,
+    PartitionContent, PartitionKind, ScriptShell, SplitDirection,
+};
 use plaindesk_storage::WorkspaceStore;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -11,6 +14,80 @@ const VIEW: &str = "10000000-0000-0000-0000-000000000003";
 const BRANCH: &str = "10000000-0000-0000-0000-000000000004";
 const NOTE: &str = "10000000-0000-0000-0000-000000000005";
 const SCRIPT: &str = "10000000-0000-0000-0000-000000000006";
+
+#[test]
+fn prior_snapshots_get_default_image_options_and_new_options_round_trip() {
+    let data = tempfile::tempdir().unwrap();
+    let snapshot = data.path().join("workspace-v1.json");
+    {
+        let store = WorkspaceStore::new(data.path().into(), None);
+        let loaded = store.load().unwrap();
+        store.save(0, &loaded.workspace).unwrap();
+    }
+    let mut prior: serde_json::Value =
+        serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
+    prior["workspace"]["layouts"][""]
+        .as_object_mut()
+        .unwrap()
+        .remove("image_presentation");
+    json_file(&snapshot, prior);
+
+    let image_id;
+    let presentation = ImagePresentation {
+        fit: ImageFit::Cover,
+        zoom_percent: 175,
+        crop_x: -38,
+        crop_y: 24,
+    };
+    {
+        let store = WorkspaceStore::new(data.path().into(), None);
+        let loaded = store.load().unwrap();
+        let main = loaded.workspace.main_partition_id.clone();
+        assert_eq!(
+            loaded
+                .workspace
+                .partition(&main)
+                .unwrap()
+                .image_presentation,
+            ImagePresentation::default(),
+        );
+        let mut app = Application::with_revision(loaded.workspace, loaded.revision);
+        app.dispatch(Command::EditLayout(LayoutEdit::Split {
+            partition_id: main,
+            direction: SplitDirection::Right,
+            kind: PartitionKind::Image,
+        }))
+        .unwrap();
+        image_id = app
+            .workspace()
+            .partitions()
+            .find(|pane| pane.kind == PartitionKind::Image)
+            .unwrap()
+            .id
+            .clone();
+        app.dispatch(Command::EditLayout(LayoutEdit::SetPartition {
+            partition_id: image_id.clone(),
+            name: None,
+            kind: PartitionKind::Image,
+            source: PartitionContent::Own,
+            image_path: Some("picture.png".into()),
+            image_presentation: presentation,
+        }))
+        .unwrap();
+        store.save(app.revision(), app.workspace()).unwrap();
+    }
+    let reopened = WorkspaceStore::new(data.path().into(), None)
+        .load()
+        .unwrap();
+    assert_eq!(
+        reopened
+            .workspace
+            .partition(&image_id)
+            .unwrap()
+            .image_presentation,
+        presentation
+    );
+}
 
 fn json_file(path: &Path, value: serde_json::Value) {
     fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();

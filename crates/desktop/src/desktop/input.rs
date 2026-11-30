@@ -1,5 +1,6 @@
 use plaindesk_core::{
-    Command, LayoutEdit, MemoColor, MemoPosition, ScriptShell, SplitDirection, Workspace,
+    Command, ImageFit, ImagePresentation, LayoutEdit, MemoColor, MemoPosition, PartitionKind,
+    ScriptShell, SplitDirection, Workspace,
 };
 use plaindesk_ui::DesktopWindow;
 use slint::{CloseRequestResponse, ComponentHandle};
@@ -216,14 +217,61 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
         .unwrap_or(false)
     });
     let surface = id.to_owned();
-    window.on_layout_updated(move |id, kind, source, image| {
+    window.on_layout_updated(move |id, kind, source, image, picture| {
         with_session(|session| {
+            let Some(kind) = settings::parse_kind(&kind) else {
+                return false;
+            };
+            let (Ok(zoom_percent), Ok(crop_x), Ok(crop_y)) = (
+                u16::try_from(picture.zoom),
+                i16::try_from(picture.crop_x),
+                i16::try_from(picture.crop_y),
+            ) else {
+                session.say("图片的缩放或裁切位置超出了允许范围。", true);
+                return false;
+            };
+            let image_path = string_id(image.trim());
+            if let Some(path) = image_path.as_ref().filter(|_| kind == PartitionKind::Image)
+                && let Err(error) = session.projection.preview_image(path)
+            {
+                session.say(format!("无法读取图片：{error}"), true);
+                return false;
+            }
             session.update_partition(&surface, &id, |pane| {
-                pane.kind = settings::parse_kind(&kind).ok_or("请选择分区类型。")?;
+                pane.kind = kind;
                 pane.source = settings::parse_source(&source).unwrap_or_default();
-                pane.image_path = string_id(image.trim());
+                pane.image_path = image_path;
+                pane.image_presentation = ImagePresentation {
+                    fit: if picture.cover {
+                        ImageFit::Cover
+                    } else {
+                        ImageFit::Contain
+                    },
+                    zoom_percent,
+                    crop_x,
+                    crop_y,
+                };
                 Ok(())
             })
+        })
+        .unwrap_or(false)
+    });
+    window.on_preview_partition_image(|path| {
+        with_session(
+            |session| match session.projection.preview_image(path.trim()) {
+                Ok(image) => image,
+                Err(error) => {
+                    session.say(format!("无法读取图片：{error}"), true);
+                    Default::default()
+                }
+            },
+        )
+        .unwrap_or_default()
+    });
+    let surface = id.to_owned();
+    window.on_fit_partition_image(move |id, width, height| {
+        with_session(|session| {
+            session.fit_partition_to_image(&surface, &id, view::ImageViewport { width, height })
         })
         .unwrap_or(false)
     });

@@ -17,8 +17,9 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CREATESTRUCTW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, DispatchMessageW, EndMenu, GWLP_USERDATA, GetCursorPos, GetMessageW,
-    GetWindowLongPtrW, IDI_APPLICATION, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SPI_SETWORKAREA, SetForegroundWindow,
+    GetSystemMetrics, GetWindowLongPtrW, IDI_APPLICATION, IMAGE_ICON, LR_SHARED, LoadIconW,
+    LoadImageW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SPI_SETWORKAREA, SetForegroundWindow,
     SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
     TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY,
     WM_LBUTTONDBLCLK, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_USER,
@@ -26,7 +27,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::w;
 
-use crate::{NativeWindow, hwnd};
+use crate::{APP_ICON_RESOURCE_ID, NativeWindow, hwnd};
 
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const NIN_KEYSELECT: u32 = WM_USER + 1;
@@ -298,7 +299,17 @@ fn register_tray(window: HWND) -> bool {
     icon.szTip = tooltip;
     // SAFETY: the shared icon requires no destruction, and the Shell copies the data.
     unsafe {
-        icon.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
+        icon.hIcon = LoadImageW(
+            GetModuleHandleW(null()),
+            APP_ICON_RESOURCE_ID as usize as *const u16,
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
+            LR_SHARED,
+        );
+        if icon.hIcon.is_null() {
+            icon.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
+        }
         let registered =
             Shell_NotifyIconW(NIM_ADD, &icon) != 0 || Shell_NotifyIconW(NIM_MODIFY, &icon) != 0;
         if registered {

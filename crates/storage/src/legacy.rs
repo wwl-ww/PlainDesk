@@ -200,6 +200,7 @@ impl LayoutConversion {
             kind,
             source,
             image_path: value.image_path,
+            image_presentation: Default::default(),
             branches,
             active_branch_id,
             split,

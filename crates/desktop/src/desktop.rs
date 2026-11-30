@@ -15,8 +15,9 @@ use std::time::Duration;
 
 use plaindesk_core::{Application, Command, Effect, LayoutEdit, MemoKind, ReferencePlacement};
 use plaindesk_storage::WorkspaceStore;
-use plaindesk_windows::{DesktopHost, Monitor, SystemEvent};
-use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+use plaindesk_windows::{APP_ICON_RESOURCE_ID, DesktopHost, Monitor, SystemEvent};
+use slint::winit_030::winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+use slint::winit_030::winit::window::Icon;
 use slint::{Model, SharedString, Timer};
 
 use crate::persistence::{SaveFinished, SaveWorker};
@@ -56,7 +57,14 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         .backend_name("winit".into())
         .renderer_name("software".into());
     if options.windowed {
-        backend.select()?;
+        let icon = Icon::from_resource(APP_ICON_RESOURCE_ID, None).ok();
+        backend
+            .with_winit_window_attributes_hook(move |attributes| {
+                attributes
+                    .with_window_icon(icon.clone())
+                    .with_taskbar_icon(icon.clone())
+            })
+            .select()?;
     } else {
         backend
             .with_winit_window_attributes_hook(|attributes| {
@@ -225,7 +233,7 @@ impl Session {
             .set_reference_width(workspace.preferences.reference_width);
         surface
             .window
-            .set_layout_panes(view::layout_panes(candidate));
+            .set_layout_panes(self.projection.layout_panes(candidate));
         if let Some(bounds) = surface.spec.bounds {
             surface.window.set_layout_preview_width(bounds.width);
             surface.window.set_layout_preview_height(bounds.height);
@@ -435,8 +443,51 @@ impl Session {
                 kind: pane.kind,
                 source: pane.source,
                 image_path: pane.image_path,
+                image_presentation: pane.image_presentation,
             }),
         )
+    }
+
+    fn fit_partition_to_image(
+        &mut self,
+        surface: &str,
+        id: &str,
+        viewport: view::ImageViewport,
+    ) -> bool {
+        let Some(pane) = self.app.workspace().partition(id) else {
+            self.say("找不到该分区。", true);
+            return false;
+        };
+        let size = self.projection.partition_image(pane).size();
+        if size.width == 0 || size.height == 0 {
+            self.say("请先选择可读取的图片。", true);
+            return false;
+        }
+        let aspect = size.width as f32 / size.height as f32;
+        let adjustment = self
+            .app
+            .workspace()
+            .layouts
+            .values()
+            .find_map(|root| view::fit_image_partition(root, id, &viewport, aspect));
+        let Some(adjustment) = adjustment else {
+            self.say("请先拆分出相邻分区，再按图片比例调整。", true);
+            return false;
+        };
+        let limited = adjustment.limited;
+        if !self.dispatch(
+            surface,
+            Command::EditLayout(LayoutEdit::SetRatio {
+                split_id: adjustment.split_id.to_owned(),
+                ratio: adjustment.ratio,
+            }),
+        ) {
+            return false;
+        }
+        if limited {
+            self.say("已按可用空间调整，并为相邻分区保留了空间。", false);
+        }
+        true
     }
 
     fn show_entry(&self, surface: &str, id: &str) {

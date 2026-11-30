@@ -1,6 +1,6 @@
 import { ListView, TextEdit } from "std-widgets.slint";
 import { BranchEditor, EntryEditor, EntryReader } from "editor.slint";
-import { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView } from "models.slint";
+import { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView, PicturePlacement } from "models.slint";
 import { PartitionPane, PromptCaption } from "partition.slint";
 import { LayoutSettings } from "settings.slint";
 import { ClassicButton, DeskTheme } from "theme.slint";
@@ -144,8 +144,10 @@ export component DesktopWindow inherits Window {
     callback layout-renamed(string, string) -> bool;
     callback layout-split(string, string, string) -> bool;
     callback layout-removed(string) -> bool;
-    callback layout-updated(string, string, string, string) -> bool;
+    callback layout-updated(string, string, string, string, PicturePlacement) -> bool;
     callback select-partition-image() -> string;
+    callback preview-partition-image(string) -> image;
+    callback fit-partition-image(string, float, float) -> bool;
     callback text-preferences-changed(int, bool) -> bool;
     callback reference-placement-changed(string) -> bool;
     callback list-width-changed(int) -> bool;
@@ -161,6 +163,7 @@ export component DesktopWindow inherits Window {
     private property <PartitionView> active-pane: root.partitions[root.active-pane-index];
     private property <PartitionView> search-pane: root.partitions[root.search-pane-index];
     private property <length> desktop-margin: clamp(floor(root.width / 24px) * 1px, 20px, 44px);
+    private property <length> pane-gutter: 12.5px;
     private property <bool> pane-view: root.editor-mode == "entry" || root.editor-mode == "reader" || root.editor-mode == "script";
     private property <bool> modal-view: root.editor-mode == "branch" || root.editor-mode == "layout";
     out property <bool> has-unsaved-entry: root.editor-mode == "entry" && (
@@ -241,29 +244,29 @@ export component DesktopWindow inherits Window {
         root.search-edited("");
     }
 
-    pure function edge-margin(edge: bool) -> length {
-        root.layout-enabled ? (edge ? root.desktop-margin : 12.5px) : 0px
+    pure function edge-margin(kind: string, edge: bool) -> length {
+        root.layout-enabled && kind != "image" ? (edge ? root.desktop-margin : root.pane-gutter) : 0px
     }
 
     pure function pane-left(pane: PartitionView) -> length {
-        workspace.width * pane.left + root.edge-margin(pane.left <= 0.001)
+        workspace.width * pane.left + root.edge-margin(pane.kind, pane.left <= 0.001)
     }
 
     pure function pane-top(pane: PartitionView) -> length {
-        workspace.height * pane.top + root.edge-margin(pane.top <= 0.001)
+        workspace.height * pane.top + root.edge-margin(pane.kind, pane.top <= 0.001)
     }
 
     pure function pane-width(pane: PartitionView) -> length {
         min(
             pane.kind == "image" || pane.kind == "blank" ? workspace.width : clamp(root.list-width, 420, 1200) * 1px,
-            max(0px, workspace.width * pane.width - root.edge-margin(pane.left <= 0.001)
-                - root.edge-margin(pane.left + pane.width >= 0.999))
+            max(0px, workspace.width * pane.width - root.edge-margin(pane.kind, pane.left <= 0.001)
+                - root.edge-margin(pane.kind, pane.left + pane.width >= 0.999))
         )
     }
 
     pure function pane-height(pane: PartitionView) -> length {
-        max(0px, workspace.height * pane.height - root.edge-margin(pane.top <= 0.001)
-            - root.edge-margin(pane.top + pane.height >= 0.999))
+        max(0px, workspace.height * pane.height - root.edge-margin(pane.kind, pane.top <= 0.001)
+            - root.edge-margin(pane.kind, pane.top + pane.height >= 0.999))
     }
 
     pure function pane-header-height(pane: PartitionView) -> length {
@@ -631,6 +634,8 @@ export component DesktopWindow inherits Window {
             display-role: root.layout-preview-label;
             display-width: root.layout-preview-width;
             display-height: root.layout-preview-height;
+            viewport-width: root.width;
+            viewport-height: root.height;
             layout-enabled: root.layout-enabled;
             entry-text-size: root.entry-text-size;
             entry-wrap: root.entry-wrap;
@@ -643,8 +648,12 @@ export component DesktopWindow inherits Window {
             rename(id, name) => { root.layout-renamed(id, name) }
             split(id, direction, kind) => { root.layout-split(id, direction, kind) }
             remove(id) => { root.layout-removed(id) }
-            update(id, kind, source, path) => { root.layout-updated(id, kind, source, path) }
+            update(id, kind, source, path, picture) => { root.layout-updated(id, kind, source, path, picture) }
             select-image => { root.select-partition-image() }
+            preview-image(path) => { root.preview-partition-image(path) }
+            fit-image(id) => {
+                root.fit-partition-image(id, root.width / 1px, root.height / 1px)
+            }
             text-preferences-changed(size, wrap) => { root.text-preferences-changed(size, wrap) }
             reference-placement-changed(placement) => { root.reference-placement-changed(placement) }
             list-width-changed(width) => { root.list-width-changed(width) }

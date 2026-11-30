@@ -1,5 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { BranchView, EntryView, PartitionView } from "models.slint";
+import { PictureFrame } from "picture.slint";
 import { ClassicButton, ClassicIcon, DeskTheme } from "theme.slint";
 
 component PromptShape inherits Rectangle {
@@ -538,11 +539,17 @@ export component PartitionPane inherits Rectangle {
 
     background: DeskTheme.background;
 
-    if root.partition.kind == "image" && root.partition.image.width > 0: Image {
+    if root.partition.kind == "image" && root.partition.image.width > 0: PictureFrame {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
         source: root.partition.image;
-        image-fit: contain;
-        accessible-role: image;
-        accessible-label: root.partition.title;
+        cover: root.partition.picture.cover;
+        zoom: root.partition.picture.zoom;
+        crop-x: root.partition.picture.crop-x;
+        crop-y: root.partition.picture.crop-y;
+        label: root.partition.title;
     }
     if root.partition.kind == "image" && root.partition.image.width == 0: Text {
         text: "在分屏布局中选择图片。";
