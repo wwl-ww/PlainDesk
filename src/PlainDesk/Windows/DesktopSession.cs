@@ -173,7 +173,7 @@ internal sealed class DesktopSession : ApplicationContext
         {
             foreach (var (display, layout) in changes)
                 if (workspaces.TryGetValue(display, out DisplayWorkspace? workspace))
-                    workspace.ApplyLayout(layout);
+                    workspace.ApplyLayout(layout, notes);
         }
         RefreshWorkspaceMode();
         return true;
@@ -272,6 +272,26 @@ internal sealed class DesktopSession : ApplicationContext
         }
     }
 
+    public bool UpdatePartitionBranch(string displayId, Guid paneId, Func<DesktopPartition, DesktopPartition> update)
+    {
+        if (partitions.Layouts?.GetValueOrDefault(displayId) is not DesktopPartition root ||
+            !root.Leaves().Any(pane => pane.Id == paneId && pane.Kind == PartitionKind.Notes))
+            return false;
+
+        DesktopPartition next = root.Replace(paneId, update);
+        if (root == next)
+            return true;
+        var layouts = new Dictionary<string, DesktopPartition>(partitions.Layouts, StringComparer.OrdinalIgnoreCase)
+        {
+            [displayId] = next
+        };
+        if (!TrySavePartitions(partitions with { Layouts = layouts }))
+            return false;
+        if (workspaces.TryGetValue(displayId, out DisplayWorkspace? workspace))
+            workspace.ApplyLayout(next, notes);
+        return true;
+    }
+
     public Memo[] SelectPartitionNotes(Memo[] entries, Guid pane) => partitionMemos.Select(entries, pane);
 
     public Memo[] SelectPartitionNotes(Memo[] entries, DesktopPartition pane) =>
@@ -280,7 +300,7 @@ internal sealed class DesktopSession : ApplicationContext
     public Memo[] SavePartitionNotes(DesktopPartition pane, Memo[] baseline, Memo[] desired)
     {
         var updated = pane.IsCollection ? PartitionMemos.ApplyView(notes, baseline, desired)
-            : partitionMemos.Apply(notes, pane.Id, baseline, desired);
+            : partitionMemos.Apply(notes, pane.Id, baseline, desired, pane.CurrentBranch()?.Id);
         Memo[] saved = Save(updated.Entries);
         if (updated.Conflict)
             tray.ShowBalloonTip(3000, "PlainDesk", "条目已在另一分区发生变化，原有内容已保留。", ToolTipIcon.Warning);
