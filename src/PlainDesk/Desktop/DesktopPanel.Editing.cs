@@ -100,14 +100,16 @@ internal sealed partial class DesktopPanel
             Filter = "应用和快捷方式 (*.exe;*.lnk)|*.exe;*.lnk",
             DereferenceLinks = false
         };
-        if (dialog.ShowDialog(this) == DialogResult.OK)
+        using var owner = partitionTitle is null ? null : new DesktopDialogOwner();
+        if (dialog.ShowDialog((IWin32Window?)owner ?? this) == DialogResult.OK)
             SetPickedPath(dialog.FileName);
     }
 
     private void ChooseEntryFolder()
     {
         using var dialog = new FolderBrowserDialog { Description = "选择文件夹", UseDescriptionForTitle = true };
-        if (dialog.ShowDialog(this) == DialogResult.OK)
+        using var owner = partitionTitle is null ? null : new DesktopDialogOwner();
+        if (dialog.ShowDialog((IWin32Window?)owner ?? this) == DialogResult.OK)
             SetPickedPath(dialog.SelectedPath);
     }
 
@@ -245,9 +247,13 @@ internal sealed partial class DesktopPanel
     private void BuildFolderPicker(Rectangle bounds, string? contents)
     {
         Memo[] candidates = notes.Where(note => note.Kind != MemoKind.Folder && note.Id != openId).ToArray();
+        var byId = candidates.ToDictionary(note => note.Id);
+        // A folder created on the full desktop may reference entries outside this partition.
+        var selectedOrder = EntryFolders.ReadMembers(contents)
+            .Where(id => partitionTitle is not null || byId.ContainsKey(id)).ToList();
+        folderMembers = selectedOrder;
         if (candidates.Length == 0)
         {
-            folderMembers = [];
             body.Controls.Add(new Label
             {
                 Bounds = bounds, ForeColor = Muted, Text = "创建其他条目后，可以把它们选入文件夹。",
@@ -256,10 +262,7 @@ internal sealed partial class DesktopPanel
             return;
         }
 
-        var byId = candidates.ToDictionary(note => note.Id);
-        var selectedOrder = EntryFolders.ReadMembers(contents).Where(byId.ContainsKey).ToList();
         var selected = selectedOrder.ToHashSet();
-        folderMembers = selectedOrder;
         var picker = new CheckedListBox
         {
             Bounds = bounds, BackColor = Surface, ForeColor = DesktopTheme.Text, BorderStyle = BorderStyle.None,
@@ -267,7 +270,8 @@ internal sealed partial class DesktopPanel
             AccessibleDescription = "如果条目已经在另一个文件夹里，保存后会移到这里。"
         };
         foreach (Guid id in selectedOrder)
-            picker.Items.Add(new FolderCandidate(byId[id]), true);
+            if (byId.TryGetValue(id, out Memo? member))
+                picker.Items.Add(new FolderCandidate(member), true);
         foreach (Memo note in candidates)
             if (!selected.Contains(note.Id))
                 picker.Items.Add(new FolderCandidate(note), false);
@@ -495,7 +499,8 @@ internal sealed partial class DesktopPanel
         Memo? original = index >= 0 ? notes[index] : null;
         Memo memo = new(original?.Id ?? newId, text, kind, kind == MemoKind.Todo && original?.Completed == true,
             string.IsNullOrEmpty(title) ? null : title, kind == MemoKind.Script ? EditorShell() : ScriptShell.PowerShell,
-            original?.Color ?? draft?.Color ?? MemoColor.Default, original?.Emphasized ?? draft?.Emphasized ?? false);
+            original?.Color ?? draft?.Color ?? MemoColor.Default, original?.Emphasized ?? draft?.Emphasized ?? false,
+            Group: original?.Group, PartitionId: original?.PartitionId);
         if (!ValidateTarget(memo) || !FlushDraft())
             return;
         Memo[] updated;

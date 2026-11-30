@@ -13,6 +13,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private const int SecondaryActionWidth = 76;
     private const int HeaderActionGap = 8;
     private const int HeaderActionsWidth = PrimaryActionWidth + SecondaryActionWidth + HeaderActionGap;
+    private const int HeaderRowHeight = 48;
     private const int HeaderStatusWidth = 135;
     private const int HeaderIconSize = 38;
     private const int HeaderIconGap = 4;
@@ -59,7 +60,9 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     private ActionButton? searchButton;
     private bool searchExpanded;
     private Label? emptyNotes;
-    private (View View, int Dpi, int Width, bool SearchExpanded, bool CanSort, bool ExistingEntry)? headerLayout;
+    private (View View, int Dpi, int Width, bool SearchExpanded, bool CanSort, bool ExistingEntry, string? PartitionTitle)? headerLayout;
+    private string? partitionTitle;
+    private Padding? contentPadding;
     private (View View, int Dpi, int TextSize)? notesLayout;
     private Rectangle workArea;
     private bool referenceOnOtherDisplay;
@@ -178,8 +181,10 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
     }
 
     public bool IsEditing => view is View.Editor or View.Reader;
+    public bool HasEditor => view == View.Editor;
 
-    public DesktopWorkspace Workspace => new(ClientSize, workArea, dpi, preferences, referenceOnOtherDisplay, extensions);
+    public DesktopWorkspace Workspace => new(ClientSize, workArea, dpi, preferences, referenceOnOtherDisplay, extensions,
+        partitionTitle, contentPadding);
 
     public void RefreshMemos(Memo[] updated)
     {
@@ -215,12 +220,15 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         preferences = next.Preferences;
         referenceOnOtherDisplay = next.ReferenceOnOtherDisplay;
         extensions = next.Extensions;
+        partitionTitle = next.PartitionTitle;
+        contentPadding = next.ContentPadding;
         if (ClientSize != next.DisplaySize)
             ClientSize = next.DisplaySize;
 
         ReferencePlacement placement = LocalReferencePlacement();
         bool fontChanged = previous.Preferences.TextSize != preferences.TextSize;
         bool layoutChanged = previous.WorkArea != workArea || previous.Dpi != dpi || fontChanged ||
+            previous.PartitionTitle != partitionTitle || previous.ContentPadding != contentPadding ||
             previous.Preferences.ListWidth != preferences.ListWidth || oldPlacement != placement ||
             (placement != ReferencePlacement.Hidden && previous.Preferences.ReferenceWidth != preferences.ReferenceWidth);
         if (!layoutChanged)
@@ -289,7 +297,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         notesLayout = view is View.Notes or View.Order ? nextNotesLayout : null;
 
         WorkspaceLayout arrangement = WorkspaceLayout.Arrange(workArea, dpi, preferences with { Reference = LocalReferencePlacement() },
-            D(MemoActionSize) + D(MemoActionGap) + D(4));
+            D(MemoActionSize) + D(MemoActionGap) + D(4), contentPadding);
         reference.Visible = !arrangement.Reference.IsEmpty;
         if (!arrangement.Reference.IsEmpty)
         {
@@ -300,7 +308,16 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         int width = arrangement.Notes.Width;
         int left = arrangement.Notes.Left;
         int headerTop = arrangement.Notes.Top;
-        int headerHeight = D(48);
+        bool statusInHeader = view != View.Editor && width >= D(650);
+        int noteActionCount = notes.Length > 1 ? 3 : 2;
+        int actionWidth = view == View.Notes
+            ? noteActionCount * D(HeaderIconSize) + (noteActionCount - 1) * D(HeaderIconGap)
+            : D(view == View.Reader && CurrentMemo()?.Kind == MemoKind.Tip ? PrimaryActionWidth : HeaderActionsWidth);
+        int actionsLeft = Math.Max(0, width - actionWidth);
+        int statusLeft = actionsLeft - D(HeaderStatusWidth + 12);
+        int captionWidth = statusInHeader ? statusLeft - D(8) : actionsLeft - D(12);
+        bool stackHeader = partitionTitle is not null && captionWidth < D(216);
+        int headerHeight = D(HeaderRowHeight) * (stackHeader ? 2 : 1);
         int bodyTop = headerTop + headerHeight + D(14);
         searchField.Visible = view == View.Notes && searchExpanded;
         toolbar.Visible = view == View.Editor;
@@ -322,24 +339,16 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
             bodyTop += height + D(1);
         }
         int bodyLimit = Math.Max(D(38), arrangement.Notes.Bottom - bodyTop - D(29));
-        bool statusInHeader = view != View.Editor && width >= D(650);
-        int noteActionCount = notes.Length > 1 ? 3 : 2;
-        int actionWidth = view == View.Notes
-            ? noteActionCount * D(HeaderIconSize) + (noteActionCount - 1) * D(HeaderIconGap)
-            : D(view == View.Reader && CurrentMemo()?.Kind == MemoKind.Tip ? PrimaryActionWidth : HeaderActionsWidth);
-        int actionsLeft = Math.Max(0, width - actionWidth);
-        int statusLeft = actionsLeft - D(HeaderStatusWidth + 12);
-
         header.SetBounds(left, headerTop, width, headerHeight);
         rule.SetBounds(left, header.Bottom + D(2), width, 1);
         var nextHeaderLayout = (view, dpi, width, view == View.Notes && searchExpanded,
-            view == View.Notes && notes.Length > 1, view == View.Editor && openId.HasValue);
+            view == View.Notes && notes.Length > 1, view == View.Editor && openId.HasValue, partitionTitle);
         if (headerLayout != nextHeaderLayout)
         {
             ClearControls(header);
             primaryAction = null;
             searchButton = null;
-            BuildHeader(statusInHeader ? statusLeft - D(8) : actionsLeft - D(12), actionsLeft);
+            BuildHeader(stackHeader ? width : captionWidth, actionsLeft);
             headerLayout = nextHeaderLayout;
         }
 
@@ -396,8 +405,10 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
             View.Reader => readingTip ? "生活贴士" : "查看全文",
             _ => string.Empty
         };
+        if (partitionTitle is string name)
+            mode = mode.Length == 0 ? name : $"{name} · {mode}";
         var title = new PromptCaption(mode, headingFont, interfaceFont, D(12));
-        title.SetBounds(0, 0, Math.Max(0, captionWidth), header.Height);
+        title.SetBounds(0, 0, Math.Max(0, captionWidth), D(HeaderRowHeight));
         header.Controls.Add(title);
 
         switch (view)
@@ -432,7 +443,7 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         {
             var button = MakeButton(label, icon, invoke, primary, iconOnly: true);
             int size = D(HeaderIconSize);
-            button.SetBounds(left, (header.Height - size) / 2, size, size);
+            button.SetBounds(left, HeaderActionTop(size), size, size);
             header.Controls.Add(button);
             left = button.Right + D(HeaderIconGap);
             return button;
@@ -444,11 +455,13 @@ internal sealed partial class DesktopPanel : DesktopSurfaceForm
         var button = MakeButton(text, icon, action, primary);
         int width = D(primary ? PrimaryActionWidth : SecondaryActionWidth);
         int right = primary ? header.Width : header.Width - D(PrimaryActionWidth + HeaderActionGap);
-        button.SetBounds(right - width, (header.Height - D(38)) / 2, width, D(38));
+        button.SetBounds(right - width, HeaderActionTop(D(38)), width, D(38));
         header.Controls.Add(button);
         if (primary)
             primaryAction = button;
     }
+
+    private int HeaderActionTop(int height) => header.Height - D(HeaderRowHeight) + (D(HeaderRowHeight) - height) / 2;
 
     private ActionButton MakeButton(string text, ActionIcon icon, Action? action = null, bool primary = false,
         bool iconOnly = false, Color? tint = null)

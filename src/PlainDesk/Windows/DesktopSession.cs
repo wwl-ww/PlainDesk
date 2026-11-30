@@ -6,24 +6,32 @@ internal sealed class DesktopSession : ApplicationContext
 {
     private readonly SessionStore store;
     private readonly TextMemoStore library;
+    private readonly Func<nint> findDesktopHost;
     private readonly ExtensionCatalog extensionCatalog;
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu;
     private readonly System.Windows.Forms.Timer reconnect = new() { Interval = 1200 };
+    private readonly Dictionary<string, DisplayWorkspace> workspaces = new(StringComparer.OrdinalIgnoreCase);
     private DesktopPanel? panel;
     private ReferenceDesktop? referenceDesktop;
     private Memo[] notes;
     private ExtensionManifest[] extensions;
     private DesktopPreferences preferences;
+    private DisplayPartitions partitions;
+    private PartitionMemos partitionMemos;
+    private bool workspaceLayoutOpen;
 
-    public DesktopSession(SessionStore store, TextMemoStore library, Memo[] notes)
+    public DesktopSession(SessionStore store, TextMemoStore library, Memo[] notes, Func<nint>? findDesktopHost = null)
     {
         this.store = store;
         this.library = library;
+        this.findDesktopHost = findDesktopHost ?? WindowsDesktop.FindHost;
         this.notes = notes;
         extensionCatalog = new ExtensionCatalog(store.DataDirectory);
         extensions = extensionCatalog.Read().Active;
         preferences = store.ReadPreferences();
+        partitions = store.ReadPartitions();
+        partitionMemos = new PartitionMemos(partitions);
 
         menu = new ContextMenuStrip();
         menu.Items.Add("转到桌面", null, (_, _) => ShowDesktop());
@@ -35,7 +43,7 @@ internal sealed class DesktopSession : ApplicationContext
         menu.Items.Add(startup);
         menu.Items.Add("退出 PlainDesk", null, (_, _) =>
         {
-            if (panel?.FlushDraft() != false)
+            if (FlushAllDrafts())
                 ExitThread();
             else
                 ShowDesktop();
@@ -69,10 +77,20 @@ internal sealed class DesktopSession : ApplicationContext
 
     private void UpdateDesktop()
     {
-        nint host = WindowsDesktop.FindHost();
-        var assignment = DisplayTarget.Assign(DisplayTarget.List(), preferences);
+        nint host = findDesktopHost();
+        if (host == 0)
+            return;
+
+        DisplayTarget[] displays = DisplayTarget.List();
+        if (partitions.Enabled)
+        {
+            UpdateWorkspaces(host, displays);
+            return;
+        }
+
+        var assignment = DisplayTarget.Assign(displays, preferences);
         Screen? target = assignment.Main?.Screen;
-        if (host == 0 || target is null)
+        if (target is null)
             return;
 
         nint currentWindow = panel is { IsDisposed: false, IsHandleCreated: true } ? panel.Handle : 0;
@@ -102,6 +120,168 @@ internal sealed class DesktopSession : ApplicationContext
         panel.PresentDesktop();
     }
 
+    private bool FlushAllDrafts()
+    {
+        bool saved = panel?.FlushDraft() != false;
+        foreach (DisplayWorkspace workspace in workspaces.Values)
+            saved &= workspace.FlushDrafts();
+        return saved;
+    }
+
+    private void RefreshWorkspaceMode()
+    {
+        if (!partitions.Enabled)
+        {
+            foreach (DisplayWorkspace workspace in workspaces.Values)
+                workspace.Dispose();
+            workspaces.Clear();
+        }
+        UpdateDesktop();
+    }
+
+    internal bool ApplyWorkspaceSettings(DisplayPartitions original, DisplayPartitions edited, out string? warning)
+    {
+        warning = null;
+        bool enabled = edited.Enabled == original.Enabled ? partitions.Enabled : edited.Enabled;
+        var layouts = new Dictionary<string, DesktopPartition>(partitions.Layouts ?? [], StringComparer.OrdinalIgnoreCase);
+        var changes = edited.Layouts ?? [];
+        foreach (var (display, layout) in changes)
+        {
+            DesktopPartition? previous = original.Layouts?.GetValueOrDefault(display);
+            DesktopPartition? current = layouts.GetValueOrDefault(display);
+            if (current != previous && layout != current)
+            {
+                warning = "显示器布局在打开设置后发生了变化。请重新打开设置后再编辑。";
+                return false;
+            }
+            if (workspaces.TryGetValue(display, out DisplayWorkspace? workspace) && !workspace.CanApplyLayout(layout))
+            {
+                warning = "要移动或删除的分区正在编辑备忘。请先保存或取消编辑。";
+                return false;
+            }
+            layouts[display] = layout;
+        }
+        if (enabled != partitions.Enabled && !FlushAllDrafts())
+            return false;
+        DisplayTarget[] displays = DisplayTarget.List();
+        if (enabled)
+            AddMissingLayouts(layouts, displays);
+        Guid? mainPane = ChooseMainPane(layouts, displays);
+        if (!TrySavePartitions(partitions with { Enabled = enabled, Layouts = layouts, MainPane = mainPane }))
+            return false;
+        if (enabled)
+        {
+            foreach (var (display, layout) in changes)
+                if (workspaces.TryGetValue(display, out DisplayWorkspace? workspace))
+                    workspace.ApplyLayout(layout);
+        }
+        RefreshWorkspaceMode();
+        return true;
+    }
+
+    private void UpdateWorkspaces(nint host, DisplayTarget[] displays)
+    {
+        if (panel is not null)
+        {
+            panel.Dispose();
+            panel = null;
+        }
+        if (referenceDesktop is not null)
+        {
+            referenceDesktop.Dispose();
+            referenceDesktop = null;
+        }
+
+        var connected = displays.Select(display => display.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (string id in workspaces.Keys.Where(id => !connected.Contains(id)).ToArray())
+        {
+            DisplayWorkspace workspace = workspaces[id];
+            if (!workspace.FlushDrafts())
+            {
+                workspace.Hide();
+                continue;
+            }
+            workspace.Dispose();
+            workspaces.Remove(id);
+        }
+        if (WindowsDesktop.HasDesktopPanel(host) && !workspaces.Values.Any(workspace =>
+                workspace.IsHandleCreated && WindowsDesktop.GetParent(workspace.Handle) == host))
+            return;
+
+        var layouts = new Dictionary<string, DesktopPartition>(partitions.Layouts ?? [], StringComparer.OrdinalIgnoreCase);
+        bool added = AddMissingLayouts(layouts, displays);
+        Guid? mainPane = ChooseMainPane(layouts, displays);
+        if ((added || partitions.MainPane != mainPane) && !TrySavePartitions(partitions with { Layouts = layouts, MainPane = mainPane }))
+            return;
+
+        foreach (DisplayTarget display in displays)
+        {
+            if (!workspaces.TryGetValue(display.Id, out DisplayWorkspace? workspace) || workspace.IsDisposed ||
+                (workspace.IsHandleCreated && !WindowsDesktop.IsWindow(workspace.Handle)))
+            {
+                if (workspace is { IsDisposed: false } && !workspace.FlushDrafts())
+                    continue;
+                workspace?.Dispose();
+                workspace = new DisplayWorkspace(display.Id, layouts[display.Id], this, store);
+                workspaces[display.Id] = workspace;
+            }
+            workspace.UpdateScreen(host, display.Screen, preferences, notes);
+        }
+    }
+
+    private bool AddMissingLayouts(Dictionary<string, DesktopPartition> layouts, DisplayTarget[] displays)
+    {
+        DisplayTarget? main = DisplayTarget.Select(displays, preferences.DisplayId);
+        bool added = false;
+        foreach (DisplayTarget display in displays)
+        {
+            if (layouts.ContainsKey(display.Id))
+                continue;
+            layouts.Add(display.Id, DesktopPartition.Create(display == main ? "备忘" : null));
+            added = true;
+        }
+        return added;
+    }
+
+    private Guid? ChooseMainPane(Dictionary<string, DesktopPartition> layouts, DisplayTarget[] displays)
+    {
+        if (partitions.MainPane is Guid current &&
+            layouts.Values.Any(root => root.Leaves().Any(pane => pane.Id == current)))
+            return current;
+
+        DisplayTarget? preferred = DisplayTarget.Select(displays, preferences.DisplayId);
+        if (preferred is not null && layouts.TryGetValue(preferred.Id, out DesktopPartition? selected))
+            return selected.Leaves().First().Id;
+        return layouts.Values.SelectMany(root => root.Leaves()).FirstOrDefault()?.Id;
+    }
+
+    private bool TrySavePartitions(DisplayPartitions updated)
+    {
+        try
+        {
+            store.SavePartitions(updated);
+            partitions = updated;
+            partitionMemos = new PartitionMemos(partitions);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            tray.ShowBalloonTip(2500, "PlainDesk", "无法保存分区布局。", ToolTipIcon.Error);
+            return false;
+        }
+    }
+
+    public Memo[] SelectPartitionNotes(Memo[] entries, Guid pane) => partitionMemos.Select(entries, pane);
+
+    public Memo[] SavePartitionNotes(Guid pane, Memo[] baseline, Memo[] desired)
+    {
+        var updated = partitionMemos.Apply(notes, pane, baseline, desired);
+        Memo[] saved = Save(updated.Entries);
+        if (updated.Conflict)
+            tray.ShowBalloonTip(3000, "PlainDesk", "条目已在另一分区发生变化，原有内容已保留。", ToolTipIcon.Warning);
+        return partitionMemos.Select(saved, pane);
+    }
+
     private bool UpdateReference(nint host, Screen? screen)
     {
         if (screen is null)
@@ -119,7 +299,7 @@ internal sealed class DesktopSession : ApplicationContext
         return referenceDesktop.UpdateScreen(host, screen, preferences, notes, extensions);
     }
 
-    private Memo? ReadScript(Guid id) => library.Refresh().FirstOrDefault(memo => memo.Id == id);
+    public Memo? ReadScript(Guid id) => library.Refresh().FirstOrDefault(memo => memo.Id == id);
 
     private Memo[] Save(Memo[] updated)
     {
@@ -155,11 +335,14 @@ internal sealed class DesktopSession : ApplicationContext
         }
     }
 
-    private void SavePreferences(DesktopPreferences updated)
+    public void SavePreferences(DesktopPreferences updated)
     {
         store.SavePreferences(updated);
         preferences = updated;
     }
+
+    public void SavePartitionPreferences(DesktopPreferences previous, DesktopPreferences updated) =>
+        SavePreferences(preferences.ApplyEntryChanges(previous, updated));
 
     private void SaveReferenceFolders(Guid[] opened)
     {
@@ -174,8 +357,38 @@ internal sealed class DesktopSession : ApplicationContext
         {
             SavePreferences(updated);
             UpdateDesktop();
-        });
+        }, () => OpenWorkspaceLayout());
         dialog.ShowDialog();
+    }
+
+    public void OpenWorkspaceLayout(string? layoutDisplay = null)
+    {
+        if (workspaceLayoutOpen)
+            return;
+        workspaceLayoutOpen = true;
+        try
+        {
+            DisplayTarget[] displays = DisplayTarget.List();
+            DisplayPartitions original = partitions;
+            var editor = new WorkspaceLayoutEditor(original, displays, preferences.DisplayId, ApplyLayout, layoutDisplay);
+            DisplayTarget? target = DisplayTarget.Select(displays, layoutDisplay);
+            using var dialog = new WorkspaceLayoutDialog(editor, target?.Screen);
+            using var owner = new DesktopDialogOwner();
+            dialog.ShowDialog(owner);
+
+            bool ApplyLayout(DisplayPartitions updated)
+            {
+                if (ApplyWorkspaceSettings(original, updated, out string? warning))
+                    return true;
+                if (warning is not null)
+                    MessageBox.Show(warning, "分屏布局", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return false;
+            }
+        }
+        finally
+        {
+            workspaceLayoutOpen = false;
+        }
     }
 
     private void ReadStartup(ToolStripMenuItem item)
@@ -208,7 +421,8 @@ internal sealed class DesktopSession : ApplicationContext
     private void ShowDesktop()
     {
         UpdateDesktop();
-        nint host = panel is { IsHandleCreated: true } ? WindowsDesktop.GetParent(panel.Handle) : 0;
+        DesktopSurfaceForm? surface = panel ?? (DesktopSurfaceForm?)workspaces.Values.FirstOrDefault(workspace => workspace.Visible);
+        nint host = surface is { IsHandleCreated: true } ? WindowsDesktop.GetParent(surface.Handle) : 0;
         if (WindowsDesktop.IsDesktopForeground(host))
             return;
         try
@@ -236,6 +450,8 @@ internal sealed class DesktopSession : ApplicationContext
             reconnect.Dispose();
             panel?.Dispose();
             referenceDesktop?.Dispose();
+            foreach (DisplayWorkspace workspace in workspaces.Values)
+                workspace.Dispose();
             tray.Dispose();
             menu.Dispose();
         }

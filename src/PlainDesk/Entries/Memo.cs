@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PlainDesk;
 
 internal enum MemoKind { Memo, Script, Link, Software, Todo, Tip, File, Folder }
@@ -23,7 +25,9 @@ internal static class MemoKinds
 
 internal sealed record Memo(Guid Id, string Text, MemoKind Kind = MemoKind.Memo, bool Completed = false, string? Title = null,
     ScriptShell Shell = ScriptShell.PowerShell, MemoColor Color = MemoColor.Default, bool Emphasized = false,
-    bool ScriptNeedsReview = false)
+    bool ScriptNeedsReview = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Group = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? PartitionId = null)
 {
     public static Memo Create(string text) => new(Guid.NewGuid(), text);
 

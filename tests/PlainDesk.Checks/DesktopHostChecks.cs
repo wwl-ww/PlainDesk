@@ -19,6 +19,7 @@ internal static partial class Program
             Require(DisplayTarget.Assign([primary, selected], screenPreferences) == (primary, selected), "assign both displays independently");
         Require(DisplayTarget.Assign([primary], screenPreferences with { ReferenceDisplayId = primary.Id }).Reference is null,
             "avoid putting two full-screen surfaces on the same monitor");
+        CheckPendingDesktopBinding(connected, primary);
 
         string path = $@"Software\PlainDeskChecks-{Guid.NewGuid():N}";
         try
@@ -38,6 +39,35 @@ internal static partial class Program
             Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false);
         }
         Console.WriteLine("PASS display choice, disconnect/reconnect selection and isolated login-startup registration");
+    }
+
+    private static void CheckPendingDesktopBinding(DisplayTarget[] displays, DisplayTarget primary)
+    {
+        using var directory = new TemporaryDirectory(Directory.CreateTempSubdirectory("PlainDesk-layout-retry-").FullName);
+        using var store = new SessionStore(directory.Path);
+        var library = new TextMemoStore(directory.Path);
+        Memo[] notes = library.Open(() => [], () => false);
+        using var session = new DesktopSession(store, library, notes, () => 0);
+
+        DisplayPartitions disabled = store.ReadPartitions();
+        Require(session.ApplyWorkspaceSettings(disabled, new DisplayPartitions(true, []), out _),
+            "enable split mode while the desktop host is temporarily unavailable");
+        DisplayPartitions enabled = store.ReadPartitions();
+        Require(enabled.Enabled && displays.All(display => enabled.Layouts!.ContainsKey(display.Id)) &&
+            enabled.MainPane == enabled.Layouts![primary.Id].Id,
+            "persist the required display layouts in the same write as enabling split mode");
+
+        DesktopPartition renamed = enabled.Layouts![primary.Id] with { Name = "恢复连接后显示" };
+        var update = new DisplayPartitions(true, new() { [primary.Id] = renamed });
+        string settings = Path.Combine(directory.Path, "workspaces.json");
+        using (File.Open(settings, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Require(!session.ApplyWorkspaceSettings(enabled, update, out _), "report an unsuccessful layout write without applying it");
+        Require(store.ReadPartitions().Layouts![primary.Id] != renamed &&
+            session.SelectPartitionNotes([Memo.Create("原有备忘")], enabled.MainPane!.Value).Length == 1,
+            "keep the previous layout and entry routing after a failed write");
+        Require(session.ApplyWorkspaceSettings(enabled, update, out _) && store.ReadPartitions().Layouts![primary.Id] == renamed,
+            "retry the same change successfully after the settings file is unlocked");
+        Console.WriteLine("PASS atomic startup layout without a desktop host and retry after a settings write failure");
     }
 
     private static void CheckArrangement()

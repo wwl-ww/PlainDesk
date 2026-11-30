@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PlainDesk;
 
@@ -8,10 +9,12 @@ internal sealed class TextMemoStore(string directory)
 {
     private sealed record Entry(Guid Id, string Name, string Hash, MemoKind Kind = MemoKind.Memo, bool Completed = false,
         string? Title = null, ScriptShell Shell = ScriptShell.PowerShell, MemoColor Color = MemoColor.Default, bool Emphasized = false,
-        string? ReviewedScriptHash = null)
+        string? ReviewedScriptHash = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Group = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? PartitionId = null)
     {
         public Memo ToMemo(string text, string hash) => new(Id, text, Kind, Completed, Title, Shell, Color, Emphasized,
-            Kind == MemoKind.Script && (ReviewedScriptHash ?? Hash) != hash);
+            Kind == MemoKind.Script && (ReviewedScriptHash ?? Hash) != hash, Group, PartitionId);
     }
     private sealed record FileMemo(Entry Entry, Memo Memo);
     internal sealed record SaveResult(Memo[] Notes, bool Conflict);
@@ -105,9 +108,12 @@ internal sealed class TextMemoStore(string directory)
 
     public SaveResult Save(Memo[] baseline, Memo[] desired)
     {
+        var next = desired.Select(memo => memo.Id).ToHashSet();
+        if (next.Count != desired.Length || next.Contains(Guid.Empty))
+            throw new IOException("无法保存包含重复或空条目 ID 的备忘列表。");
+
         MemoWriteTransaction.Recover(directory);
         var before = baseline.ToDictionary(memo => memo.Id);
-        var next = desired.Select(memo => memo.Id).ToHashSet();
         FileMemo[] current = ReadDisk();
         var disk = current.ToDictionary(file => file.Memo.Id);
         var result = new List<FileMemo>();
@@ -276,7 +282,7 @@ internal sealed class TextMemoStore(string directory)
         string hash = HashText(memo.Text);
         string? reviewed = memo.Kind == MemoKind.Script ? (memo.ScriptNeedsReview ? reviewedScriptHash ?? "" : hash) : null;
         return new(new Entry(memo.Id, name, hash, memo.Kind, memo.Completed,
-            memo.Title, memo.Shell, memo.Color, memo.Emphasized, reviewed), memo);
+            memo.Title, memo.Shell, memo.Color, memo.Emphasized, reviewed, memo.Group, memo.PartitionId), memo);
     }
 
     private static string HashText(string text) => Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(text)));

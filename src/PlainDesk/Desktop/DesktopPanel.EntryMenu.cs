@@ -84,8 +84,7 @@ internal sealed partial class DesktopPanel
 
     private void ShowFolderDestinations(Guid entryId)
     {
-        var menu = new ContextMenuStrip();
-        menu.Closed += (_, _) => menu.Dispose();
+        var menu = new DesktopMenu(memoActions, "移动到文件夹", themed: false);
         Guid? selected = Folders.ParentOf(entryId);
         if (selected.HasValue)
             AddDestination("移出文件夹", null);
@@ -96,7 +95,7 @@ internal sealed partial class DesktopPanel
         void AddDestination(string label, Guid? folderId)
         {
             var item = new ToolStripMenuItem(label) { Checked = folderId == selected, Enabled = folderId != selected };
-            item.Click += (_, _) => MoveEntryToFolder(entryId, folderId);
+            menu.BindChoice(item, () => MoveEntryToFolder(entryId, folderId));
             menu.Items.Add(item);
         }
     }
