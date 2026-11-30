@@ -1,3 +1,4 @@
+mod hierarchy;
 mod legacy;
 
 use plaindesk_core::{Revision, Workspace};
@@ -9,8 +10,7 @@ use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-const FORMAT_VERSION: u32 = 1;
-const SNAPSHOT_FILE: &str = "workspace-v1.json";
+const V1_SNAPSHOT: &str = "workspace-v1.json";
 
 #[derive(Debug)]
 pub struct LoadedWorkspace {
@@ -58,7 +58,7 @@ pub struct WorkspaceStore {
 
 struct Session {
     _lock: File,
-    saved_revision: Option<Revision>,
+    committed: Option<hierarchy::Committed>,
 }
 
 #[derive(Deserialize)]
@@ -66,13 +66,6 @@ struct Snapshot {
     format_version: u32,
     revision: Revision,
     workspace: Workspace,
-}
-
-#[derive(Serialize)]
-struct SnapshotRef<'a> {
-    format_version: u32,
-    revision: Revision,
-    workspace: &'a Workspace,
 }
 
 impl WorkspaceStore {
@@ -84,32 +77,31 @@ impl WorkspaceStore {
         }
     }
 
-    /// Opens the Rust snapshot, or imports the WinForms data once from a separate directory.
+    /// Opens the directory workspace, upgrading the Rust snapshot or importing WinForms data if needed.
     pub fn load(&self) -> Result<LoadedWorkspace, StorageError> {
         let mut guard = self.session()?;
         let session = guard.as_mut().expect("session was initialized");
-        if let Some(snapshot) = self.read_snapshot()? {
-            session.saved_revision = Some(snapshot.revision);
-            return Ok(LoadedWorkspace {
-                workspace: snapshot.workspace,
-                revision: snapshot.revision,
-                imported: false,
-                warnings: Vec::new(),
-            });
+        hierarchy::recover(&self.directory)?;
+        if let Some(loaded) = self.load_committed(session)? {
+            return Ok(loaded);
         }
 
         if let Some(directory) = &self.legacy_directory
             && let Some(imported) = legacy::import(directory)?
         {
             let loaded = imported.workspace;
-            let path = self.directory.join(SNAPSHOT_FILE);
+            let path = self.directory.join(hierarchy::INDEX_FILE);
             loaded
                 .workspace
                 .validate()
                 .map_err(|error| StorageError::new(path, error))?;
             self.archive_drafts(imported.drafts)?;
-            self.write_snapshot(0, &loaded.workspace)?;
-            session.saved_revision = Some(0);
+            session.committed = Some(hierarchy::commit(
+                &self.directory,
+                0,
+                &loaded.workspace,
+                None,
+            )?);
             return Ok(loaded);
         }
         Ok(LoadedWorkspace {
@@ -124,21 +116,53 @@ impl WorkspaceStore {
     pub fn save(&self, revision: Revision, workspace: &Workspace) -> Result<(), StorageError> {
         let mut guard = self.session()?;
         let session = guard.as_mut().expect("session was initialized");
-        if session.saved_revision.is_none() {
-            session.saved_revision = self.read_snapshot()?.map(|snapshot| snapshot.revision);
+        if hierarchy::recover(&self.directory)? || session.committed.is_none() {
+            self.load_committed(session)?;
         }
         if session
-            .saved_revision
-            .is_some_and(|saved| saved >= revision)
+            .committed
+            .as_ref()
+            .is_some_and(|saved| saved.revision >= revision)
         {
             return Ok(());
         }
-        workspace
-            .validate()
-            .map_err(|error| StorageError::new(self.directory.join(SNAPSHOT_FILE), error))?;
-        self.write_snapshot(revision, workspace)?;
-        session.saved_revision = Some(revision);
+        workspace.validate().map_err(|error| {
+            StorageError::new(self.directory.join(hierarchy::INDEX_FILE), error)
+        })?;
+        session.committed = Some(hierarchy::commit(
+            &self.directory,
+            revision,
+            workspace,
+            session.committed.as_ref(),
+        )?);
         Ok(())
+    }
+
+    fn load_committed(
+        &self,
+        session: &mut Session,
+    ) -> Result<Option<LoadedWorkspace>, StorageError> {
+        let (workspace, committed) = if let Some(state) = hierarchy::read(&self.directory)? {
+            state
+        } else if let Some(snapshot) = self.read_v1()? {
+            let committed = hierarchy::commit(
+                &self.directory,
+                snapshot.revision,
+                &snapshot.workspace,
+                None,
+            )?;
+            (snapshot.workspace, committed)
+        } else {
+            return Ok(None);
+        };
+        let revision = committed.revision;
+        session.committed = Some(committed);
+        Ok(Some(LoadedWorkspace {
+            workspace,
+            revision,
+            imported: false,
+            warnings: Vec::new(),
+        }))
     }
 
     fn session(&self) -> Result<MutexGuard<'_, Option<Session>>, StorageError> {
@@ -171,18 +195,18 @@ impl WorkspaceStore {
                 .map_err(|error| StorageError::new(&path, error))?;
             *guard = Some(Session {
                 _lock: lock,
-                saved_revision: None,
+                committed: None,
             });
         }
         Ok(guard)
     }
 
-    fn read_snapshot(&self) -> Result<Option<Snapshot>, StorageError> {
-        let path = self.directory.join(SNAPSHOT_FILE);
+    fn read_v1(&self) -> Result<Option<Snapshot>, StorageError> {
+        let path = self.directory.join(V1_SNAPSHOT);
         let Some(result) = read_json::<Snapshot>(&path)? else {
             return Ok(None);
         };
-        if result.format_version != FORMAT_VERSION {
+        if result.format_version != 1 {
             return Err(StorageError::new(
                 path,
                 format!("工作区格式版本 {} 尚不受支持。", result.format_version),
@@ -234,45 +258,36 @@ impl WorkspaceStore {
                 }
             }
         }
-        #[cfg(unix)]
-        File::open(&directory)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|error| StorageError::new(&directory, error))?;
+        hierarchy::sync_directory(&directory)?;
         Ok(())
     }
+}
 
-    fn write_snapshot(
-        &self,
-        revision: Revision,
-        workspace: &Workspace,
-    ) -> Result<(), StorageError> {
-        let path = self.directory.join(SNAPSHOT_FILE);
-        let mut file = tempfile::NamedTempFile::new_in(&self.directory)
-            .map_err(|error| StorageError::new(&path, error))?;
-        {
-            let mut writer = BufWriter::new(file.as_file_mut());
-            let data = SnapshotRef {
-                format_version: FORMAT_VERSION,
-                revision,
-                workspace,
-            };
-            serde_json::to_writer(&mut writer, &data)
-                .map_err(|error| StorageError::new(&path, error))?;
-            writer
-                .flush()
-                .map_err(|error| StorageError::new(&path, error))?;
-        }
-        file.as_file()
-            .sync_all()
-            .map_err(|error| StorageError::new(&path, error))?;
-        file.persist(&path)
-            .map_err(|error| StorageError::new(&path, error.error))?;
-        #[cfg(unix)]
-        File::open(&self.directory)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|error| StorageError::new(&self.directory, error))?;
+type WriteError = Box<dyn std::error::Error + Send + Sync>;
+
+fn atomic_write(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> Result<(), WriteError>,
+) -> Result<(), StorageError> {
+    let parent = path.parent().expect("workspace file has a parent");
+    let mut file =
+        tempfile::NamedTempFile::new_in(parent).map_err(|error| StorageError::new(path, error))?;
+    write(file.as_file_mut()).map_err(|error| StorageError::new(path, error))?;
+    file.as_file()
+        .sync_all()
+        .map_err(|error| StorageError::new(path, error))?;
+    file.persist(path)
+        .map_err(|error| StorageError::new(path, error.error))?;
+    hierarchy::sync_directory(parent)
+}
+
+fn write_json(path: &Path, data: &impl Serialize) -> Result<(), StorageError> {
+    atomic_write(path, |file| {
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer(&mut writer, data)?;
+        writer.flush()?;
         Ok(())
-    }
+    })
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, StorageError> {

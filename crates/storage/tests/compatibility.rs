@@ -1,6 +1,6 @@
 use plaindesk_core::{
     Application, Command, ImageFit, ImagePresentation, LayoutEdit, Memo, MemoColor, MemoKind,
-    PartitionContent, PartitionKind, ScriptShell, SplitDirection,
+    PartitionContent, PartitionKind, ScriptShell, SplitDirection, Workspace,
 };
 use plaindesk_storage::WorkspaceStore;
 use serde_json::json;
@@ -19,13 +19,8 @@ const SCRIPT: &str = "10000000-0000-0000-0000-000000000006";
 fn prior_snapshots_get_default_image_options_and_new_options_round_trip() {
     let data = tempfile::tempdir().unwrap();
     let snapshot = data.path().join("workspace-v1.json");
-    {
-        let store = WorkspaceStore::new(data.path().into(), None);
-        let loaded = store.load().unwrap();
-        store.save(0, &loaded.workspace).unwrap();
-    }
-    let mut prior: serde_json::Value =
-        serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
+    let mut prior =
+        json!({ "format_version": 1, "revision": 0, "workspace": Workspace::default() });
     prior["workspace"]["layouts"][""]
         .as_object_mut()
         .unwrap()
@@ -202,10 +197,10 @@ fn rejects_unsafe_or_interrupted_import_without_writing_new_snapshot() {
     );
     let store = WorkspaceStore::new(destination.clone(), Some(legacy.clone()));
     assert!(store.load().unwrap_err().to_string().contains("文件名"));
-    assert!(!destination.join("workspace-v1.json").exists());
+    assert!(!destination.join("workspace-v2.json").exists());
     fs::create_dir(legacy.join("notes.pending")).unwrap();
     assert!(store.load().unwrap_err().to_string().contains("未完成"));
-    assert!(!destination.join("workspace-v1.json").exists());
+    assert!(!destination.join("workspace-v2.json").exists());
 }
 
 #[test]
@@ -242,7 +237,7 @@ fn saves_draft_bytes_by_scope_and_preserves_conflicting_archive() {
 
     let store = WorkspaceStore::new(destination.clone(), Some(legacy.clone()));
     assert!(store.load().unwrap_err().to_string().contains("同名草稿"));
-    assert!(!destination.join("workspace-v1.json").exists());
+    assert!(!destination.join("workspace-v2.json").exists());
     assert_eq!(
         fs::read(archived.join(&scoped_name)).unwrap(),
         b"different archive"
@@ -271,7 +266,7 @@ fn invalid_model_snapshot_cannot_silently_replace_saved_data() {
     let first = WorkspaceStore::new(root.path().into(), None);
     let mut loaded = first.load().unwrap();
     first.save(1, &loaded.workspace).unwrap();
-    let snapshot = root.path().join("workspace-v1.json");
+    let snapshot = root.path().join("workspace-v2.json");
     let bytes = fs::read(&snapshot).unwrap();
     loaded.workspace.main_partition_id = PANE.into();
     assert!(
@@ -289,5 +284,5 @@ fn invalid_model_snapshot_cannot_silently_replace_saved_data() {
     json_file(&snapshot, invalid);
     let replacement = WorkspaceStore::new(root.path().into(), None);
     let problem = replacement.load().unwrap_err().to_string();
-    assert!(problem.contains("workspace-v1.json") && problem.contains("主分区"));
+    assert!(problem.contains("workspace-v2.json") && problem.contains("主分区"));
 }

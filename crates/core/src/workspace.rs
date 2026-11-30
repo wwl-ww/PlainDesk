@@ -419,7 +419,7 @@ impl Workspace {
         &self.main_partition_id
     }
 
-    fn recorded_owner<'a>(&'a self, memo: &'a Memo) -> Option<&'a str> {
+    pub(crate) fn recorded_owner<'a>(&'a self, memo: &'a Memo) -> Option<&'a str> {
         memo.partition_id.as_deref().or_else(|| {
             let group = memo.group.as_deref()?.to_lowercase();
             self.legacy_group_panes.get(&group).map(String::as_str)

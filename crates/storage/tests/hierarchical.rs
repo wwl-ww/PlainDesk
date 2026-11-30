@@ -1,0 +1,187 @@
+use std::fs;
+
+use plaindesk_core::{
+    Application, Branch, Command, LayoutEdit, Memo, MemoKind, PartitionKind, SplitDirection,
+    Workspace,
+};
+use plaindesk_storage::WorkspaceStore;
+use serde_json::{Value, json};
+
+#[test]
+fn migrates_v1_into_partition_branch_and_folder_directories() {
+    let data = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::default();
+    let pane = workspace.layouts.get_mut("").unwrap();
+    let pane_id = pane.id.clone();
+    let branch_id = String::from("10000000-0000-0000-0000-000000000011");
+    pane.branches.push(Branch {
+        id: branch_id.clone(),
+        name: "文档".into(),
+    });
+    pane.active_branch_id = Some(branch_id.clone());
+    let mut app = Application::new(workspace);
+    app.dispatch(Command::EditLayout(LayoutEdit::Split {
+        partition_id: pane_id.clone(),
+        direction: SplitDirection::Right,
+        kind: PartitionKind::Notes,
+    }))
+    .unwrap();
+    let mut workspace = app.workspace().clone();
+    let second_id = workspace
+        .partitions()
+        .find(|pane| pane.id != pane_id)
+        .unwrap()
+        .id
+        .clone();
+
+    let main = Memo::new("旧版主分支\r\n  保留空白\r\n".into());
+    let mut member = Memo::new("文件夹正文\n日本語 🔖".into());
+    member.partition_id = Some(pane_id.clone());
+    member.branch_id = Some(branch_id.clone());
+    let mut folder = Memo::new(format!("{}\r\n{}\r\n{}\r\n", member.id, main.id, member.id));
+    folder.kind = MemoKind::Folder;
+    folder.partition_id = Some(pane_id.clone());
+    folder.branch_id = Some(branch_id.clone());
+    folder.title = Some("项目资料".into());
+    let mut empty = Memo::new(String::new());
+    empty.kind = MemoKind::Folder;
+    empty.partition_id = Some(pane_id.clone());
+    empty.branch_id = Some(branch_id.clone());
+    let mut other = Memo::new("第二个分区的独立正文".into());
+    other.partition_id = Some(second_id.clone());
+    other.branch_id = Some(branch_id.clone());
+    workspace.memos = vec![
+        folder.clone(),
+        main.clone(),
+        member.clone(),
+        empty.clone(),
+        other.clone(),
+    ];
+    workspace.preferences.favorites = vec![member.id.clone()];
+
+    let v1 = data.path().join("workspace-v1.json");
+    let source = serde_json::to_vec_pretty(
+        &json!({ "format_version": 1, "revision": 17, "workspace": workspace }),
+    )
+    .unwrap();
+    fs::write(&v1, &source).unwrap();
+
+    let store = WorkspaceStore::new(data.path().into(), None);
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded.revision, 17);
+    assert_eq!(loaded.workspace, workspace);
+    assert_eq!(fs::read(&v1).unwrap(), source);
+    let partition = data.path().join("partitions").join(&pane_id);
+    let branch = partition.join(&branch_id);
+    assert_eq!(
+        fs::read(partition.join("main").join(format!("{}.txt", main.id))).unwrap(),
+        main.text.as_bytes()
+    );
+    assert_eq!(
+        fs::read(branch.join(&folder.id).join(format!("{}.txt", member.id))).unwrap(),
+        member.text.as_bytes()
+    );
+    assert!(branch.join(&empty.id).is_dir());
+    let second_body = data
+        .path()
+        .join("partitions")
+        .join(second_id)
+        .join("main")
+        .join(format!("{}.txt", other.id));
+    assert_eq!(fs::read_to_string(&second_body).unwrap(), other.text);
+    let index: Value =
+        serde_json::from_slice(&fs::read(data.path().join("workspace-v2.json")).unwrap()).unwrap();
+    assert_eq!(index["workspace"]["memos"][0]["text"], folder.text);
+    assert_eq!(index["workspace"]["memos"][1]["text"], "");
+    assert_eq!(index["workspace"]["memos"][2]["text"], "");
+
+    drop(store);
+    let reopened = WorkspaceStore::new(data.path().into(), None)
+        .load()
+        .unwrap();
+    assert_eq!(reopened.workspace, workspace);
+    assert_eq!(reopened.revision, 17);
+
+    fs::remove_file(&second_body).unwrap();
+    let error = WorkspaceStore::new(data.path().into(), None)
+        .load()
+        .unwrap_err();
+    assert!(error.to_string().contains("找不到条目正文"));
+    assert_eq!(fs::read(&v1).unwrap(), source);
+}
+
+#[test]
+fn moves_only_affected_bodies_and_keeps_untracked_files() {
+    let data = tempfile::tempdir().unwrap();
+    let store = WorkspaceStore::new(data.path().into(), None);
+    let mut workspace = store.load().unwrap().workspace;
+    let mut member = Memo::new("文件夹中的旧正文".into());
+    let neighbor = Memo::new("保持原有文件".into());
+    let mut folder = Memo::new(member.id.clone());
+    folder.kind = MemoKind::Folder;
+    workspace.memos = vec![member.clone(), neighbor.clone(), folder.clone()];
+    store.save(1, &workspace).unwrap();
+
+    let branch = data
+        .path()
+        .join("partitions")
+        .join(&workspace.main_partition_id)
+        .join("main");
+    let old = branch.join(&folder.id).join(format!("{}.txt", member.id));
+    let updated = branch.join(format!("{}.txt", member.id));
+    let unchanged = branch.join(format!("{}.txt", neighbor.id));
+    let unchanged_modified = fs::metadata(&unchanged).unwrap().modified().unwrap();
+    let untracked = branch.join(&folder.id).join("user-file.txt");
+    fs::write(&untracked, b"untracked").unwrap();
+
+    workspace.memos.pop();
+    member.text = "移出文件夹并修改正文".into();
+    workspace.memos[0] = member;
+    store.save(2, &workspace).unwrap();
+    assert!(!old.exists());
+    assert_eq!(
+        fs::read_to_string(updated).unwrap(),
+        workspace.memos[0].text
+    );
+    assert_eq!(
+        fs::metadata(unchanged).unwrap().modified().unwrap(),
+        unchanged_modified
+    );
+    assert_eq!(fs::read(untracked).unwrap(), b"untracked");
+    assert_eq!(store.load().unwrap().workspace, workspace);
+}
+
+#[test]
+fn conflicting_external_edit_cannot_overwrite_the_disk_body() {
+    let data = tempfile::tempdir().unwrap();
+    let store = WorkspaceStore::new(data.path().into(), None);
+    let mut workspace = store.load().unwrap().workspace;
+    let memo = Memo::new("最初正文".into());
+    let filename = format!("{}.txt", memo.id);
+    workspace.memos.push(memo);
+    store.save(1, &workspace).unwrap();
+    let path = data
+        .path()
+        .join("partitions")
+        .join(&workspace.main_partition_id)
+        .join("main")
+        .join(filename);
+    fs::write(&path, "磁盘编辑").unwrap();
+    workspace.memos[0].text = "应用内编辑".into();
+    assert!(
+        store
+            .save(2, &workspace)
+            .unwrap_err()
+            .to_string()
+            .contains("冲突")
+    );
+    assert!(!data.path().join(".workspace-pending").exists());
+    assert_eq!(fs::read_to_string(path).unwrap(), "磁盘编辑");
+
+    drop(store);
+    let reopened = WorkspaceStore::new(data.path().into(), None)
+        .load()
+        .unwrap();
+    assert_eq!(reopened.revision, 1);
+    assert_eq!(reopened.workspace.memos[0].text, "磁盘编辑");
+}

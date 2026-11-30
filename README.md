@@ -32,9 +32,22 @@ Windows x64 和 ARM64 的安装包与便携包可在发布页下载。 [PlainDes
 
 ## 迁移和备份
 
-首次启动从 `%LOCALAPPDATA%\PlainDesk` 导入条目、分区、分支及设置，并将工作区写入 `%LOCALAPPDATA%\PlainDesk-Rust\workspace-v1.json`。原目录原样保留。旧版未提交的草稿单独复制到新目录的 `legacy-drafts/`，可按原文件名查找。
+默认数据目录是 `%LOCALAPPDATA%\PlainDesk-Rust`。`workspace-v2.json` 记录布局、显示名、条目属性、文件夹成员和排序。条目正文以独立 UTF-8 文件保存，路径使用稳定 ID。
 
-用 `--legacy-dir` 和 `--data-dir` 可以指定来源和目标目录。导入完成后，Rust 版保存到独立快照。之后用外部程序修改旧 `notes/` 中的 TXT，改动仍保存在原目录。备份 Rust 版时，先从托盘退出，再复制整个 Rust 数据目录。
+```text
+PlainDesk-Rust/
+├─ workspace-v2.json
+└─ partitions/
+   └─ <分区 ID>/
+      └─ main/ 或 <自定义分支 ID>/
+         ├─ <条目 ID>.txt
+         └─ <文件夹 ID>/
+            └─ <条目 ID>.txt
+```
+
+打开 1.2.0 的工作区时，会从 `workspace-v1.json` 自动迁移并保留原文件作为备份。全新安装仍可从 `%LOCALAPPDATA%\PlainDesk` 导入 WinForms 数据，旧版未提交的草稿按原名归档到 `legacy-drafts/`。用 `--legacy-dir` 和 `--data-dir` 可以指定来源和目标目录。
+
+备份时先从托盘退出，再复制整个数据目录。退出后可用外部编辑器修改已有的 UTF-8 正文，下次启动会读到修改。条目的名称、排序和归属由工作区索引管理，移动或归档条目应通过 PlainDesk 操作。
 
 ## 开发
 
@@ -51,7 +64,7 @@ cargo build --locked --release -p plaindesk
 | `crates/core` | 工作区、条目、分区和分支的状态与规则 |
 | `crates/ui` | Slint 组件、界面状态和视图数据 |
 | `crates/windows` | Explorer 挂载、显示器、托盘、快捷键与剪贴板 |
-| `crates/storage` | 旧数据导入、快照校验与原子写入 |
+| `crates/storage` | 旧数据迁移、三级目录、正文与索引的恢复写入 |
 | `crates/plugins` | 声明式文字扩展 |
 | `installer` | Inno Setup 安装脚本 |
 

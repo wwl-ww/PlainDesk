@@ -10,6 +10,13 @@ pub struct FolderRow<'a> {
     pub caption: Option<&'a str>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntryLocation<'a> {
+    pub partition_id: &'a str,
+    pub branch_id: Option<&'a str>,
+    pub folder_id: Option<&'a str>,
+}
+
 impl<'a> FolderRow<'a> {
     fn new(memo: &'a Memo, is_member: bool) -> Self {
         Self {
@@ -22,6 +29,55 @@ impl<'a> FolderRow<'a> {
 }
 
 impl Workspace {
+    /// Resolves the owning branch and folder in workspace order, including legacy entries.
+    pub fn entry_locations(&self) -> Vec<EntryLocation<'_>> {
+        let partitions: HashMap<_, _> = self
+            .partitions()
+            .filter(|partition| partition.kind == crate::PartitionKind::Notes)
+            .map(|partition| (partition.id.as_str(), partition))
+            .collect();
+        let mut scopes = HashMap::<_, Vec<_>>::new();
+        let mut locations: Vec<_> = self
+            .memos
+            .iter()
+            .map(|memo| {
+                let partition = self
+                    .recorded_owner(memo)
+                    .and_then(|id| partitions.get(id).copied())
+                    .or_else(|| partitions.get(self.main_partition_id.as_str()).copied());
+                let partition_id =
+                    partition.map_or(self.main_partition_id.as_str(), |pane| pane.id.as_str());
+                let branch_id = partition.and_then(|pane| self.branch_of(memo, pane));
+                scopes
+                    .entry((partition_id, branch_id))
+                    .or_default()
+                    .push(memo);
+                EntryLocation {
+                    partition_id,
+                    branch_id,
+                    folder_id: None,
+                }
+            })
+            .collect();
+        let folders: HashMap<_, _> = scopes
+            .values()
+            .flat_map(|entries| folder_members(entries))
+            .flat_map(|(folder, members)| {
+                members
+                    .into_iter()
+                    .map(move |memo| (memo.id.as_str(), folder))
+            })
+            .collect();
+        for (location, memo) in locations.iter_mut().zip(&self.memos) {
+            location.folder_id = if memo.kind == MemoKind::Folder {
+                Some(memo.id.as_str())
+            } else {
+                folders.get(memo.id.as_str()).copied()
+            };
+        }
+        locations
+    }
+
     /// Projects an unfiltered partition or reference list into display order.
     pub fn folder_rows<'a>(
         &'a self,
@@ -51,23 +107,11 @@ pub(crate) fn rows<'a>(
             .map(|memo| FolderRow::new(memo, false))
             .collect();
     }
-    let entry_index: HashMap<&str, &Memo> = entries
-        .iter()
-        .filter(|memo| memo.kind != MemoKind::Folder)
-        .map(|memo| (memo.id.as_str(), *memo))
-        .collect();
-    let mut assigned = HashSet::new();
-    let folders: HashMap<&str, Vec<&Memo>> = entries
-        .iter()
-        .filter(|memo| memo.kind == MemoKind::Folder)
-        .map(|folder| {
-            let members = folder
-                .folder_member_ids()
-                .filter_map(|id| entry_index.get(id.as_str()).copied())
-                .filter(|child| assigned.insert(child.id.as_str()))
-                .collect();
-            (folder.id.as_str(), members)
-        })
+    let folders = folder_members(&entries);
+    let assigned: HashSet<_> = folders
+        .values()
+        .flatten()
+        .map(|memo| memo.id.as_str())
         .collect();
     let opened: HashSet<&str> = opened.iter().map(String::as_str).collect();
     let mut result = Vec::with_capacity(entries.len());
@@ -99,4 +143,25 @@ pub(crate) fn rows<'a>(
         }
     }
     result
+}
+
+fn folder_members<'a>(entries: &[&'a Memo]) -> HashMap<&'a str, Vec<&'a Memo>> {
+    let entry_index: HashMap<_, _> = entries
+        .iter()
+        .filter(|memo| memo.kind != MemoKind::Folder)
+        .map(|memo| (memo.id.as_str(), *memo))
+        .collect();
+    let mut assigned = HashSet::new();
+    entries
+        .iter()
+        .filter(|memo| memo.kind == MemoKind::Folder)
+        .map(|folder| {
+            let members = folder
+                .folder_member_ids()
+                .filter_map(|id| entry_index.get(id.as_str()).copied())
+                .filter(|child| assigned.insert(child.id.as_str()))
+                .collect();
+            (folder.id.as_str(), members)
+        })
+        .collect()
 }
