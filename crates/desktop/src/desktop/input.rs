@@ -11,6 +11,10 @@ use crate::{settings, view};
 pub(super) fn connect(window: &DesktopWindow, id: &str) {
     window.set_grid_icons(view::grid_icons());
     window.on_pack_grid(view::pack_grid);
+    let surface = id.to_owned();
+    window.on_settings_resize_split(move |id, ratio, phase| {
+        with_session(|session| session.resize_split(&surface, &id, ratio, phase));
+    });
     window.on_entry_body(|id| {
         with_session(|session| {
             session

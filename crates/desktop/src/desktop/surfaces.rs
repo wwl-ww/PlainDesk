@@ -1,8 +1,8 @@
 use std::io;
 use std::rc::Rc;
 
-use plaindesk_core::{ScriptShell, Workspace};
-use plaindesk_ui::{DesktopWindow, PartitionView};
+use plaindesk_core::{Partition, ScriptShell, Workspace};
+use plaindesk_ui::{DesktopWindow, PartitionView, SplitHandleView};
 use plaindesk_windows::{DesktopHost, Monitor, NativeWindow, Rect};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{ComponentHandle, LogicalSize, SharedString, VecModel};
@@ -25,6 +25,7 @@ pub(super) struct Surface {
     pub(super) spec: SurfaceSpec,
     pub(super) query: SharedString,
     pub(super) partitions: Rc<VecModel<PartitionView>>,
+    pub(super) split_handles: Rc<VecModel<SplitHandleView>>,
     pub(super) script_under_review: Option<(String, ScriptShell)>,
     pub(super) feedback_generation: u64,
     shown: bool,
@@ -39,6 +40,8 @@ impl Surface {
         connect(&window, &spec.id);
         let partitions = Rc::new(VecModel::default());
         window.set_partitions(partitions.clone().into());
+        let split_handles = Rc::new(VecModel::default());
+        window.set_split_handles(split_handles.clone().into());
         Ok(Self {
             host: None,
             native: None,
@@ -46,10 +49,22 @@ impl Surface {
             spec,
             query: SharedString::default(),
             partitions,
+            split_handles,
             script_under_review: None,
             feedback_generation: 0,
             shown: false,
         })
+    }
+
+    pub(super) fn layout_root<'a>(&self, workspace: &'a Workspace) -> Option<&'a Partition> {
+        match &self.spec.source {
+            Source::Layout(key) => workspace.layouts.get(key),
+            Source::AllEntries => workspace.layouts.values().find(|root| {
+                root.leaves()
+                    .any(|pane| pane.id == workspace.main_partition_id)
+            }),
+            Source::Empty => None,
+        }
     }
 
     pub(super) fn update_host(&mut self) -> io::Result<bool> {

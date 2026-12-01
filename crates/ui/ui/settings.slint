@@ -1,7 +1,8 @@
 import { ScrollView, Slider } from "std-widgets.slint";
 import { ClassicLineField, ClassicSelect } from "form-chrome.slint";
-import { LayoutPaneView, PicturePlacement } from "models.slint";
+import { LayoutPaneView, PicturePlacement, ResizePhase, SplitHandleView } from "models.slint";
 import { PictureFrame } from "picture.slint";
+import { SplitHandles } from "split-handles.slint";
 import { ClassicButton, ClassicIcon, DeskButton, DeskTheme } from "theme.slint";
 
 global LayoutChoices {
@@ -145,11 +146,15 @@ component PreviewPane inherits Rectangle {
 
 component LayoutCanvas inherits Rectangle {
     in property <[LayoutPaneView]> panes;
+    in property <[SplitHandleView]> split-handles;
+    in property <length> desktop-width;
+    in property <length> desktop-height;
     in property <string> selected-id;
     in property <string> display-role;
     in property <int> display-width;
     in property <int> display-height;
     callback selected(int);
+    callback resize(string, float, ResizePhase);
 
     background: DeskTheme.accent-ink;
     border-color: DeskTheme.divider;
@@ -200,6 +205,12 @@ component LayoutCanvas inherits Rectangle {
                     chosen: root.selected-id == pane.id;
                     selected => { root.selected(index); }
                 }
+                SplitHandles {
+                    handles: root.split-handles;
+                    desktop-width: root.desktop-width;
+                    desktop-height: root.desktop-height;
+                    resize(id, ratio, phase) => { root.resize(id, ratio, phase); }
+                }
             }
         }
     }
@@ -246,6 +257,7 @@ struct SplitAction {
 
 export component LayoutSettings inherits Rectangle {
     in property <[LayoutPaneView]> panes;
+    in property <[SplitHandleView]> split-handles;
     in property <bool> layout-enabled;
     in property <int> entry-text-size;
     in property <bool> entry-wrap;
@@ -261,6 +273,7 @@ export component LayoutSettings inherits Rectangle {
     callback close();
     callback toggle(bool) -> bool;
     callback split(string, string, string) -> bool;
+    callback resize(string, float, ResizePhase);
     callback remove(string) -> bool;
     callback update(string, string, string, string, string, PicturePlacement) -> bool;
     callback select-image() -> string;
@@ -475,10 +488,15 @@ export component LayoutSettings inherits Rectangle {
                             : canvas.height + 16px + inspector.height;
 
                         canvas := LayoutCanvas {
+                            x: 0px;
+                            y: 0px;
                             width: work.wide ? parent.width - work.inspector-width - 16px : parent.width;
                             height: work.wide ? clamp(self.width * 0.63, 242px, 350px)
                                 : clamp(self.width * 0.58, 153px, 252px);
                             panes: root.panes;
+                            split-handles: root.split-handles;
+                            desktop-width: root.viewport-width;
+                            desktop-height: root.viewport-height;
                             selected-id: root.selected-id;
                             display-role: root.display-role;
                             display-width: root.display-width;
@@ -486,6 +504,7 @@ export component LayoutSettings inherits Rectangle {
                             selected(index) => {
                                 if (root.panes[index].id != root.selected-id && root.save-pane()) { root.select-pane(index); }
                             }
+                            resize(id, ratio, phase) => { root.resize(id, ratio, phase); }
                         }
 
                         inspector := Rectangle {

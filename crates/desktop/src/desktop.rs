@@ -206,14 +206,10 @@ impl Session {
         );
         surface.partitions.set_vec(partitions);
         let workspace = self.app.workspace();
-        let candidate = match &surface.spec.source {
-            Source::Layout(key) => workspace.layouts.get(key),
-            Source::AllEntries => workspace.layouts.values().find(|root| {
-                root.leaves()
-                    .any(|pane| pane.id == workspace.main_partition_id)
-            }),
-            Source::Empty => None,
-        };
+        let candidate = surface.layout_root(workspace);
+        surface
+            .split_handles
+            .set_vec(view::split_handles(candidate, None));
         surface
             .window
             .set_has_settings(surface.spec.primary || candidate.is_some());
@@ -241,7 +237,7 @@ impl Session {
             .set_reference_width(workspace.preferences.reference_width);
         surface
             .window
-            .set_layout_panes(Projection::layout_panes(candidate));
+            .set_layout_panes(Projection::layout_panes(candidate, None));
         if let Some(bounds) = surface.spec.bounds {
             surface.window.set_layout_preview_width(bounds.width);
             surface.window.set_layout_preview_height(bounds.height);
@@ -352,12 +348,77 @@ impl Session {
         Self::render_reference_entries(workspace, surface);
     }
 
+    fn render_split_geometry(&self, id: &str, resize: Option<(&str, f32)>) {
+        let Some(surface) = self.surfaces.get(id) else {
+            return;
+        };
+        let Some(root) = surface.layout_root(self.app.workspace()) else {
+            return;
+        };
+        if resize.is_none() && matches!(surface.spec.source, Source::Layout(_)) {
+            let panes = view::resize_partitions(root, &surface.partitions);
+            surface
+                .window
+                .set_partition_dividers(view::model(view::dividers(&panes)));
+        }
+        for (index, handle) in view::split_handles(Some(root), resize)
+            .into_iter()
+            .enumerate()
+        {
+            if surface
+                .split_handles
+                .row_data(index)
+                .is_some_and(|old| old != handle)
+            {
+                surface.split_handles.set_row_data(index, handle);
+            }
+        }
+        surface
+            .window
+            .set_layout_panes(Projection::layout_panes(Some(root), resize));
+    }
+
+    fn resize_split(
+        &mut self,
+        surface: &str,
+        split_id: &str,
+        ratio: f32,
+        phase: plaindesk_ui::ResizePhase,
+    ) {
+        use plaindesk_ui::ResizePhase;
+
+        if !ratio.is_finite()
+            || !self.surfaces.get(surface).is_some_and(|surface| {
+                surface
+                    .split_handles
+                    .iter()
+                    .any(|handle| handle.id == split_id)
+            })
+        {
+            return;
+        }
+        match phase {
+            ResizePhase::Preview => self.render_split_geometry(surface, Some((split_id, ratio))),
+            ResizePhase::Cancel => self.render_split_geometry(surface, None),
+            ResizePhase::Commit => {
+                self.dispatch(
+                    surface,
+                    Command::EditLayout(LayoutEdit::SetRatio {
+                        split_id: split_id.to_owned(),
+                        ratio: f64::from(ratio.clamp(0.05, 0.95)),
+                    }),
+                );
+            }
+        }
+    }
+
     fn dispatch(&mut self, surface: &str, command: Command) -> bool {
         if self.exiting {
             self.say("正在保存并退出。", false);
             return false;
         }
         let layout = matches!(&command, Command::EditLayout(_));
+        let resize = matches!(&command, Command::EditLayout(LayoutEdit::SetRatio { .. }));
         let previous_main = layout.then(|| self.app.workspace().main_partition_id.clone());
         let rehost = match &command {
             Command::EditLayout(LayoutEdit::SetEnabled(_) | LayoutEdit::EnsureDisplay { .. }) => {
@@ -396,7 +457,7 @@ impl Session {
                 if let Err(error) = self.reconcile() {
                     self.say(format!("更新桌面失败：{error}"), true);
                 }
-            } else {
+            } else if !resize {
                 if layout {
                     self.projection
                         .retain_partition_images(self.app.workspace());
@@ -406,6 +467,9 @@ impl Session {
                 }
             }
             self.request_save();
+        }
+        if resize {
+            self.render_split_geometry(surface, None);
         }
         match change.effect {
             Some(Effect::CopyText(text)) => {

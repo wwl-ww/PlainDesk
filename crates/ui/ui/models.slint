@@ -73,6 +73,18 @@ export struct PartitionDivider {
     vertical: bool,
 }
 
+export struct SplitHandleView {
+    id: string,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    ratio: float,
+    vertical: bool,
+}
+
+export enum ResizePhase { Preview, Commit, Cancel }
+
 export struct ExtensionView {
     id: string,
     title: string,

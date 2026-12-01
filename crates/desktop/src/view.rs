@@ -9,7 +9,7 @@ use plaindesk_core::{
 };
 use plaindesk_ui::{
     BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView,
-    PicturePlacement,
+    PicturePlacement, SplitHandleView,
 };
 use slint::{Color, Image, ModelRc, SharedString, VecModel};
 
@@ -29,7 +29,7 @@ pub enum Source {
     Layout(String),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Area {
     left: f32,
     top: f32,
@@ -46,7 +46,7 @@ impl Area {
     };
 
     fn split(self, side_by_side: bool, ratio: f64) -> (Self, Self) {
-        let ratio = ratio.clamp(0.05, 0.95) as f32;
+        let ratio = Self::split_ratio(ratio);
         if side_by_side {
             let cut = self.width * ratio;
             (
@@ -71,6 +71,10 @@ impl Area {
                 },
             )
         }
+    }
+
+    fn split_ratio(ratio: f64) -> f32 {
+        ratio.clamp(0.05, 0.95) as f32
     }
 }
 
@@ -119,7 +123,7 @@ impl Projection {
             }),
             Source::Layout(key) => {
                 if let Some(root) = workspace.layouts.get(key) {
-                    layout_areas(root, Area::FULL, &mut |partition, area| {
+                    layout_areas(root, Area::FULL, None, &mut |partition, area| {
                         rows.push(self.partition_view(workspace, partition, query, area));
                     });
                 }
@@ -212,10 +216,13 @@ impl Projection {
         image
     }
 
-    pub fn layout_panes(root: Option<&Partition>) -> ModelRc<LayoutPaneView> {
+    pub fn layout_panes(
+        root: Option<&Partition>,
+        resize: Option<(&str, f32)>,
+    ) -> ModelRc<LayoutPaneView> {
         let mut rows = Vec::new();
         if let Some(root) = root {
-            layout_areas(root, Area::FULL, &mut |pane, area| {
+            layout_areas(root, Area::FULL, resize, &mut |pane, area| {
                 rows.push(LayoutPaneView {
                     id: pane.id.as_str().into(),
                     title: pane.caption().into(),
@@ -233,6 +240,64 @@ impl Projection {
         }
         model(rows)
     }
+}
+
+pub fn split_handles(
+    root: Option<&Partition>,
+    resize: Option<(&str, f32)>,
+) -> Vec<SplitHandleView> {
+    let mut handles = Vec::new();
+    if let Some(root) = root {
+        walk_layout(root, Area::FULL, resize, &mut |pane, area, ratio| {
+            if let Some((vertical, ratio)) = ratio {
+                handles.push(SplitHandleView {
+                    id: pane.id.as_str().into(),
+                    left: area.left,
+                    top: area.top,
+                    width: area.width,
+                    height: area.height,
+                    ratio,
+                    vertical,
+                });
+            }
+        });
+    }
+    handles
+}
+
+pub fn resize_partitions(
+    root: &Partition,
+    partitions: &VecModel<PartitionView>,
+) -> Vec<PartitionView> {
+    use slint::Model;
+
+    let mut rows = Vec::new();
+    let mut index = 0;
+    layout_areas(root, Area::FULL, None, &mut |pane, area| {
+        let row_index = index;
+        index += 1;
+        let Some(mut row) = partitions
+            .row_data(row_index)
+            .filter(|row| row.id == pane.id.as_str())
+        else {
+            return;
+        };
+        let old = Area {
+            left: row.left,
+            top: row.top,
+            width: row.width,
+            height: row.height,
+        };
+        if old != area {
+            row.left = area.left;
+            row.top = area.top;
+            row.width = area.width;
+            row.height = area.height;
+            partitions.set_row_data(row_index, row.clone());
+        }
+        rows.push(row);
+    });
+    rows
 }
 
 fn picture_placement(options: ImagePresentation) -> PicturePlacement {
@@ -301,14 +366,40 @@ fn intersection(first: (f32, f32), second: (f32, f32)) -> Option<(f32, f32)> {
     (length > EDGE_TOLERANCE).then_some((start, length))
 }
 
-fn layout_areas(partition: &Partition, area: Area, place: &mut impl FnMut(&Partition, Area)) {
+fn layout_areas(
+    partition: &Partition,
+    area: Area,
+    resize: Option<(&str, f32)>,
+    place: &mut impl FnMut(&Partition, Area),
+) {
+    walk_layout(partition, area, resize, &mut |pane, area, split| {
+        if split.is_none() {
+            place(pane, area);
+        }
+    });
+}
+
+fn walk_layout(
+    partition: &Partition,
+    area: Area,
+    resize: Option<(&str, f32)>,
+    visit: &mut impl FnMut(&Partition, Area, Option<(bool, f32)>),
+) {
     let Some(split) = &partition.split else {
-        place(partition, area);
+        visit(partition, area, None);
         return;
     };
-    let (first, second) = area.split(split.side_by_side, split.ratio);
-    layout_areas(&split.first, first, place);
-    layout_areas(&split.second, second, place);
+    let ratio = resize
+        .filter(|(id, _)| *id == partition.id)
+        .map_or(split.ratio, |(_, ratio)| f64::from(ratio));
+    visit(
+        partition,
+        area,
+        Some((split.side_by_side, Area::split_ratio(ratio))),
+    );
+    let (first, second) = area.split(split.side_by_side, ratio);
+    walk_layout(&split.first, first, resize, visit);
+    walk_layout(&split.second, second, resize, visit);
 }
 
 fn geometry(area: Area) -> PartitionView {

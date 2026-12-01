@@ -1,11 +1,11 @@
 import { ListView, TextEdit } from "std-widgets.slint";
 import { BranchEditor, EntryEditor, EntryReader } from "editor.slint";
-import { BranchView, EntryDraft, EntryView, ExtensionView, GridCell, GridIconView, GridRow, LayoutPaneView, PartitionDivider, PartitionView, PicturePlacement } from "models.slint";
+import { BranchView, EntryDraft, EntryView, ExtensionView, GridCell, GridIconView, GridRow, LayoutPaneView, PartitionDivider, PartitionView, PicturePlacement, ResizePhase, SplitHandleView } from "models.slint";
 import { PartitionPane, PromptCaption } from "partition.slint";
 import { LayoutSettings } from "settings.slint";
 import { ClassicButton, ClassicIcon, DeskTheme } from "theme.slint";
 
-export { BranchView, EntryDraft, EntryView, ExtensionView, GridCell, GridIconView, GridRow, LayoutPaneView, PartitionDivider, PartitionView }
+export { BranchView, EntryDraft, EntryView, ExtensionView, GridCell, GridIconView, GridRow, LayoutPaneView, PartitionDivider, PartitionView, ResizePhase, SplitHandleView }
 
 component References inherits Rectangle {
     in property <[ExtensionView]> extensions;
@@ -115,6 +115,7 @@ export component DesktopWindow inherits Window {
     in property <bool> layout-enabled;
     in property <[LayoutPaneView]> layout-panes;
     in property <[PartitionDivider]> partition-dividers;
+    in property <[SplitHandleView]> split-handles;
     in property <int> first-searchable-pane: -1;
     in property <int> layout-preview-width;
     in property <int> layout-preview-height;
@@ -146,6 +147,7 @@ export component DesktopWindow inherits Window {
     callback script-confirmed(string, string);
     callback layout-enabled-changed(bool) -> bool;
     callback layout-split(string, string, string) -> bool;
+    callback settings-resize-split(string, float, ResizePhase);
     callback layout-removed(string) -> bool;
     callback layout-updated(string, string, string, string, string, PicturePlacement) -> bool;
     callback select-partition-image() -> string;
@@ -681,6 +683,7 @@ export component DesktopWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             panes: root.layout-panes;
+            split-handles: root.split-handles;
             display-role: root.layout-preview-label;
             display-width: root.layout-preview-width;
             display-height: root.layout-preview-height;
@@ -696,6 +699,7 @@ export component DesktopWindow inherits Window {
             close => { root.close-editor(); }
             toggle(enabled) => { root.layout-enabled-changed(enabled) }
             split(id, direction, kind) => { root.layout-split(id, direction, kind) }
+            resize(id, ratio, phase) => { root.settings-resize-split(id, ratio, phase); }
             remove(id) => { root.layout-removed(id) }
             update(id, name, kind, source, path, picture) => { root.layout-updated(id, name, kind, source, path, picture) }
             select-image => { root.select-partition-image() }

@@ -1,0 +1,100 @@
+import { ResizePhase, SplitHandleView } from "models.slint";
+import { DeskTheme } from "theme.slint";
+
+component SplitHandle inherits Rectangle {
+    in property <SplitHandleView> split;
+    in property <length> desktop-extent;
+    callback resize(float, ResizePhase);
+
+    private property <bool> dragging;
+    private property <bool> moved;
+    private property <float> start-ratio;
+    private property <length> extent: root.split.vertical ? root.width : root.height;
+    private property <length> mark: root.extent * root.split.ratio;
+    // Keep pointer coordinates fixed while the visible boundary follows the drag.
+    private property <length> hit-center: root.dragging ? root.extent * root.start-ratio : root.mark;
+    private property <float> minimum-share: clamp((root.split.vertical ? 150px : 116px) / max(1px, root.desktop-extent), 0.05, 0.45);
+    private property <bool> highlighted: root.dragging || pointer.has-hover || keys.has-focus;
+
+    function bounded(ratio: float) -> float {
+        return clamp(ratio, min(root.minimum-share, root.start-ratio),
+            max(1.0 - root.minimum-share, root.start-ratio));
+    }
+
+    Rectangle {
+        width: root.split.vertical ? 3px : min(parent.width, 32px);
+        height: root.split.vertical ? min(parent.height, 32px) : 3px;
+        x: root.split.vertical ? root.mark - self.width / 2 : (parent.width - self.width) / 2;
+        y: root.split.vertical ? (parent.height - self.height) / 2 : root.mark - self.height / 2;
+        border-radius: 1.5px;
+        background: root.highlighted ? DeskTheme.accent : DeskTheme.subtle;
+    }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            let back = root.split.vertical ? Key.LeftArrow : Key.UpArrow;
+            let forward = root.split.vertical ? Key.RightArrow : Key.DownArrow;
+            if (!root.dragging && (event.text == back || event.text == forward)) {
+                root.start-ratio = root.split.ratio;
+                root.resize(root.bounded(root.split.ratio + (event.text == back ? -0.02 : 0.02)), ResizePhase.Commit);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    pointer := TouchArea {
+        x: root.split.vertical ? root.hit-center - self.width / 2 : 0px;
+        y: root.split.vertical ? 0px : root.hit-center - self.height / 2;
+        width: root.split.vertical ? 16px : parent.width;
+        height: root.split.vertical ? parent.height : 16px;
+        mouse-cursor: root.split.vertical ? MouseCursor.ew-resize : MouseCursor.ns-resize;
+        accessible-role: slider;
+        accessible-label: root.split.vertical ? "调整左右分区宽度" : "调整上下分区高度";
+        accessible-value: round(root.split.ratio * 100) + "%";
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.cancel && root.dragging) {
+                root.dragging = false;
+                root.resize(root.start-ratio, ResizePhase.Cancel);
+            } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                root.start-ratio = root.split.ratio;
+                root.dragging = true;
+                root.moved = false;
+                keys.focus();
+            } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up && root.dragging) {
+                root.dragging = false;
+                if (root.moved && root.split.ratio != root.start-ratio) {
+                    root.resize(root.split.ratio, ResizePhase.Commit);
+                }
+            }
+        }
+        moved => {
+            if (root.dragging && self.pressed && root.extent > 0px) {
+                let delta = root.split.vertical ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y;
+                if (root.moved || abs(delta) > 1px) {
+                    root.moved = true;
+                    let ratio = root.bounded(root.start-ratio + delta / root.extent);
+                    if (ratio != root.split.ratio) { root.resize(ratio, ResizePhase.Preview); }
+                }
+            }
+        }
+    }
+}
+
+export component SplitHandles inherits Rectangle {
+    in property <[SplitHandleView]> handles;
+    in property <length> desktop-width;
+    in property <length> desktop-height;
+    callback resize(string, float, ResizePhase);
+
+    for split in root.handles: SplitHandle {
+        split: split;
+        x: parent.width * split.left;
+        y: parent.height * split.top;
+        width: parent.width * split.width;
+        height: parent.height * split.height;
+        desktop-extent: split.vertical ? root.desktop-width * split.width : root.desktop-height * split.height;
+        resize(ratio, phase) => { root.resize(split.id, ratio, phase); }
+    }
+}

@@ -1,7 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
-use plaindesk_ui::{EntryDraft, PicturePlacement};
-use slint::platform::{PointerEventButton, WindowEvent};
+use plaindesk_ui::{EntryDraft, PicturePlacement, ResizePhase};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::winit_030::{SlintEvent, winit};
 use slint::{ComponentHandle, Model};
 use winit::platform::windows::EventLoopBuilderExtWindows;
@@ -228,6 +228,85 @@ fn slint_branch_edit_persists_through_clean_exit() {
                     .id,
                 second.id
             );
+            let split = window.get_split_handles().row_data(0).unwrap();
+            assert!(split.vertical);
+            let entries = window.get_partitions().row_data(0).unwrap().entries;
+            let size = window
+                .window()
+                .size()
+                .to_logical(window.window().scale_factor());
+            let begin_drag = |start, end| {
+                window.window().dispatch_event(WindowEvent::PointerPressed {
+                    position: start,
+                    button: PointerEventButton::Left,
+                });
+                window
+                    .window()
+                    .dispatch_event(WindowEvent::PointerMoved { position: end });
+            };
+            let release = |position| {
+                window
+                    .window()
+                    .dispatch_event(WindowEvent::PointerReleased {
+                        position,
+                        button: PointerEventButton::Left,
+                    });
+            };
+            let settings_end = if desktop_mode {
+                window.invoke_open_settings();
+                window.invoke_settings_resize_split(split.id.clone(), 0.42, ResizePhase::Preview);
+                None
+            } else {
+                let desktop_start =
+                    slint::LogicalPosition::new(size.width * 0.5, size.height * 0.5);
+                let desktop_end = slint::LogicalPosition::new(size.width * 0.42, desktop_start.y);
+                begin_drag(desktop_start, desktop_end);
+                release(desktop_end);
+                assert_eq!(window.get_layout_panes().row_data(0).unwrap().width, 0.5);
+
+                window.invoke_open_settings();
+                let dialog_width = (size.width - 32.0).min(1110.0);
+                let work_width = dialog_width - 48.0;
+                let canvas_width = work_width - (work_width * 0.38).clamp(308.0, 380.0) - 16.0;
+                let start = slint::LogicalPosition::new(
+                    (size.width - dialog_width) / 2.0 + 24.0 + canvas_width / 2.0,
+                    size.height * 0.54,
+                );
+                let end = slint::LogicalPosition::new(start.x - 38.0, start.y);
+                begin_drag(start, end);
+                Some(end)
+            };
+            let share = window.get_layout_panes().row_data(0).unwrap().width;
+            assert!(
+                (0.38..0.46).contains(&share),
+                "settings preview width was {share}"
+            );
+            assert_eq!(window.get_partitions().row_data(0).unwrap().width, 0.5);
+            assert_eq!(
+                with_session(|session| session
+                    .app
+                    .workspace()
+                    .layouts
+                    .values()
+                    .find(|layout| layout.id == split.id.as_str())
+                    .unwrap()
+                    .split
+                    .as_ref()
+                    .unwrap()
+                    .ratio),
+                Some(0.5),
+            );
+            if let Some(end) = settings_end {
+                release(end);
+            } else {
+                window.invoke_settings_resize_split(split.id.clone(), share, ResizePhase::Commit);
+            }
+            let pane = window.get_partitions().row_data(0).unwrap();
+            assert!((pane.width - share).abs() < 0.002);
+            assert!(pane.entries == entries, "resizing keeps the entry model");
+            window.window().dispatch_event(WindowEvent::KeyPressed {
+                text: Key::Escape.into(),
+            });
             window.invoke_branch_selected(partition.as_str().into(), SharedString::default());
             assert_eq!(
                 window
@@ -270,7 +349,9 @@ fn slint_branch_edit_persists_through_clean_exit() {
                 assert_eq!(converted.entries.row_data(0).unwrap().id, entry.id);
             }
             with_session(Session::exit);
-            (partition, branch.id, entry.id, image.id, second.id)
+            (
+                partition, branch.id, entry.id, image.id, second.id, split.id, share,
+            )
         }));
         if result.is_err() {
             let _ = slint::quit_event_loop();
@@ -286,7 +367,7 @@ fn slint_branch_edit_persists_through_clean_exit() {
     });
     slint::run_event_loop_until_quit().unwrap();
     assert!(!*timeout.borrow(), "window never completed its exit save");
-    let (partition, branch, memo, image, short_memo) = result
+    let (partition, branch, memo, image, short_memo, split_id, share) = result
         .borrow_mut()
         .take()
         .unwrap()
@@ -296,6 +377,16 @@ fn slint_branch_edit_persists_through_clean_exit() {
     let reopened = WorkspaceStore::new(data.path().into(), None)
         .load()
         .unwrap();
+    let resized = reopened
+        .workspace
+        .layouts
+        .values()
+        .find(|layout| layout.id == split_id.as_str())
+        .unwrap()
+        .split
+        .as_ref()
+        .unwrap();
+    assert!((resized.ratio - f64::from(share)).abs() < 0.002);
     let pane = reopened.workspace.partition(&partition).unwrap();
     assert_eq!(pane.kind, plaindesk_core::PartitionKind::Grid);
     assert_eq!(pane.active_branch_id.as_deref(), Some(branch.as_str()));
