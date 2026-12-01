@@ -25,6 +25,9 @@ fn slint_branch_edit_persists_through_clean_exit() {
     let data = tempfile::tempdir().unwrap();
     let data_path = data.path().to_owned();
     let store = WorkspaceStore::new(data.path().into(), None);
+    store
+        .save(0, &plaindesk_core::Workspace::default())
+        .unwrap();
     let loaded = store.load().unwrap();
     let partition = loaded.workspace.main_partition_id.clone();
     let save =

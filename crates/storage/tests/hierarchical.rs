@@ -243,7 +243,8 @@ fn conflicting_external_edit_cannot_overwrite_the_disk_body() {
     let store = WorkspaceStore::new(data.path().into(), None);
     let mut workspace = store.load().unwrap().workspace;
     let memo = Memo::new("最初正文".into());
-    let filename = format!("{}.txt", memo.id);
+    let memo_id = memo.id.clone();
+    let filename = format!("{memo_id}.txt");
     workspace.memos.push(memo);
     store.save(1, &workspace).unwrap();
     let path = data
@@ -253,7 +254,7 @@ fn conflicting_external_edit_cannot_overwrite_the_disk_body() {
         .join("main")
         .join(filename);
     fs::write(&path, "磁盘编辑").unwrap();
-    workspace.memos[0].text = "应用内编辑".into();
+    workspace.memos.last_mut().unwrap().text = "应用内编辑".into();
     assert!(
         store
             .save(2, &workspace)
@@ -269,5 +270,5 @@ fn conflicting_external_edit_cannot_overwrite_the_disk_body() {
         .load()
         .unwrap();
     assert_eq!(reopened.revision, 1);
-    assert_eq!(reopened.workspace.memos[0].text, "磁盘编辑");
+    assert_eq!(reopened.workspace.memo(&memo_id).unwrap().text, "磁盘编辑");
 }

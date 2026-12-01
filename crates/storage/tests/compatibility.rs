@@ -16,6 +16,46 @@ const NOTE: &str = "10000000-0000-0000-0000-000000000005";
 const SCRIPT: &str = "10000000-0000-0000-0000-000000000006";
 
 #[test]
+fn new_workspace_saves_the_starter_layout_once() {
+    let data = tempfile::tempdir().unwrap();
+    let store = WorkspaceStore::new(data.path().into(), None);
+    let initial = store.load().unwrap();
+    assert!(initial.workspace.partitions_enabled);
+    assert_eq!(
+        initial.workspace.layouts[""].split.as_ref().unwrap().ratio,
+        0.5
+    );
+    let panes: Vec<_> = initial.workspace.partitions().collect();
+    assert_eq!(panes.len(), 2);
+    assert_eq!(panes[0].kind, PartitionKind::Notes);
+    assert_eq!(panes[0].id, initial.workspace.main_partition_id);
+    let notes = initial.workspace.entries_for(panes[0], "");
+    assert!(
+        notes
+            .iter()
+            .any(|memo| memo.kind == MemoKind::Link && memo.text == "https://www.baidu.com/")
+    );
+    assert!(notes.iter().any(|memo| memo.kind == MemoKind::Script
+        && memo.shell == ScriptShell::PowerShell
+        && memo.script_needs_review
+        && memo.text.contains("Write-Output 'Hello, world!'")));
+    assert_eq!(panes[1].kind, PartitionKind::Grid);
+    assert_eq!(panes[1].grid_rows.len(), 2);
+    assert_eq!(initial.workspace.entries_for(panes[1], "").len(), 2);
+    drop(store);
+
+    let store = WorkspaceStore::new(data.path().into(), None);
+    let mut loaded = store.load().unwrap();
+    assert_eq!(loaded.workspace, initial.workspace);
+    loaded.workspace.memos.clear();
+    store.save(loaded.revision + 1, &loaded.workspace).unwrap();
+    drop(store);
+
+    let store = WorkspaceStore::new(data.path().into(), None);
+    assert_eq!(store.load().unwrap().workspace, loaded.workspace);
+}
+
+#[test]
 fn prior_snapshots_get_default_appearance_and_image_options() {
     let data = tempfile::tempdir().unwrap();
     let snapshot = data.path().join("workspace-v1.json");
@@ -221,7 +261,7 @@ fn a_second_store_cannot_write_while_the_first_session_is_open() {
     let second = WorkspaceStore::new(root.path().into(), None);
     assert!(second.load().is_err());
     drop(first);
-    assert_eq!(second.load().unwrap().workspace.memos[0].text, "写入成功");
+    assert_eq!(second.load().unwrap().workspace, loaded.workspace);
 }
 
 #[test]

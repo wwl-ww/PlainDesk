@@ -459,6 +459,78 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    /// Layout and sample entries for the first launch of a new workspace.
+    pub fn starter() -> Self {
+        let mut workspace = Self::default();
+        let notes = workspace.layouts.remove("").unwrap();
+        let notes_id = notes.id.clone();
+        let mut grid = Partition::new(PartitionKind::Grid);
+        grid.name = Some("快捷栅格".into());
+        let row_id = Uuid::new_v4().to_string();
+        grid.grid_rows = vec![
+            GridLayoutRow {
+                id: row_id.clone(),
+                branch_id: None,
+            },
+            GridLayoutRow {
+                id: Uuid::new_v4().to_string(),
+                branch_id: None,
+            },
+        ];
+        let grid_id = grid.id.clone();
+        let mut layout = Partition::new(PartitionKind::Notes);
+        layout.split = Some(PartitionSplit {
+            side_by_side: true,
+            ratio: 0.5,
+            first: Box::new(notes),
+            second: Box::new(grid),
+        });
+        workspace.layouts.insert(String::new(), layout);
+        workspace.partitions_enabled = true;
+        workspace.memos = vec![
+            Memo {
+                title: Some("欢迎使用 PlainDesk".into()),
+                kind: MemoKind::Tip,
+                partition_id: Some(notes_id.clone()),
+                ..Memo::new("这里可以随手记文字和待办。点上方的新增按钮开始，或从右上角的设置调整桌面布局。\n\n按 Win+V 可以在桌面层和前台之间切换。".into())
+            },
+            Memo {
+                title: Some("随手记".into()),
+                partition_id: Some(notes_id.clone()),
+                ..Memo::new("点击备忘即可复制正文。打开条目菜单可以编辑或删除这条示例。".into())
+            },
+            Memo {
+                title: Some("百度".into()),
+                kind: MemoKind::Link,
+                partition_id: Some(notes_id.clone()),
+                ..Memo::new("https://www.baidu.com/".into())
+            },
+            Memo {
+                title: Some("Hello World".into()),
+                kind: MemoKind::Script,
+                script_needs_review: true,
+                partition_id: Some(notes_id),
+                ..Memo::new("Write-Output 'Hello, world!'\nRead-Host 'Press Enter to close' | Out-Null".into())
+            },
+            Memo {
+                title: Some("栅格用法".into()),
+                kind: MemoKind::Tip,
+                partition_id: Some(grid_id.clone()),
+                grid_row: Some(row_id.clone()),
+                ..Memo::new("点「新增一行」准备一个空行。鼠标移到已有的行，点行尾的加号可添加长栅格、短栅格或空白图标。".into())
+            },
+            Memo {
+                title: Some("试试待办".into()),
+                kind: MemoKind::Todo,
+                partition_id: Some(grid_id),
+                grid_row: Some(row_id),
+                grid_icon: Some(GridIcon::Task),
+                ..Memo::new("点击图标切换完成状态。".into())
+            },
+        ];
+        workspace
+    }
+
     pub fn partitions(&self) -> impl Iterator<Item = &Partition> {
         self.layouts.values().flat_map(Partition::leaves)
     }

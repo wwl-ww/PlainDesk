@@ -77,7 +77,7 @@ impl WorkspaceStore {
         }
     }
 
-    /// Opens the directory workspace, upgrading the Rust snapshot or importing WinForms data if needed.
+    /// Opens a workspace, importing legacy data or saving the starter layout on first launch.
     pub fn load(&self) -> Result<LoadedWorkspace, StorageError> {
         let mut guard = self.session()?;
         let session = guard.as_mut().expect("session was initialized");
@@ -104,8 +104,10 @@ impl WorkspaceStore {
             )?);
             return Ok(loaded);
         }
+        let workspace = Workspace::starter();
+        session.committed = Some(hierarchy::commit(&self.directory, 0, &workspace, None)?);
         Ok(LoadedWorkspace {
-            workspace: Workspace::default(),
+            workspace,
             revision: 0,
             imported: false,
             warnings: Vec::new(),
