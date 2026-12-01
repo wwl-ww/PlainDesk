@@ -1,4 +1,4 @@
-use crate::{MemoKind, Partition, PartitionKind, Workspace};
+use crate::{MemoKind, Partition, Workspace};
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -77,7 +77,7 @@ fn validate_tree<'a>(
                 return Err(format!("分区 {} 的分割比例无效。", partition.id));
             }
             pending.extend([split.first.as_ref(), split.second.as_ref()]);
-        } else if partition.kind == PartitionKind::Notes {
+        } else if partition.kind.owns_entries() {
             note_panes.insert(partition.id.as_str());
         }
         let mut branches = HashSet::new();

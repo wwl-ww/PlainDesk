@@ -1,11 +1,11 @@
 import { ListView, TextEdit } from "std-widgets.slint";
 import { BranchEditor, EntryEditor, EntryReader } from "editor.slint";
-import { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView, PicturePlacement } from "models.slint";
+import { BranchView, EntryDraft, EntryView, ExtensionView, GridCell, GridIconView, GridRow, LayoutPaneView, PartitionDivider, PartitionView, PicturePlacement } from "models.slint";
 import { PartitionPane, PromptCaption } from "partition.slint";
 import { LayoutSettings } from "settings.slint";
 import { ClassicButton, ClassicIcon, DeskTheme } from "theme.slint";
 
-export { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView }
+export { BranchView, EntryDraft, EntryView, ExtensionView, GridCell, GridIconView, GridRow, LayoutPaneView, PartitionDivider, PartitionView }
 
 component References inherits Rectangle {
     in property <[ExtensionView]> extensions;
@@ -135,7 +135,9 @@ export component DesktopWindow inherits Window {
     callback entry-body(string) -> string;
     callback copy-entry(string);
     callback create-branch(string, string) -> bool;
-    callback entry-saved(string, string, string, string, string, string) -> bool;
+    in property <[GridIconView]> grid-icons;
+    pure callback pack-grid([EntryView], int) -> [GridRow];
+    callback entry-saved(string, string, EntryDraft) -> bool;
     callback entry-deleted(string) -> bool;
     callback favorite-toggled(string) -> bool;
     callback entry-moved(string, string) -> bool;
@@ -175,12 +177,14 @@ export component DesktopWindow inherits Window {
         || entry-form.body != root.original-body
         || entry-form.kind != root.original-entry.kind
         || entry-form.script-shell != root.original-entry.script-shell
+        || (entry-form.edit-grid && entry-form.grid-tile !=
+            (root.original-entry.grid-icon == "" ? "long" : root.original-entry.grid-icon))
     );
 
     public function focus-search() {
         if (root.editor-mode == "" && root.first-searchable-pane >= 0) {
-            if (root.search-pane.kind != "notes" && root.search-pane.kind != "view") {
-                root.search-pane-index = root.active-pane.kind == "notes" || root.active-pane.kind == "view"
+            if (!root.displays-entries(root.search-pane)) {
+                root.search-pane-index = root.displays-entries(root.active-pane)
                     ? root.active-pane-index : root.first-searchable-pane;
             }
             search.focus();
@@ -221,10 +225,13 @@ export component DesktopWindow inherits Window {
         entry-form.body = entry.id == "" ? "" : root.entry-body(entry.id);
         entry-form.kind = entry.kind == "" ? "memo" : entry.kind;
         entry-form.script-shell = entry.script-shell == "cmd" ? "cmd" : "powershell";
+        entry-form.short-grid = entry.grid-icon != "";
+        entry-form.grid-icon = entry.grid-icon == "" ? root.grid-icons[0].key : entry.grid-icon;
         root.original-entry = {
             title: entry-form.draft-title,
             kind: entry-form.kind,
             script-shell: entry-form.script-shell,
+            grid-icon: entry.grid-icon,
         };
         root.original-body = entry-form.body;
         root.editor-mode = "entry";
@@ -257,6 +264,10 @@ export component DesktopWindow inherits Window {
         root.layout-enabled && kind != "image" ? (edge ? root.desktop-margin : root.pane-gutter) : 0px
     }
 
+    pure function displays-entries(pane: PartitionView) -> bool {
+        pane.kind == "notes" || pane.kind == "grid" || pane.kind == "view"
+    }
+
     pure function pane-left(pane: PartitionView) -> length {
         workspace.width * pane.left + root.edge-margin(pane.kind, pane.left <= 0.001)
     }
@@ -266,10 +277,14 @@ export component DesktopWindow inherits Window {
     }
 
     pure function pane-width(pane: PartitionView) -> length {
+        let right-edge = pane.left + pane.width >= 0.999;
+        let right-margin = pane.kind == "grid" && pane.top <= 0.001 && right-edge && root.has-settings
+            ? max(50px, root.desktop-margin) : root.edge-margin(pane.kind, right-edge);
         min(
-            pane.kind == "image" || pane.kind == "blank" ? workspace.width : clamp(root.list-width, 420, 1200) * 1px,
+            pane.kind == "image" || pane.kind == "blank" || pane.kind == "grid"
+                ? workspace.width : clamp(root.list-width, 420, 1200) * 1px,
             max(0px, workspace.width * pane.width - root.edge-margin(pane.kind, pane.left <= 0.001)
-                - root.edge-margin(pane.kind, pane.left + pane.width >= 0.999))
+                - right-margin)
         )
     }
 
@@ -359,6 +374,7 @@ export component DesktopWindow inherits Window {
                         status-error: root.status-error;
                         feedback-entry: root.feedback-entry;
                         feedback-kind: root.feedback-kind;
+                        pack-grid(entries, columns) => { return root.pack-grid(entries, columns); }
                         branch-selected(branch) => {
                             root.active-pane-index = index;
                             root.branch-selected(partition.id, branch);
@@ -469,7 +485,7 @@ export component DesktopWindow inherits Window {
         }
 
         search-frame := Rectangle {
-            visible: (root.search-pane.kind == "notes" || root.search-pane.kind == "view")
+            visible: root.displays-entries(root.search-pane)
                 && !root.pane-view && !root.modal-view;
             x: workspace.x + root.pane-left(root.search-pane) + root.pane-width(root.search-pane) - self.width;
             y: workspace.y + root.pane-top(root.search-pane) + root.search-header-height + 14px;
@@ -531,7 +547,7 @@ export component DesktopWindow inherits Window {
             visible: root.pane-view;
             x: workspace.x + root.pane-left(root.active-pane);
             y: workspace.y + root.pane-top(root.active-pane);
-            width: root.pane-width(root.active-pane);
+            width: min(root.pane-width(root.active-pane), clamp(root.list-width, 420, 1200) * 1px);
             private property <bool> reader-tip: root.editor-mode == "reader" && entry-reader.show-heading;
             private property <length> buttons-width: editor-header.reader-tip ? 88px : 172px;
             private property <string> mode-name: root.editor-mode == "entry"
@@ -607,6 +623,8 @@ export component DesktopWindow inherits Window {
             status-error: root.status-error;
             text-size: root.entry-font-size;
             wrap: root.entry-wrap;
+            edit-grid: root.editor-partition-id == root.active-pane.id && root.active-pane.kind == "grid";
+            grid-icons: root.grid-icons;
             cancel => { root.close-editor(); }
             duplicate => {
                 root.editor-entry-id = "";
@@ -614,8 +632,10 @@ export component DesktopWindow inherits Window {
                 root.original-body = "";
             }
             save => {
-                if (root.entry-saved(root.editor-partition-id, root.editor-entry-id,
-                    self.draft-title, self.body, self.kind, self.script-shell)) {
+                if (root.entry-saved(root.editor-partition-id, root.editor-entry-id, {
+                    title: self.draft-title, body: self.body, kind: self.kind,
+                    script-shell: self.script-shell, grid-tile: self.grid-tile,
+                })) {
                     root.close-editor();
                 }
             }

@@ -2,13 +2,15 @@ use plaindesk_core::{
     Command, ImageFit, ImagePresentation, LayoutEdit, MemoColor, MemoPosition, PartitionKind,
     ScriptShell, SplitDirection, Workspace,
 };
-use plaindesk_ui::DesktopWindow;
+use plaindesk_ui::{DesktopWindow, EntryDraft};
 use slint::{CloseRequestResponse, ComponentHandle};
 
 use super::{Session, with_session};
 use crate::{settings, view};
 
 pub(super) fn connect(window: &DesktopWindow, id: &str) {
+    window.set_grid_icons(view::grid_icons());
+    window.on_pack_grid(view::pack_grid);
     window.on_entry_body(|id| {
         with_session(|session| {
             session
@@ -65,18 +67,11 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
         });
     });
     let surface = id.to_owned();
-    window.on_entry_saved(move |partition, entry, title, body, kind, shell| {
+    window.on_entry_saved(move |partition, entry, draft| {
         with_session(|session| {
-            let Ok(command) = save_command(
-                session.app.workspace(),
-                &partition,
-                &entry,
-                &title,
-                &body,
-                &kind,
-                &shell,
-            )
-            .map_err(|message| session.say(message, true)) else {
+            let Ok(command) = save_command(session.app.workspace(), &partition, &entry, draft)
+                .map_err(|message| session.say(message, true))
+            else {
                 return false;
             };
             session.dispatch(&surface, command)
@@ -363,12 +358,9 @@ fn save_command(
     workspace: &Workspace,
     partition: &str,
     entry: &str,
-    title: &str,
-    body: &str,
-    kind: &str,
-    shell: &str,
+    draft: EntryDraft,
 ) -> Result<Command, &'static str> {
-    let kind = view::parse_kind(kind).ok_or("请选择条目类型。")?;
+    let kind = view::parse_kind(&draft.kind).ok_or("请选择条目类型。")?;
     let memo_id = string_id(entry);
     let placement = memo_id
         .as_deref()
@@ -392,13 +384,14 @@ fn save_command(
         partition_id: partition_id.to_owned(),
         branch_id,
         memo_id,
-        title: title.to_owned(),
-        text: body.to_owned(),
+        title: draft.title.to_string(),
+        text: draft.body.to_string(),
         kind,
-        shell: if shell == "cmd" {
+        shell: if draft.script_shell == "cmd" {
             ScriptShell::Cmd
         } else {
             ScriptShell::PowerShell
         },
+        grid_tile: view::parse_grid_tile(&draft.grid_tile)?,
     })
 }

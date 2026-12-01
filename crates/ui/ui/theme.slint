@@ -65,6 +65,12 @@ export component ClassicIcon inherits Path {
         : root.name == "palette" ? "M14 8A6 6 0 1 0 2 8A6 6 0 1 0 14 8Z M5 7H5.5 M8 5H8.5 M11 7H11.5 M8 11H10"
         : root.name == "swatch" ? "M13 8A5 5 0 1 0 3 8A5 5 0 1 0 13 8Z"
         : root.name == "image" ? "M2 3H14V13H2Z M2 11L6 7.5L8.5 10L10.5 8.5L14 12"
+        : root.name == "grid" ? "M2.5 2.5H6.5V6.5H2.5Z M9.5 2.5H13.5V6.5H9.5Z M2.5 9.5H6.5V13.5H2.5Z M9.5 9.5H13.5V13.5H9.5Z"
+        : root.name == "grid-long" ? "M1.5 4H14.5V12H1.5Z M5 8H11"
+        : root.name == "grid-short" ? "M4 4H12V12H4Z M7.5 8H8.5"
+        : root.name == "calendar" ? "M2 4H14V14H2Z M2 7H14 M5 2V5 M11 2V5 M5 10H6 M9 10H10"
+        : root.name == "clock" ? "M14 8A6 6 0 1 0 2 8A6 6 0 1 0 14 8Z M8 4.5V8L10.5 9.5"
+        : root.name == "music" ? "M6 11.5V4L13 2V9.5 M6 11.5A2 1.5 0 1 1 2 11.5A2 1.5 0 1 1 6 11.5Z M13 9.5A2 1.5 0 1 1 9 9.5A2 1.5 0 1 1 13 9.5Z"
         : root.name == "note" ? "M3 2H10L13 5V14H3Z M10 2V5H13 M6 8H10 M6 11H10"
         : "";
 }

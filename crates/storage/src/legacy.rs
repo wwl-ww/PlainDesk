@@ -269,6 +269,7 @@ impl LegacyMemo {
             partition_id: self.partition_id.as_deref().and_then(id),
             branch_id: self.branch_id.as_deref().and_then(id),
             group: self.group,
+            grid_icon: None,
         })
     }
 }

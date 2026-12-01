@@ -33,7 +33,7 @@ impl Workspace {
     pub fn entry_locations(&self) -> Vec<EntryLocation<'_>> {
         let partitions: HashMap<_, _> = self
             .partitions()
-            .filter(|partition| partition.kind == crate::PartitionKind::Notes)
+            .filter(|partition| partition.kind.owns_entries())
             .map(|partition| (partition.id.as_str(), partition))
             .collect();
         let mut scopes = HashMap::<_, Vec<_>>::new();

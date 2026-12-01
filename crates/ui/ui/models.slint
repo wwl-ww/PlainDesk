@@ -16,6 +16,32 @@ export struct EntryView {
     script-shell: string,
     folder-expanded: bool,
     folder-member: bool,
+    grid-label: string,
+    grid-icon: string,
+}
+
+export struct EntryDraft {
+    title: string,
+    body: string,
+    kind: string,
+    script-shell: string,
+    grid-tile: string,
+}
+
+export struct GridIconView {
+    key: string,
+    label: string,
+}
+
+export struct GridCell {
+    entry: EntryView,
+    index: int,
+    column: int,
+    span: int,
+}
+
+export struct GridRow {
+    cells: [GridCell],
 }
 
 export struct PicturePlacement {

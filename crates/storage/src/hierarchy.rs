@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use plaindesk_core::{EntryLocation, MemoKind, PartitionKind, Revision, Workspace};
+use plaindesk_core::{EntryLocation, MemoKind, Revision, Workspace};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::Builder;
@@ -95,7 +95,7 @@ impl Layout {
         let mut directories = BTreeSet::new();
         for partition in workspace
             .partitions()
-            .filter(|pane| pane.kind == PartitionKind::Notes)
+            .filter(|pane| pane.kind.owns_entries())
         {
             directories.insert(Scope::new(&partition.id, None, None));
             directories.insert(Scope::new(&partition.id, Some(MAIN), None));

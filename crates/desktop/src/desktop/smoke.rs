@@ -1,6 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
-use plaindesk_ui::PicturePlacement;
+use plaindesk_ui::{EntryDraft, PicturePlacement};
+use slint::platform::{PointerEventButton, WindowEvent};
 use slint::winit_030::{SlintEvent, winit};
 use slint::{ComponentHandle, Model};
 use winit::platform::windows::EventLoopBuilderExtWindows;
@@ -74,6 +75,20 @@ fn slint_branch_edit_persists_through_clean_exit() {
                 );
             }
             assert!(window.invoke_layout_enabled_changed(true));
+            let set_kind = |kind: &str| {
+                window.invoke_layout_updated(
+                    partition.as_str().into(),
+                    SharedString::default(),
+                    kind.into(),
+                    "own".into(),
+                    SharedString::default(),
+                    PicturePlacement {
+                        zoom: 100,
+                        ..Default::default()
+                    },
+                )
+            };
+            assert!(set_kind("grid"));
             assert!(window.invoke_layout_split(
                 partition.as_str().into(),
                 "right".into(),
@@ -111,15 +126,19 @@ fn slint_branch_edit_persists_through_clean_exit() {
             ));
             assert!(window.invoke_create_branch(partition.as_str().into(), "发布".into()));
             let pane = window.get_partitions().row_data(0).unwrap();
+            assert_eq!(pane.kind, "grid");
             let branch = pane.branches.row_data(pane.active_branch as usize).unwrap();
             assert_eq!(branch.name, "发布");
             assert!(window.invoke_entry_saved(
                 partition.as_str().into(),
                 SharedString::default(),
-                "发布准备".into(),
-                "第一行\nSecond line".into(),
-                "todo".into(),
-                "powershell".into(),
+                EntryDraft {
+                    title: "发布准备工作".into(),
+                    body: "第一行\nSecond line".into(),
+                    kind: "todo".into(),
+                    script_shell: "powershell".into(),
+                    grid_tile: "long".into(),
+                },
             ));
             let entry = window
                 .get_partitions()
@@ -128,6 +147,7 @@ fn slint_branch_edit_persists_through_clean_exit() {
                 .entries
                 .row_data(0)
                 .unwrap();
+            assert_eq!(entry.grid_label, "发布准备");
             window.invoke_entry_activated(partition.as_str().into(), entry.id.clone());
             assert!(
                 window
@@ -138,6 +158,75 @@ fn slint_branch_edit_persists_through_clean_exit() {
                     .row_data(0)
                     .unwrap()
                     .completed
+            );
+            assert!(window.invoke_entry_saved(
+                partition.as_str().into(),
+                SharedString::default(),
+                EntryDraft {
+                    title: "栅格内的另一条".into(),
+                    body: "横向排列".into(),
+                    kind: "todo".into(),
+                    script_shell: "powershell".into(),
+                    grid_tile: "clock".into(),
+                },
+            ));
+            let second = window
+                .get_partitions()
+                .row_data(0)
+                .unwrap()
+                .entries
+                .row_data(1)
+                .unwrap();
+            if !desktop_mode {
+                let size = window
+                    .window()
+                    .size()
+                    .to_logical(window.window().scale_factor());
+                let margin = (size.width / 24.0).floor().clamp(20.0, 44.0);
+                let grid_width = size.width * 0.5 - margin - 12.5;
+                let columns = ((grid_width - 6.0) / 58.0).floor();
+                assert!(columns >= 4.0);
+                let header_height = if grid_width - 134.0 < 290.0 {
+                    96.0
+                } else {
+                    48.0
+                };
+                let position = slint::LogicalPosition::new(
+                    margin + 3.5 * (grid_width - 6.0) / columns,
+                    margin + header_height + 30.0,
+                );
+                window.window().dispatch_event(WindowEvent::PointerPressed {
+                    position,
+                    button: PointerEventButton::Left,
+                });
+                window
+                    .window()
+                    .dispatch_event(WindowEvent::PointerReleased {
+                        position,
+                        button: PointerEventButton::Left,
+                    });
+                assert!(
+                    window
+                        .get_partitions()
+                        .row_data(0)
+                        .unwrap()
+                        .entries
+                        .row_data(1)
+                        .unwrap()
+                        .completed
+                );
+            }
+            assert!(window.invoke_entry_moved(second.id.clone(), "first".into()));
+            assert_eq!(
+                window
+                    .get_partitions()
+                    .row_data(0)
+                    .unwrap()
+                    .entries
+                    .row_data(0)
+                    .unwrap()
+                    .id,
+                second.id
             );
             window.invoke_branch_selected(partition.as_str().into(), SharedString::default());
             assert_eq!(
@@ -166,8 +255,22 @@ fn slint_branch_edit_persists_through_clean_exit() {
                     .row_count(),
                 1
             );
+            for kind in ["notes", "grid"] {
+                assert!(set_kind(kind));
+                let converted = window.get_partitions().row_data(0).unwrap();
+                assert_eq!(converted.kind, kind);
+                assert_eq!(
+                    converted
+                        .branches
+                        .row_data(converted.active_branch as usize)
+                        .unwrap()
+                        .id,
+                    branch.id
+                );
+                assert_eq!(converted.entries.row_data(0).unwrap().id, entry.id);
+            }
             with_session(Session::exit);
-            (partition, branch.id, entry.id, image.id)
+            (partition, branch.id, entry.id, image.id, second.id)
         }));
         if result.is_err() {
             let _ = slint::quit_event_loop();
@@ -183,7 +286,7 @@ fn slint_branch_edit_persists_through_clean_exit() {
     });
     slint::run_event_loop_until_quit().unwrap();
     assert!(!*timeout.borrow(), "window never completed its exit save");
-    let (partition, branch, memo, image) = result
+    let (partition, branch, memo, image, short_memo) = result
         .borrow_mut()
         .take()
         .unwrap()
@@ -194,11 +297,29 @@ fn slint_branch_edit_persists_through_clean_exit() {
         .load()
         .unwrap();
     let pane = reopened.workspace.partition(&partition).unwrap();
+    assert_eq!(pane.kind, plaindesk_core::PartitionKind::Grid);
     assert_eq!(pane.active_branch_id.as_deref(), Some(branch.as_str()));
     let picture_pane = reopened.workspace.partition(&image).unwrap();
     assert_eq!(picture_pane.name.as_deref(), Some("预览图"));
     assert_eq!(picture_pane.image_presentation.zoom_percent, 125);
     let entry = reopened.workspace.memo(&memo).unwrap();
+    assert_eq!(entry.title.as_deref(), Some("发布准备工作"));
+    assert_eq!(entry.grid_icon, None);
+    assert_eq!(
+        reopened.workspace.memo(&short_memo).unwrap().grid_icon,
+        Some(plaindesk_core::GridIcon::Clock)
+    );
     assert_eq!(entry.text, "第一行\nSecond line");
     assert!(entry.completed);
+    assert_eq!(
+        std::fs::read_to_string(
+            data.path()
+                .join("partitions")
+                .join(partition)
+                .join(branch.as_str())
+                .join(format!("{memo}.txt"))
+        )
+        .unwrap(),
+        entry.text
+    );
 }

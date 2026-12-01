@@ -201,7 +201,7 @@ impl Session {
         surface.window.set_first_searchable_pane(
             partitions
                 .iter()
-                .position(|pane| matches!(pane.kind.as_str(), "notes" | "view"))
+                .position(view::displays_entries)
                 .map_or(-1, |index| index as i32),
         );
         surface.partitions.set_vec(partitions);
@@ -335,7 +335,7 @@ impl Session {
         surface.query = query;
         let workspace = self.app.workspace();
         for (index, mut pane) in surface.partitions.iter().enumerate() {
-            if !matches!(pane.kind.as_str(), "notes" | "view") {
+            if !view::displays_entries(&pane) {
                 continue;
             }
             let entries = match surface.spec.source {
@@ -363,6 +363,12 @@ impl Session {
             Command::EditLayout(LayoutEdit::SetEnabled(_) | LayoutEdit::EnsureDisplay { .. }) => {
                 true
             }
+            Command::EditLayout(LayoutEdit::Remove { partition_id }) => self
+                .app
+                .workspace()
+                .layouts
+                .values()
+                .any(|root| root.id == *partition_id),
             Command::UpdatePreferences(next) => {
                 let current = &self.app.workspace().preferences;
                 next.display_id != current.display_id

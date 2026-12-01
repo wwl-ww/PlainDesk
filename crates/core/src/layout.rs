@@ -137,13 +137,13 @@ impl Workspace {
             return Err(DomainError::InvalidPartitionName);
         }
         let current = self.partition(id).ok_or(DomainError::UnknownPartition)?;
-        let next_main = if current.kind == PartitionKind::Notes
-            && kind != PartitionKind::Notes
+        let next_main = if current.kind.owns_entries()
+            && !kind.owns_entries()
             && self.main_partition_id == id
         {
             Some(
                 self.partitions()
-                    .find(|pane| pane.id != id && pane.kind == PartitionKind::Notes)
+                    .find(|pane| pane.id != id && pane.kind.owns_entries())
                     .ok_or(DomainError::LastNotesPartition)?
                     .id
                     .clone(),
@@ -190,7 +190,7 @@ impl Workspace {
         let next_main = if self.main_partition_id == id {
             Some(
                 self.partitions()
-                    .find(|pane| pane.id != id && pane.kind == PartitionKind::Notes)
+                    .find(|pane| pane.id != id && pane.kind.owns_entries())
                     .ok_or(DomainError::LastNotesPartition)?
                     .id
                     .clone(),

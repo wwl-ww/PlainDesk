@@ -13,7 +13,9 @@ use plaindesk_ui::{
 };
 use slint::{Color, Image, ModelRc, SharedString, VecModel};
 
+mod grid;
 mod image_layout;
+pub use grid::{grid_icons, pack_grid, parse_grid_tile};
 pub use image_layout::{ImageViewport, fit_image_partition};
 
 pub fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
@@ -133,7 +135,7 @@ impl Projection {
         query: &str,
         area: Area,
     ) -> PartitionView {
-        let (branches, active_branch) = if partition.kind == PartitionKind::Notes {
+        let (branches, active_branch) = if partition.kind.owns_entries() {
             let mut branches = vec![BranchView {
                 id: SharedString::default(),
                 name: "main".into(),
@@ -243,10 +245,7 @@ fn picture_placement(options: ImagePresentation) -> PicturePlacement {
 }
 
 pub fn dividers(panes: &[PartitionView]) -> Vec<PartitionDivider> {
-    let text_panes: Vec<_> = panes
-        .iter()
-        .filter(|pane| matches!(pane.kind.as_str(), "notes" | "view"))
-        .collect();
+    let text_panes: Vec<_> = panes.iter().filter(|pane| displays_entries(pane)).collect();
     let mut dividers = Vec::new();
     for (index, first) in text_panes.iter().enumerate() {
         let first_x = (first.left, first.left + first.width);
@@ -277,6 +276,10 @@ pub fn dividers(panes: &[PartitionView]) -> Vec<PartitionDivider> {
         }
     }
     dividers
+}
+
+pub fn displays_entries(pane: &PartitionView) -> bool {
+    matches!(pane.kind.as_str(), "notes" | "grid" | "view")
 }
 
 // Split coordinates are expressed as fractions, so adjacent edges can differ by roundoff.
@@ -412,6 +415,12 @@ fn entry(row: &FolderRow<'_>, favorite: bool, query: &str) -> EntryView {
         script_shell: script_shell_name(memo.shell).into(),
         folder_expanded: row.expanded,
         folder_member: row.is_member,
+        grid_label: grid::label(row.caption.unwrap_or_else(|| memo.preview())).into(),
+        grid_icon: memo
+            .grid_icon
+            .map(grid::icon_key)
+            .unwrap_or_default()
+            .into(),
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::{
-    Branch, LayoutEdit, Memo, MemoColor, MemoKind, Partition, PartitionKind, Preferences,
+    Branch, GridIcon, LayoutEdit, Memo, MemoColor, MemoKind, Partition, PartitionKind, Preferences,
     ScriptShell, Workspace, folders,
 };
 use uuid::Uuid;
@@ -24,6 +24,7 @@ pub enum Command {
         text: String,
         kind: MemoKind,
         shell: ScriptShell,
+        grid_tile: Option<GridTile>,
     },
     DeleteMemo {
         memo_id: String,
@@ -68,6 +69,12 @@ pub enum MemoPosition {
     Last,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridTile {
+    Long,
+    Short(GridIcon),
+}
+
 struct MemoEdit {
     partition_id: String,
     branch_id: Option<String>,
@@ -76,6 +83,7 @@ struct MemoEdit {
     text: String,
     kind: MemoKind,
     shell: ScriptShell,
+    grid_tile: Option<GridTile>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -135,7 +143,7 @@ impl std::fmt::Display for DomainError {
             Self::InvalidPartitionName => "分区名称请填写一行。",
             Self::InvalidSplit => "布局中没有该分割线或比例无效。",
             Self::InvalidImagePresentation => "图片的缩放或裁切位置超出了允许范围。",
-            Self::LastNotesPartition => "请至少保留一个普通分区。",
+            Self::LastNotesPartition => "请至少保留一个普通分区或栅格分区。",
             Self::RevisionExhausted => "工作区修订号已达上限。",
         })
     }
@@ -178,14 +186,14 @@ impl Application {
                 partition_id,
                 branch_id,
             } => {
-                let partition = self.notes_partition_mut(&partition_id)?;
+                let partition = self.entry_partition_mut(&partition_id)?;
                 validate_branch(partition, branch_id.as_deref())?;
                 let changed = partition.active_branch_id != branch_id;
                 partition.active_branch_id = branch_id;
                 (changed, None)
             }
             Command::CreateBranch { partition_id, name } => {
-                let partition = self.notes_partition_mut(&partition_id)?;
+                let partition = self.entry_partition_mut(&partition_id)?;
                 let name = name.trim();
                 if name.is_empty()
                     || name.encode_utf16().count() > 40
@@ -218,6 +226,7 @@ impl Application {
                 text,
                 kind,
                 shell,
+                grid_tile,
             } => (
                 self.save_memo(MemoEdit {
                     partition_id,
@@ -227,6 +236,7 @@ impl Application {
                     text,
                     kind,
                     shell,
+                    grid_tile,
                 })?,
                 None,
             ),
@@ -319,12 +329,12 @@ impl Application {
         })
     }
 
-    fn notes_partition_mut(&mut self, id: &str) -> Result<&mut Partition, DomainError> {
+    fn entry_partition_mut(&mut self, id: &str) -> Result<&mut Partition, DomainError> {
         let partition = self
             .workspace
             .partition_mut(id)
             .ok_or(DomainError::UnknownPartition)?;
-        if partition.kind != PartitionKind::Notes {
+        if !partition.kind.owns_entries() {
             return Err(DomainError::ReadOnlyPartition);
         }
         Ok(partition)
@@ -347,6 +357,7 @@ impl Application {
             text,
             kind,
             shell,
+            grid_tile,
         } = edit;
         let title = title.trim();
         if title.contains(['\r', '\n']) {
@@ -364,7 +375,7 @@ impl Application {
             .map(|id| self.find_memo(id))
             .transpose()?;
         let original = index.map(|index| &self.workspace.memos[index]);
-        if partition.kind == PartitionKind::Notes {
+        if partition.kind.owns_entries() {
             validate_branch(partition, branch_id.as_deref())?;
             if (self.workspace.partitions_enabled || branch_id.is_some())
                 && let Some(memo) = original
@@ -398,6 +409,12 @@ impl Application {
             ScriptShell::PowerShell
         };
         updated.title = (!title.is_empty()).then(|| title.to_owned());
+        if let Some(tile) = grid_tile {
+            updated.grid_icon = match tile {
+                GridTile::Long => None,
+                GridTile::Short(icon) => Some(icon),
+            };
+        }
         updated.completed &= kind == MemoKind::Todo;
         if original.is_none_or(|memo| !same_editor_text(&text, &memo.text)) {
             updated.text = text;

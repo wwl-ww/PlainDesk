@@ -51,6 +51,23 @@ pub enum MemoColor {
     Red,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GridIcon {
+    Note,
+    Star,
+    Folder,
+    Link,
+    Window,
+    Task,
+    Bulb,
+    Terminal,
+    Image,
+    Calendar,
+    Clock,
+    Music,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Memo {
     pub id: String,
@@ -65,6 +82,8 @@ pub struct Memo {
     pub group: Option<String>,
     pub partition_id: Option<String>,
     pub branch_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid_icon: Option<GridIcon>,
 }
 
 impl Memo {
@@ -82,6 +101,7 @@ impl Memo {
             group: None,
             partition_id: None,
             branch_id: None,
+            grid_icon: None,
         }
     }
 
@@ -139,6 +159,13 @@ pub enum PartitionKind {
     View,
     Blank,
     Image,
+    Grid,
+}
+
+impl PartitionKind {
+    pub fn owns_entries(self) -> bool {
+        matches!(self, Self::Notes | Self::Grid)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,6 +297,7 @@ impl Partition {
                     .unwrap_or("收藏"),
                 PartitionKind::Blank => "空白分区",
                 PartitionKind::Image => "图片分区",
+                PartitionKind::Grid => "栅格分区",
             })
     }
 
@@ -412,7 +440,7 @@ impl Workspace {
         if let Some(owner) = self
             .recorded_owner(memo)
             .and_then(|recorded| self.partition(recorded))
-            && owner.kind == PartitionKind::Notes
+            && owner.kind.owns_entries()
         {
             return &owner.id;
         }
@@ -443,7 +471,7 @@ impl Workspace {
     ) -> impl Iterator<Item = &'a Memo> {
         let owned: HashSet<&str> = self
             .partitions()
-            .filter(|pane| pane.kind == PartitionKind::Notes)
+            .filter(|pane| pane.kind.owns_entries())
             .map(|pane| pane.id.as_str())
             .collect();
         self.memos.iter().filter(move |memo| {
@@ -461,7 +489,7 @@ impl Workspace {
         let active = partition.active_branch().map(|branch| branch.id.as_str());
         let basics = self.memos.iter().filter(|memo| memo.matches(&query));
         match partition.kind {
-            PartitionKind::Notes => self
+            PartitionKind::Notes | PartitionKind::Grid => self
                 .entries_in_branch(partition, active)
                 .filter(|memo| memo.matches(&query))
                 .collect(),

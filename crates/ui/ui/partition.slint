@@ -1,5 +1,5 @@
 import { ListView, ScrollView } from "std-widgets.slint";
-import { BranchView, EntryView, PartitionView } from "models.slint";
+import { BranchView, EntryView, GridCell, GridRow, PartitionView } from "models.slint";
 import { PictureFrame } from "picture.slint";
 import { ClassicButton, ClassicIcon, DeskTheme } from "theme.slint";
 
@@ -254,6 +254,7 @@ export component PromptCaption inherits Rectangle {
 
 export component EntryRow inherits Rectangle {
     in property <EntryView> entry;
+    in property <bool> grid-tile;
     in property <length> text-size: 15.33px;
     in property <bool> ordering;
     in property <bool> collection;
@@ -271,12 +272,20 @@ export component EntryRow inherits Rectangle {
     callback move(string);
 
     height: max(46px, ceil(root.text-size * 1.17 / 1px) * 1px + 23px);
-    background: DeskTheme.background;
+    background: root.grid-tile ? (root.entry.folder-member ? DeskTheme.accent-ink : DeskTheme.surface) : DeskTheme.background;
+    border-radius: root.grid-tile ? 7px : 0px;
+    border-width: root.grid-tile ? 1px : 0px;
+    border-color: root.grid-tile && keyboard.has-focus ? DeskTheme.accent : DeskTheme.divider;
 
     private property <bool> compact: root.width < 200px;
-    private property <bool> compact-type: root.compact && !root.ordering
-        && (root.entry.kind == "todo" || root.entry.kind == "folder");
-    private property <length> tools-width: root.ordering ? 158px : root.compact ? 44px : 82px;
+    private property <bool> short-tile: root.grid-tile && root.entry.grid-icon != "";
+    private property <bool> show-grid-menu: root.grid-tile && !root.short-tile
+        && root.width >= root.text-size * 4 + 74px;
+    private property <bool> inline-type: (root.grid-tile
+        && (root.short-tile || root.width >= root.text-size * 4 + 42px)) || (root.compact && !root.ordering && !root.grid-tile
+        && (root.entry.kind == "todo" || root.entry.kind == "folder"));
+    private property <length> tools-width: root.ordering ? 158px
+        : root.grid-tile ? (root.show-grid-menu ? 32px : 0px) : root.compact ? 44px : 82px;
     private property <length> preview-width: max(0px, root.width - root.tools-width);
     private property <color> text-ink: root.entry.color.alpha == 0 ? DeskTheme.text : root.entry.color;
     private property <bool> choosing-color;
@@ -294,12 +303,13 @@ export component EntryRow inherits Rectangle {
     }
 
     preview := Rectangle {
-        x: root.entry.folder-member ? 18px : 0px;
+        x: root.entry.folder-member && !root.grid-tile ? 18px : 0px;
         width: max(0px, root.preview-width - self.x);
         height: max(0px, parent.height - 1px);
         accessible-role: button;
         accessible-label: root.entry.label + "：" + root.entry.preview
-            + (root.entry.kind == "todo" ? (root.entry.completed ? "，已完成" : "，未完成") : "");
+            + (root.entry.kind == "todo" ? (root.entry.completed ? "，已完成" : "，未完成") : "")
+            + (root.grid-tile && root.entry.folder-member ? "，文件夹内" : "");
         accessible-id: "entry-" + root.entry.id;
         accessible-action-default => { root.activate(); }
 
@@ -319,19 +329,24 @@ export component EntryRow inherits Rectangle {
             height: max(0px, parent.height - 12px);
             background: keyboard.has-focus ? DeskTheme.accent : root.text-ink;
         }
-        if root.compact-type: ClassicIcon {
-            name: root.type-icon;
-            x: 10px;
-            y: (parent.height - 14px) / 2;
-            width: 14px;
-            height: 14px;
-            tint: root.entry.completed ? DeskTheme.success : DeskTheme.subtle;
+        if root.inline-type: ClassicIcon {
+            name: root.short-tile ? root.entry.grid-icon : root.type-icon;
+            x: root.short-tile ? (parent.width - self.width) / 2 : 10px;
+            y: (parent.height - self.height) / 2;
+            width: root.short-tile ? 21px : 14px;
+            height: self.width;
+            tint: root.short-tile ? (root.feedback == "error" ? DeskTheme.warning
+                : root.feedback == "pending" ? DeskTheme.accent
+                : root.entry.completed || root.feedback != "" ? DeskTheme.success : root.text-ink)
+                : root.entry.completed ? DeskTheme.success : DeskTheme.subtle;
             accessible-role: none;
         }
-        Text {
-            x: root.compact-type ? 30px : 12px;
-            width: max(0px, parent.width - self.x - (root.compact && root.feedback != "" ? 29px : 12px));
-            text: root.entry.preview;
+        if root.short-tile: Tooltip { text: @markdown("\{root.entry.preview}"); }
+        if !root.short-tile: Text {
+            x: root.inline-type ? 30px : root.grid-tile ? 7px : 12px;
+            width: max(0px, parent.width - self.x - ((root.grid-tile || root.compact) && root.feedback != "" ? 29px
+                : root.grid-tile && !root.inline-type ? 7px : 12px));
+            text: root.grid-tile ? root.entry.grid-label : root.entry.preview;
             font-family: DeskTheme.mono-font;
             font-size: root.text-size;
             font-weight: root.entry.emphasized ? 700 : 400;
@@ -364,14 +379,14 @@ export component EntryRow inherits Rectangle {
     }
 
     type-meta := ClassicIcon {
-        visible: (!root.compact || root.ordering) && root.feedback != "copied";
+        visible: !root.grid-tile && (!root.compact || root.ordering) && root.feedback != "copied";
         x: root.preview-width + 11px;
         y: (root.height - 16px) / 2 - (root.feedback == "" ? 0px : 9px);
         name: root.type-icon;
         tint: root.entry.completed ? DeskTheme.success : DeskTheme.subtle;
         accessible-role: none;
     }
-    if !root.compact && !root.ordering && (root.entry.kind == "todo" || root.entry.kind == "folder"): TouchArea {
+    if !root.grid-tile && !root.compact && !root.ordering && (root.entry.kind == "todo" || root.entry.kind == "folder"): TouchArea {
         x: root.preview-width;
         y: (parent.height - 24px) / 2;
         width: 32px;
@@ -380,8 +395,9 @@ export component EntryRow inherits Rectangle {
         clicked => { root.activate(); }
     }
     if root.feedback != "": Text {
-        x: root.compact && !root.ordering ? max(0px, root.preview-width - 29px) : root.preview-width;
-        y: (parent.height - 18px) / 2 + (root.feedback == "copied" || root.compact ? 0px : 9px);
+        opacity: root.short-tile ? 0 : 1;
+        x: root.grid-tile || (root.compact && !root.ordering) ? max(0px, root.preview-width - 29px) : root.preview-width;
+        y: (parent.height - 18px) / 2 + (root.grid-tile || root.feedback == "copied" || root.compact ? 0px : 9px);
         width: 27px;
         height: 18px;
         text: root.feedback == "pending" ? "…" : root.feedback == "error" ? "×" : "✓";
@@ -395,24 +411,25 @@ export component EntryRow inherits Rectangle {
     }
 
     if root.ordering: HorizontalLayout {
-        x: max(0px, parent.width - 122px);
-        y: (parent.height - 38px) / 2;
+        x: max(0px, parent.width - self.width - 4px);
+        y: (parent.height - self.height) / 2;
         width: 118px;
         height: 38px;
         spacing: 2px;
-        ClassicButton { width: 38px; icon: "top"; label: "移到最前"; enabled: root.can-move-up; clicked => { root.move("first"); } }
-        ClassicButton { width: 38px; icon: "up"; label: "上移备忘"; enabled: root.can-move-up; clicked => { root.move("up"); } }
-        ClassicButton { width: 38px; icon: "down"; label: "下移备忘"; enabled: root.can-move-down; clicked => { root.move("down"); } }
+        ClassicButton { width: 38px; height: 38px; icon: "top"; label: "移到最前"; enabled: root.can-move-up; clicked => { root.move("first"); } }
+        ClassicButton { width: 38px; height: 38px; icon: "up"; label: "上移条目"; enabled: root.can-move-up; clicked => { root.move("up"); } }
+        ClassicButton { width: 38px; height: 38px; icon: "down"; label: "下移条目"; enabled: root.can-move-down; clicked => { root.move("down"); } }
     }
 
     more := ClassicButton {
-        visible: !root.ordering;
-        x: max(0px, parent.width - 44px);
-        y: (parent.height - 38px) / 2;
-        width: 38px;
-        height: 38px;
+        visible: !root.ordering && (!root.grid-tile || root.show-grid-menu);
+        x: max(0px, parent.width - (root.grid-tile ? 32px : 44px));
+        y: (parent.height - self.height) / 2;
+        width: root.grid-tile ? 30px : 38px;
+        height: self.width;
         icon: "more";
-        tint: DeskTheme.accent;
+        icon-size: root.grid-tile ? 14px : 16px;
+        tint: root.grid-tile && !actions.is-open ? DeskTheme.subtle : DeskTheme.accent;
         label: actions.is-open ? "收起条目操作" : "更多条目操作";
         emphasized: actions.is-open;
         accessible-expandable: true;
@@ -420,8 +437,8 @@ export component EntryRow inherits Rectangle {
         clicked => { if (actions.is-open) { actions.close(); } else { root.open-actions(); } }
     }
     actions := PopupWindow {
-        x: root.width + 8px;
-        y: (root.height - 38px) / 2;
+        x: root.grid-tile ? max(0px, root.width - 38px) : root.width + 8px;
+        y: root.grid-tile ? root.height + 3px : (root.height - 38px) / 2;
         width: 38px;
         height: root.choosing-color ? 278px : (root.entry.kind == "tip" || root.entry.kind == "folder" ? 5 : 6)
             * 40px + (root.collection ? 0px : 40px) - 2px;
@@ -431,7 +448,11 @@ export component EntryRow inherits Rectangle {
             FocusScope {
                 focus-on-tab-navigation: false;
                 capture-key-pressed(event) => {
-                    if (event.text == Key.Escape) { actions.close(); more.focus(); return accept; }
+                    if (event.text == Key.Escape) {
+                        actions.close();
+                        if (root.grid-tile && !root.show-grid-menu) { keyboard.focus(); } else { more.focus(); }
+                        return accept;
+                    }
                     return reject;
                 }
                 if !root.choosing-color: VerticalLayout {
@@ -511,7 +532,7 @@ export component EntryRow inherits Rectangle {
         }
     }
 
-    Rectangle { y: parent.height - 1px; height: 1px; background: DeskTheme.divider; }
+    if !root.grid-tile: Rectangle { y: parent.height - 1px; height: 1px; background: DeskTheme.divider; }
 }
 
 export component PartitionPane inherits Rectangle {
@@ -538,8 +559,10 @@ export component PartitionPane inherits Rectangle {
     callback add-entry();
     callback search-toggle();
     callback clear-search();
+    pure callback pack-grid([EntryView], int) -> [GridRow];
 
     private property <bool> ordering;
+    private property <bool> grid-layout: root.partition.kind == "grid" && !root.ordering;
     private property <bool> collection: root.partition.kind == "view";
     private property <bool> has-sort: !root.collection && root.partition.entries.length > 1;
     private property <bool> header-status: root.width >= 650px;
@@ -549,8 +572,17 @@ export component PartitionPane inherits Rectangle {
     private property <bool> stack-header: root.partition.title != "" && root.caption-width
         < (root.partition.branches.length == 0 ? 216px : 290px);
     private property <length> body-top: root.header-height + 14px + (root.searching && !root.ordering ? 44px : 0px);
-    private property <length> body-limit: max(38px, root.height - root.body-top - root.bottom-inset);
-    private property <length> row-height: max(46px, ceil(root.text-size * 1.17 / 1px) * 1px + 23px);
+    private property <length> body-limit: max(root.grid-layout ? 0px : 38px, root.height - root.body-top - root.bottom-inset);
+    private property <length> grid-gap: root.grid-layout ? 6px : 0px;
+    private property <length> minimum-tile-width: max(52px, (root.text-size * 4 + 66px) / 3);
+    private property <int> columns: root.grid-layout
+        ? max(1, floor((root.width - 12px + root.grid-gap) / (root.minimum-tile-width + root.grid-gap))) : 1;
+    private property <[GridRow]> packed-grid: root.grid-layout ? root.pack-grid(root.partition.entries, root.columns) : [];
+    private property <int> rows: root.grid-layout ? root.packed-grid.length : root.partition.entries.length;
+    private property <length> tile-height: root.grid-layout
+        ? max(48px, ceil(root.text-size * 1.17 / 1px) * 1px + 16px)
+        : max(46px, ceil(root.text-size * 1.17 / 1px) * 1px + 23px);
+    private property <length> row-height: root.tile-height + root.grid-gap;
 
     background: DeskTheme.background;
 
@@ -638,37 +670,49 @@ export component PartitionPane inherits Rectangle {
             wrap: word-wrap;
             overflow: elide;
         }
-        if root.partition.entries.length > 0: ListView {
+        if root.rows > 0 && root.body-limit > 0px: tiles := ListView {
             y: root.body-top;
-            height: min(root.body-limit, root.partition.entries.length * root.row-height);
-            for entry[index] in root.partition.entries: EntryRow {
-                entry: entry;
-                text-size: root.text-size;
-                ordering: root.ordering;
-                collection: root.collection;
-                feedback: entry.id == root.feedback-entry ? root.feedback-kind : "";
-                can-move-up: index > 0;
-                can-move-down: index + 1 < root.partition.entries.length;
-                activate => {
-                    if (root.ordering && entry.kind == "folder") { root.edit-entry(entry); }
-                    else if (root.ordering && entry.kind != "tip") { root.copy-entry(entry.id); }
-                    else { root.activate-entry(entry.id); }
+            height: min(root.body-limit, root.rows * root.row-height);
+            for row in root.rows: Rectangle {
+                width: tiles.visible-width;
+                height: root.row-height;
+                for column in root.grid-layout ? root.packed-grid[row].cells.length : 1: EntryRow {
+                    property <GridCell> cell: root.grid-layout ? root.packed-grid[row].cells[column]
+                        : { entry: root.partition.entries[row], index: row, column: 0, span: 1 };
+                    property <length> slot-width: max(0px, (parent.width - (root.columns - 1) * root.grid-gap) / root.columns);
+                    x: self.cell.column * (self.slot-width + root.grid-gap);
+                    y: 0px;
+                    width: self.cell.span * self.slot-width + (self.cell.span - 1) * root.grid-gap;
+                    height: root.tile-height;
+                    entry: self.cell.entry;
+                    grid-tile: root.grid-layout;
+                    text-size: root.text-size;
+                    ordering: root.ordering;
+                    collection: root.collection;
+                    feedback: self.entry.id == root.feedback-entry ? root.feedback-kind : "";
+                    can-move-up: self.cell.index > 0;
+                    can-move-down: self.cell.index + 1 < root.partition.entries.length;
+                    activate => {
+                        if (root.ordering && self.entry.kind == "folder") { root.edit-entry(self.entry); }
+                        else if (root.ordering && self.entry.kind != "tip") { root.copy-entry(self.entry.id); }
+                        else { root.activate-entry(self.entry.id); }
+                    }
+                    edit => { root.edit-entry(self.entry); }
+                    open => { root.view-entry(self.entry); }
+                    copy => { root.copy-entry(self.entry.id); }
+                    favorite => { root.favorite-entry(self.entry.id); }
+                    remove => { root.remove-entry(self.entry); }
+                    change-color(color) => { root.color-entry(self.entry.id, color); }
+                    toggle-emphasis => { root.emphasis-entry(self.entry.id); }
+                    move(direction) => { root.move-entry(self.entry.id, direction); }
                 }
-                edit => { root.edit-entry(entry); }
-                open => { root.view-entry(entry); }
-                copy => { root.copy-entry(entry.id); }
-                favorite => { root.favorite-entry(entry.id); }
-                remove => { root.remove-entry(entry); }
-                change-color(color) => { root.color-entry(entry.id, color); }
-                toggle-emphasis => { root.emphasis-entry(entry.id); }
-                move(direction) => { root.move-entry(entry.id, direction); }
             }
         }
 
         Text {
             x: root.header-status ? root.action-left - 147px : 0px;
             y: root.header-status ? 12px : root.body-top + min(root.body-limit,
-                root.partition.entries.length == 0 ? 73px : root.partition.entries.length * root.row-height) + 6px;
+                root.rows == 0 ? 73px : root.rows * root.row-height) + 6px;
             width: root.header-status ? 135px : root.width;
             height: 24px;
             color: root.status-error ? DeskTheme.danger : DeskTheme.accent;
