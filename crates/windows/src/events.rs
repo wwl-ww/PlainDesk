@@ -8,7 +8,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
 };
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
@@ -27,13 +27,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::w;
 
-use crate::hotkey::{DESKTOP_KEY, WinVHook};
+use crate::hotkey::{DESKTOP_HOTKEY_MESSAGE, WinVHook};
 use crate::{APP_ICON_RESOURCE_ID, NativeWindow, hwnd};
 
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const NIN_KEYSELECT: u32 = WM_USER + 1;
 const HOTKEY_ID: i32 = 1;
-const DESKTOP_HOTKEY_ID: i32 = 2;
 pub const DESKTOP_HOTKEY_LABEL: &str = "Win+V";
 const TRAY_ID: u32 = 1;
 const OPEN: usize = 1;
@@ -168,20 +167,12 @@ fn run(
                 MOD_ALT | MOD_CONTROL | MOD_NOREPEAT,
                 u32::from(b'K'),
             ) != 0;
-        let registered_desktop = register_interaction
-            && RegisterHotKey(
-                hwnd(window),
-                DESKTOP_HOTKEY_ID,
-                MOD_WIN | MOD_NOREPEAT,
-                u32::from(DESKTOP_KEY),
-            ) != 0;
-        // Explorer usually reserves Win+V for its clipboard panel.
-        let desktop_hook = if register_interaction && !registered_desktop {
-            WinVHook::install(hwnd(window), DESKTOP_HOTKEY_ID).ok()
+        let desktop_hook = if register_interaction {
+            WinVHook::install(window).ok()
         } else {
             None
         };
-        let desktop = registered_desktop || desktop_hook.is_some();
+        let desktop = desktop_hook.is_some();
         let tray = register_interaction && register_tray(hwnd(window));
         if ready
             .send(Ok((
@@ -263,7 +254,7 @@ unsafe extern "system" fn window_proc(
                     state.emit(SystemEvent::QuickMemo);
                     return 0;
                 }
-                WM_HOTKEY if wparam == DESKTOP_HOTKEY_ID as usize => {
+                DESKTOP_HOTKEY_MESSAGE => {
                     state.emit(SystemEvent::ToggleDesktopLayer);
                     return 0;
                 }
@@ -279,7 +270,6 @@ unsafe extern "system" fn window_proc(
                 WM_DESTROY => {
                     if state.register_interaction {
                         UnregisterHotKey(window, HOTKEY_ID);
-                        UnregisterHotKey(window, DESKTOP_HOTKEY_ID);
                         Shell_NotifyIconW(NIM_DELETE, &tray_data(window));
                     }
                     PostQuitMessage(0);
@@ -413,6 +403,14 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    #[ignore = "requires an interactive Windows desktop"]
+    fn win_v_hook_thread_starts_and_joins() {
+        let listener = start_events_inner(|_| {}, false).expect("start private listener");
+        let hook = WinVHook::install(listener.window).expect("install Win+V hook");
+        drop(hook);
+    }
+
+    #[test]
     fn message_loop_delivers_events_and_joins_on_drop() {
         let (sender, receiver) = mpsc::channel();
         let listener = start_events_inner(
@@ -427,10 +425,7 @@ mod tests {
         unsafe {
             assert_ne!(PostMessageW(window, WM_DISPLAYCHANGE, 0, 0), 0);
             assert_ne!(PostMessageW(window, WM_HOTKEY, HOTKEY_ID as usize, 0), 0);
-            assert_ne!(
-                PostMessageW(window, WM_HOTKEY, DESKTOP_HOTKEY_ID as usize, 0),
-                0
-            );
+            assert_ne!(PostMessageW(window, DESKTOP_HOTKEY_MESSAGE, 0, 0), 0);
         }
         assert_eq!(
             receiver.recv_timeout(Duration::from_secs(2)).unwrap(),

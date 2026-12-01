@@ -6,18 +6,22 @@ import { ClassicIcon, DeskButton, DeskTheme } from "theme.slint";
 component IconTile inherits Rectangle {
     in property <GridIconView> icon;
     in property <bool> selected;
+    private property <bool> keyboard-focused: keys.has-focus;
     callback choose();
+    callback reveal();
     forward-focus: keys;
 
     border-radius: 9px;
     border-width: root.selected || keys.has-focus ? 2px : 1px;
-    border-color: root.selected ? DeskTheme.accent : keys.has-focus ? DeskTheme.accent-hover : DeskTheme.divider;
-    background: root.selected || touch.has-hover ? DeskTheme.hover : DeskTheme.surface;
+    border-color: keys.has-focus ? DeskTheme.accent-hover : root.selected ? DeskTheme.accent : DeskTheme.divider;
+    background: touch.pressed ? DeskTheme.pressed
+        : root.selected || touch.has-hover ? DeskTheme.hover : DeskTheme.surface;
     accessible-role: button;
     accessible-label: root.icon.label;
     accessible-checkable: true;
     accessible-checked: root.selected;
     accessible-action-default => { root.choose(); }
+    changed keyboard-focused => { if (root.keyboard-focused) { root.reveal(); } }
 
     ClassicIcon {
         name: root.icon.key;
@@ -26,6 +30,7 @@ component IconTile inherits Rectangle {
         width: 23px;
         height: 23px;
         tint: root.selected ? DeskTheme.accent : DeskTheme.text;
+        accessible-role: none;
     }
     Text {
         x: 4px;
@@ -38,6 +43,7 @@ component IconTile inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
         overflow: elide;
+        accessible-role: none;
     }
     keys := FocusScope {
         key-pressed(event) => {
@@ -76,7 +82,15 @@ export component GridIconPicker inherits Window {
         root.selected-key = selected;
         root.group = "";
         search.text = "";
+        chooser-scroll.content-y = 0px;
         search.focus();
+    }
+
+    function reveal-tile(top: length, height: length) {
+        let offset = chooser-scroll.content-y;
+        let visible-height = chooser-scroll.visible-height;
+        chooser-scroll.content-y = min(0px, max(visible-height - chooser-scroll.content-height,
+            min(-top, max(offset, visible-height - top - height))));
     }
 
     FocusScope {
@@ -84,10 +98,12 @@ export component GridIconPicker inherits Window {
         capture-key-pressed(event) => {
             if (event.text == Key.Escape) { root.cancelled(); return accept; }
             if (search.has-focus && (event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift))) {
-                confirm.focus();
+                if (confirm.enabled) { confirm.focus(); }
+                else { cancel-button.focus(); }
                 return accept;
             }
-            if (confirm.has-focus && event.text == Key.Tab && !event.modifiers.shift) {
+            if ((confirm.has-focus || (!confirm.enabled && cancel-button.has-focus))
+                && event.text == Key.Tab && !event.modifiers.shift) {
                 search.focus();
                 return accept;
             }
@@ -95,7 +111,11 @@ export component GridIconPicker inherits Window {
         }
 
         VerticalLayout {
-            padding: 20px;
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            padding: root.width < 440px ? 12px : 20px;
             spacing: 12px;
             HorizontalLayout {
                 height: 38px;
@@ -142,17 +162,26 @@ export component GridIconPicker inherits Window {
                 content-height: list.height;
                 list := Rectangle {
                     width: parent.width;
-                    private property <int> columns: clamp(floor(self.width / 76px), 1, 7);
-                    private property <length> pitch: self.width / self.columns;
-                    height: root.matches.length == 0 ? 96px : ceil(1.0 * root.matches.length / self.columns) * 70px;
-                    if root.matches.length == 0: Text {
-                        y: 26px;
-                        width: parent.width;
-                        height: 24px;
-                        text: "没有匹配的图标";
-                        horizontal-alignment: center;
-                        color: DeskTheme.subtle;
-                        accessible-live-region: polite;
+                    private property <int> columns: clamp(floor((self.width + 8px) / 76px), 1, 7);
+                    private property <length> pitch: (self.width + 8px) / self.columns;
+                    height: root.matches.length == 0 ? 84px
+                        : ceil(1.0 * root.matches.length / self.columns) * 70px - 8px;
+                    if root.matches.length == 0: VerticalLayout {
+                        y: 14px;
+                        spacing: 4px;
+                        Text {
+                            text: "没有匹配的图标";
+                            horizontal-alignment: center;
+                            color: DeskTheme.text;
+                            font-size: 14px;
+                            accessible-live-region: polite;
+                        }
+                        Text {
+                            text: "试试其他关键词或分类";
+                            horizontal-alignment: center;
+                            color: DeskTheme.subtle;
+                            font-size: 12px;
+                        }
                     }
                     for option[index] in root.matches: IconTile {
                         width: max(0px, list.pitch - 8px);
@@ -162,6 +191,7 @@ export component GridIconPicker inherits Window {
                         icon: option;
                         selected: root.selected-key == option.key;
                         choose => { root.selected-key = option.key; }
+                        reveal => { root.reveal-tile(self.y, self.height); }
                     }
                 }
             }
@@ -173,6 +203,7 @@ export component GridIconPicker inherits Window {
                     name: root.selected-key;
                     tint: DeskTheme.accent;
                     cross-axis-self-alignment: center;
+                    accessible-role: none;
                 }
                 Text {
                     text: root.icon-label(root.selected-key);
@@ -182,7 +213,7 @@ export component GridIconPicker inherits Window {
                     overflow: elide;
                     accessible-live-region: polite;
                 }
-                DeskButton { text: "取消"; quiet: true; clicked => { root.cancelled(); } }
+                cancel-button := DeskButton { text: "取消"; quiet: true; clicked => { root.cancelled(); } }
                 confirm := DeskButton {
                     text: "使用图标";
                     primary: true;

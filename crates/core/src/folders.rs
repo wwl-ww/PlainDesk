@@ -36,7 +36,8 @@ impl Workspace {
             .filter(|partition| partition.kind.owns_entries())
             .map(|partition| (partition.id.as_str(), partition))
             .collect();
-        let mut scopes = HashMap::<_, Vec<_>>::new();
+        let main_partition = partitions.get(self.main_partition_id.as_str()).copied();
+        let mut folder_scopes = HashMap::<_, Vec<_>>::new();
         let mut locations: Vec<_> = self
             .memos
             .iter()
@@ -44,22 +45,32 @@ impl Workspace {
                 let partition = self
                     .recorded_owner(memo)
                     .and_then(|id| partitions.get(id).copied())
-                    .or_else(|| partitions.get(self.main_partition_id.as_str()).copied());
+                    .or(main_partition);
                 let partition_id =
                     partition.map_or(self.main_partition_id.as_str(), |pane| pane.id.as_str());
                 let branch_id = partition.and_then(|pane| self.branch_of(memo, pane));
-                scopes
-                    .entry((partition_id, branch_id))
-                    .or_default()
-                    .push(memo);
+                let folder_id = (memo.kind == MemoKind::Folder).then_some(memo.id.as_str());
+                if folder_id.is_some() {
+                    folder_scopes.entry((partition_id, branch_id)).or_default();
+                }
                 EntryLocation {
                     partition_id,
                     branch_id,
-                    folder_id: None,
+                    folder_id,
                 }
             })
             .collect();
-        let folders: HashMap<_, _> = scopes
+        if folder_scopes.is_empty() {
+            return locations;
+        }
+        for (memo, location) in self.memos.iter().zip(&locations) {
+            if let Some(entries) =
+                folder_scopes.get_mut(&(location.partition_id, location.branch_id))
+            {
+                entries.push(memo);
+            }
+        }
+        let folders: HashMap<_, _> = folder_scopes
             .values()
             .flat_map(|entries| folder_members(entries))
             .flat_map(|(folder, members)| {
@@ -69,11 +80,9 @@ impl Workspace {
             })
             .collect();
         for (location, memo) in locations.iter_mut().zip(&self.memos) {
-            location.folder_id = if memo.kind == MemoKind::Folder {
-                Some(memo.id.as_str())
-            } else {
-                folders.get(memo.id.as_str()).copied()
-            };
+            location.folder_id = location
+                .folder_id
+                .or_else(|| folders.get(memo.id.as_str()).copied());
         }
         locations
     }

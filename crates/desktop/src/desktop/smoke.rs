@@ -1,7 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use plaindesk_core::{ThemeColor, ThemePreset};
-use plaindesk_ui::{DeskTheme, EntryDraft, PicturePlacement, ResizePhase};
+use plaindesk_ui::{DeskTheme, EntryDraft, PaneHeaderLayout, PicturePlacement, ResizePhase};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::winit_030::{SlintEvent, winit};
 use slint::{ComponentHandle, Model};
@@ -208,12 +208,19 @@ fn slint_branch_edit_persists_through_clean_exit() {
                 let grid_width = size.width * 0.5 - margin - 12.5;
                 let columns = ((grid_width - 48.0) / 58.0).floor();
                 assert!(columns >= 4.0);
-                let row_action = if grid_width >= 400.0 { 112.0 } else { 42.0 };
-                let header_height = if grid_width - 92.0 - row_action < 290.0 {
-                    96.0
-                } else {
-                    48.0
-                };
+                let pane = window.get_partitions().row_data(0).unwrap();
+                let heading = window.global::<PaneHeaderLayout>();
+                let compact = heading.invoke_resolve(430.0, pane.clone(), false, false);
+                assert_eq!(compact.height, 48.0);
+                assert!(!compact.row_label);
+                assert!(
+                    heading
+                        .invoke_resolve(550.0, pane.clone(), false, false)
+                        .row_label
+                );
+                let header_height = heading
+                    .invoke_resolve(grid_width, pane, false, false)
+                    .height;
                 let position = slint::LogicalPosition::new(
                     margin + 3.5 * (grid_width - 48.0) / columns,
                     margin + header_height + 30.0,
