@@ -102,7 +102,8 @@ component PreviewPane inherits Rectangle {
     in property <LayoutPaneView> pane;
     in property <bool> chosen;
     callback selected();
-    private property <bool> show-grid-icon: root.pane.kind == "grid" && root.width >= 110px;
+    private property <bool> show-grid-icon: root.pane.kind == "grid" && root.width >= 110px && root.height >= 24px;
+    private property <length> grid-label-left: max(8px, (root.width - pane-label.preferred-width - 22px) / 2);
 
     border-radius: 7px;
     border-width: keys.has-focus || root.chosen ? 2px : 1px;
@@ -120,17 +121,18 @@ component PreviewPane inherits Rectangle {
 
     if root.show-grid-icon: ClassicIcon {
         name: "grid";
-        x: 10px;
+        x: root.grid-label-left;
         y: (parent.height - self.height) / 2;
         tint: root.chosen ? DeskTheme.accent : DeskTheme.subtle;
         accessible-role: none;
     }
-    SettingsLabel {
-        x: root.show-grid-icon ? 28px : 8px;
+    pane-label := SettingsLabel {
+        visible: root.height >= 20px;
+        x: root.show-grid-icon ? root.grid-label-left + 22px : 8px;
         width: max(0px, parent.width - self.x - 8px);
         height: parent.height;
         text: root.pane.title;
-        horizontal-alignment: center;
+        horizontal-alignment: root.show-grid-icon ? left : center;
         font-weight: root.chosen ? 650 : 500;
         accessible-role: none;
     }
@@ -567,14 +569,15 @@ export component LayoutSettings inherits Rectangle {
                                         text: "拆分方向";
                                     }
                                     HorizontalLayout {
-                                        spacing: 5px;
+                                        spacing: 4px;
                                         height: 38px;
+                                        property <bool> show-direction-text: self.width >= 254px;
                                         for action in root.split-actions: ClassicButton {
-                                            width: 46px;
+                                            width: parent.show-direction-text ? 48px : 38px;
                                             height: 38px;
                                             radius: 7px;
                                             icon: action.icon;
-                                            text: action.text;
+                                            text: parent.show-direction-text ? action.text : "";
                                             label: action.label;
                                             tint: DeskTheme.text;
                                             clicked => {
@@ -587,7 +590,7 @@ export component LayoutSettings inherits Rectangle {
                                         }
                                         Rectangle { horizontal-stretch: 1; }
                                         if root.panes.length > 1: ClassicButton {
-                                            width: 36px;
+                                            width: 38px;
                                             height: 38px;
                                             radius: 7px;
                                             icon: "trash";
@@ -615,7 +618,7 @@ export component LayoutSettings inherits Rectangle {
                                         spacing: 8px;
                                         SettingsLabel { text: "名称"; width: 62px; }
                                         ClassicLineField {
-                                            height: 34px;
+                                            height: 36px;
                                             border-radius: 6px;
                                             fill: DeskTheme.accent-ink;
                                             label: "分区名称";
@@ -628,6 +631,7 @@ export component LayoutSettings inherits Rectangle {
                                         spacing: 8px;
                                         SettingsLabel { text: "类型"; width: 62px; }
                                         ClassicSelect {
+                                            height: 36px;
                                             options: LayoutChoices.kind-labels;
                                             label: "分区类型";
                                             selected-index <=> root.selected-kind;
@@ -637,6 +641,7 @@ export component LayoutSettings inherits Rectangle {
                                         spacing: 8px;
                                         SettingsLabel { text: "显示内容"; width: 62px; }
                                         ClassicSelect {
+                                            height: 36px;
                                             options: LayoutChoices.source-labels;
                                             label: "视图显示内容";
                                             selected-index <=> root.draft-source;
@@ -644,9 +649,9 @@ export component LayoutSettings inherits Rectangle {
                                     }
                                     if root.selected-kind == 3: HorizontalLayout {
                                         spacing: 8px;
-                                        height: 34px;
+                                        height: 36px;
                                         ClassicLineField {
-                                            height: 34px;
+                                            height: 36px;
                                             border-radius: 6px;
                                             fill: DeskTheme.accent-ink;
                                             label: "分区图片路径";
@@ -670,9 +675,10 @@ export component LayoutSettings inherits Rectangle {
                                         }
                                     }
                                     if root.selected-kind == 3 && root.image-error != "": SettingsLabel {
-                                        height: 24px;
+                                        height: max(24px, self.preferred-height);
                                         text: root.image-error;
                                         color: DeskTheme.danger;
+                                        wrap: word-wrap;
                                         accessible-live-region: polite;
                                     }
                                     if root.selected-kind == 3 && root.have-image: VerticalLayout {
@@ -701,6 +707,7 @@ export component LayoutSettings inherits Rectangle {
                                             spacing: 8px;
                                             SettingsLabel { text: "显示方式"; width: 62px; }
                                             ClassicSelect {
+                                                height: 36px;
                                                 label: "图片显示方式";
                                                 options: ["完整显示", "填满并裁切"];
                                                 selected-index: root.draft-cover ? 1 : 0;
