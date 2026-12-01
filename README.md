@@ -12,7 +12,7 @@ Rust 版沿用旧版的 One Half Dark 配色、金色 Powerline 标题、等宽�
 cargo run --locked -p plaindesk
 ```
 
-默认将界面挂载到 Explorer 桌面，并在系统托盘提供打开、转到桌面和退出。按 `Ctrl+Alt+K` 可以打开并聚焦搜索。
+默认将界面挂载到 Explorer 桌面，并在系统托盘提供打开、转到桌面和退出。PlainDesk 运行时，按 `Win+V` 将桌面提到前面，其他应用仍可盖到它上面。PlainDesk 已在前面时，再按一次将它放回桌面层。退出 PlainDesk 后，`Win+V` 恢复为 Windows 剪贴板历史。按 `Ctrl+Alt+K` 可以打开并聚焦搜索。
 
 想在独立窗口里用临时数据试用时，可以运行以下命令。
 

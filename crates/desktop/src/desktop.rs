@@ -88,6 +88,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         pending_revision: None,
         exiting: false,
         windowed: options.windowed,
+        desktop_raised: false,
         status: warnings.join(" · ").into(),
         status_error: !warnings.is_empty(),
         feedback_serial: 0,
@@ -102,7 +103,18 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         })?)
     };
     {
-        session.borrow_mut().reconcile()?;
+        let mut session = session.borrow_mut();
+        if events
+            .as_ref()
+            .is_some_and(|events| !events.desktop_hotkey_registered())
+        {
+            warnings.push(format!(
+                "无法注册桌面快捷键 {}。",
+                plaindesk_windows::DESKTOP_HOTKEY_LABEL
+            ));
+            session.say(warnings.join(" · "), true);
+        }
+        session.reconcile()?;
     }
     slint::run_event_loop_until_quit()?;
     drop(events);
@@ -118,6 +130,7 @@ struct Session {
     pending_revision: Option<u64>,
     exiting: bool,
     windowed: bool,
+    desktop_raised: bool,
     status: SharedString,
     status_error: bool,
     feedback_serial: u64,
@@ -286,7 +299,7 @@ impl Session {
         let Some(surface) = self.surfaces.get_mut(id) else {
             return;
         };
-        match surface.update_host() {
+        match surface.update_host(self.desktop_raised) {
             Ok(true) => {}
             Ok(false) if retries > 0 => {
                 let id = id.to_owned();
@@ -714,9 +727,56 @@ impl Session {
         }
     }
 
+    fn toggle_desktop_layer(&mut self) -> io::Result<()> {
+        if self.exiting || self.windowed {
+            return Ok(());
+        }
+        let raised = !self.desktop_raised
+            || !self
+                .surfaces
+                .values()
+                .filter(|surface| surface.spec.bounds.is_some())
+                .all(|surface| surface.host.as_ref().is_some_and(DesktopHost::is_on_top));
+        let mut surfaces = self
+            .surfaces
+            .values_mut()
+            .filter(|surface| surface.spec.bounds.is_some())
+            .peekable();
+        if surfaces.peek().is_none() {
+            return Err(io::Error::other("桌面视图尚未就绪。"));
+        }
+        for surface in surfaces {
+            let already_raised = surface.host.as_ref().is_some_and(DesktopHost::is_raised);
+            let result = surface.update_host(raised).and_then(|ready| {
+                if !ready {
+                    return Err(io::Error::other("桌面视图尚未就绪。"));
+                }
+                if raised
+                    && already_raised
+                    && let Some(host) = &surface.host
+                {
+                    host.bring_forward()?;
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
+                // Reconcile against the previous layer if only some displays were moved.
+                let _ = self.reconcile();
+                return Err(error);
+            }
+        }
+        self.desktop_raised = raised;
+        Ok(())
+    }
+
     fn event(&mut self, event: SystemEvent) {
         match event {
             SystemEvent::QuickMemo => self.open(true),
+            SystemEvent::ToggleDesktopLayer => {
+                if let Err(error) = self.toggle_desktop_layer() {
+                    self.say(format!("切换桌面层失败：{error}"), true);
+                }
+            }
             SystemEvent::OpenWindow => self.open(false),
             SystemEvent::SettingsRequested => {
                 self.open(false);
@@ -736,6 +796,11 @@ impl Session {
             }
             SystemEvent::ExitRequested => self.exit(),
             SystemEvent::DisplayChanged | SystemEvent::ExplorerRestarted => {
+                if event == SystemEvent::ExplorerRestarted {
+                    for surface in self.surfaces.values_mut() {
+                        surface.suspend_desktop();
+                    }
+                }
                 if let Err(error) = self.reconcile() {
                     self.say(format!("更新桌面失败：{error}"), true);
                 }

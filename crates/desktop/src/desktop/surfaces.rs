@@ -67,7 +67,7 @@ impl Surface {
         }
     }
 
-    pub(super) fn update_host(&mut self) -> io::Result<bool> {
+    pub(super) fn update_host(&mut self, raised: bool) -> io::Result<bool> {
         if !self.shown {
             self.window.show().map_err(io::Error::other)?;
             self.shown = true;
@@ -77,12 +77,20 @@ impl Surface {
         };
         self.native = Some(native);
         if let Some(bounds) = self.spec.bounds {
-            if self.host.as_ref().is_some_and(DesktopHost::is_attached) {
-                self.host.as_mut().unwrap().place(bounds)?;
+            if let Some(host) = self
+                .host
+                .as_mut()
+                .filter(|host| host.is_attached() || host.is_raised())
+            {
+                host.set_raised(raised, bounds)?;
             } else {
                 self.host.take();
                 self.window.set_frameless(true);
-                self.host = Some(DesktopHost::attach(native, bounds)?);
+                let mut host = DesktopHost::attach(native, bounds)?;
+                if raised {
+                    host.set_raised(true, bounds)?;
+                }
+                self.host = Some(host);
             }
             self.window.set_surface_ready(true);
             self.window.window().request_redraw();

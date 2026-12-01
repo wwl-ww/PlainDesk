@@ -37,6 +37,7 @@ fn slint_branch_edit_persists_through_clean_exit() {
         pending_revision: None,
         exiting: false,
         windowed: !desktop_mode,
+        desktop_raised: false,
         status: SharedString::default(),
         status_error: false,
         feedback_serial: 0,
@@ -73,6 +74,21 @@ fn slint_branch_edit_persists_through_clean_exit() {
                     attached && window.get_surface_ready(),
                     "display was presented as an Explorer child"
                 );
+                let native = native_of(&window).unwrap();
+                with_session(|session| {
+                    session.toggle_desktop_layer().unwrap();
+                    assert!(session.desktop_raised);
+                    assert!(session.surfaces.values().all(|surface| {
+                        surface.host.as_ref().is_some_and(DesktopHost::is_on_top)
+                    }));
+                    session.toggle_desktop_layer().unwrap();
+                    assert!(!session.desktop_raised);
+                    assert!(session.surfaces.values().all(|surface| {
+                        surface.host.as_ref().is_some_and(DesktopHost::is_attached)
+                    }));
+                })
+                .unwrap();
+                assert_eq!(native_of(&window), Some(native));
             }
             assert!(window.invoke_layout_enabled_changed(true));
             let set_kind = |kind: &str| {
