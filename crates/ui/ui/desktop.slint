@@ -2,12 +2,12 @@ import { ListView, TextEdit } from "std-widgets.slint";
 import { BranchEditor, EntryEditor, EntryReader } from "editor.slint";
 import { BranchView, EntryDraft, EntryView, ExtensionView, GridCell, GridIconView, GridRow, LayoutPaneView, PartitionDivider, PartitionView, PicturePlacement, ResizePhase, SplitHandleView } from "models.slint";
 import { ParsedColor, ThemeColorView, ThemeGroupView, ThemePaletteView, ThemePresetView } from "models.slint";
-import { PartitionPane, PromptCaption } from "partition.slint";
+import { PaneHeaderLayout, PaneHeaderMetrics, PartitionPane, PromptCaption } from "partition.slint";
 import { LayoutSettings } from "settings.slint";
 import { GridIconPicker } from "icon-picker.slint";
 import { ClassicButton, ClassicIcon, DeskTheme } from "theme.slint";
 
-export { BranchView, DeskTheme, EntryDraft, EntryView, ExtensionView, GridCell, GridIconPicker, GridIconView, GridRow, LayoutPaneView, ParsedColor, PartitionDivider, PartitionView, ResizePhase, SplitHandleView, ThemeColorView, ThemeGroupView, ThemePaletteView, ThemePresetView }
+export { BranchView, DeskTheme, EntryDraft, EntryView, ExtensionView, GridCell, GridIconPicker, GridIconView, GridRow, LayoutPaneView, PaneHeaderLayout, PaneHeaderMetrics, ParsedColor, PartitionDivider, PartitionView, ResizePhase, SplitHandleView, ThemeColorView, ThemeGroupView, ThemePaletteView, ThemePresetView }
 
 component References inherits Rectangle {
     in property <[ExtensionView]> extensions;
@@ -183,7 +183,7 @@ export component DesktopWindow inherits Window {
     private property <length> entry-font-size: clamp(root.entry-text-size, 90, 180) * 2px / 15;
     private property <int> active-pane-index: 0;
     private property <int> search-pane-index: -1;
-    private property <length> search-header-height: root.pane-header-height(root.search-pane);
+    private property <length> search-header-height: PaneHeaderLayout.resolve(root.pane-width(root.search-pane), root.search-pane, true, false).height;
     private property <PartitionView> active-pane: root.partitions[root.active-pane-index];
     private property <PartitionView> search-pane: root.search-pane-index >= 0 && root.search-pane-index < root.partitions.length
         ? root.partitions[root.search-pane-index] : {};
@@ -309,7 +309,7 @@ export component DesktopWindow inherits Window {
 
     pure function pane-width(pane: PartitionView) -> length {
         let right-edge = pane.left + pane.width >= 0.999;
-        let right-margin = pane.kind == "grid" && pane.top <= 0.001 && right-edge && root.has-settings
+        let right-margin = root.layout-enabled && root.displays-entries(pane) && pane.top <= 0.001 && right-edge && root.has-settings
             ? max(50px, root.desktop-margin) : root.edge-margin(pane.kind, right-edge);
         min(
             pane.kind == "image" || pane.kind == "blank" || pane.kind == "grid"
@@ -322,14 +322,6 @@ export component DesktopWindow inherits Window {
     pure function pane-height(pane: PartitionView) -> length {
         max(0px, workspace.height * pane.height - root.edge-margin(pane.kind, pane.top <= 0.001)
             - root.edge-margin(pane.kind, pane.top + pane.height >= 0.999))
-    }
-
-    pure function pane-header-height(pane: PartitionView) -> length {
-        let width = root.pane-width(pane);
-        let actions = 38px + (pane.kind != "view" && pane.entries.length > 1 ? 42px : 0px)
-            + (pane.kind == "notes" ? 42px : 0px);
-        let caption = width - actions - (width >= 650px ? 155px : 12px);
-        return pane.title != "" && caption < (pane.branches.length == 0 ? 216px : 290px) ? 96px : 48px;
     }
 
     title: "PlainDesk";

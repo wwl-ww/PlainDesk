@@ -3,6 +3,34 @@ import { BranchView, EntryView, GridCell, GridRow, PartitionView } from "models.
 import { PictureFrame } from "picture.slint";
 import { ClassicButton, ClassicIcon, DeskTheme } from "theme.slint";
 
+export struct PaneHeaderMetrics {
+    height: length,
+    actions-width: length,
+    caption-width: length,
+    row-label: bool,
+    inline-status: bool,
+}
+
+export global PaneHeaderLayout {
+    public pure function resolve(width: length, pane: PartitionView, searching: bool, ordering: bool) -> PaneHeaderMetrics {
+        let inline-status = width >= 650px;
+        let status-space = inline-status ? 155px : 12px;
+        let caption-minimum = pane.title == "" ? 0px : pane.branches.length > 0 ? 280px : 216px;
+        let grid = pane.kind == "grid";
+        let collection = pane.kind == "view";
+        let grid-controls = grid && !searching && !ordering;
+        let base-actions = ordering ? 88px : 38px
+            + (!collection && pane.entries.length > 1 ? 42px : 0px)
+            + (!collection && !grid ? 42px : 0px);
+        let row-label = grid-controls && width >= status-space + caption-minimum + base-actions + 112px;
+        let actions = base-actions + (grid-controls ? (row-label ? 112px : 42px) : 0px);
+        let caption = max(0px, width - actions - status-space);
+        let stacked = caption < caption-minimum;
+        return { height: stacked ? 96px : 48px, actions-width: actions,
+            caption-width: stacked ? width : caption, row-label: row-label, inline-status: inline-status };
+    }
+}
+
 component PromptShape inherits Rectangle {
     in property <color> fill;
     in property <length> point: 8.5px;
@@ -37,6 +65,8 @@ component BranchMenuItem inherits Rectangle {
         width: max(0px, parent.width - 4px);
         height: max(0px, parent.height - 4px);
         border-radius: 5px;
+        border-width: keyboard.has-focus ? 2px : 0px;
+        border-color: DeskTheme.accent;
         background: pointer.has-hover || keyboard.has-focus ? DeskTheme.hover
             : root.selected ? DeskTheme.accent-ink : transparent;
     }
@@ -190,8 +220,9 @@ export component PromptCaption inherits Rectangle {
             y: 2px;
             width: max(0px, parent.width - 4px);
             height: max(0px, parent.height - 4px);
-            border-width: 1px;
-            border-color: DeskTheme.text;
+            border-radius: 5px;
+            border-width: 2px;
+            border-color: DeskTheme.accent;
         }
         branch-pointer := TouchArea {
             enabled: root.has-branch;
@@ -556,11 +587,12 @@ component GridRowActions inherits Rectangle {
 
     width: root.empty ? 96px : 36px;
     height: 38px;
+    private property <bool> show-caption: root.empty && root.width >= 80px;
     trigger := ClassicButton {
         opacity: root.empty || root.row-hovered || self.has-focus || menu.is-open ? 1 : 0;
-        icon: root.empty ? "" : "add";
-        icon-size: root.empty ? 0px : 16px;
-        text: root.empty ? "添加内容" : "";
+        icon: root.show-caption ? "" : "add";
+        icon-size: root.show-caption ? 0px : 16px;
+        text: root.show-caption ? "添加内容" : "";
         label: "在行尾添加";
         radius: 7px;
         emphasized: menu.is-open;
@@ -620,7 +652,7 @@ export component PartitionPane inherits Rectangle {
     in property <string> feedback-entry;
     in property <string> feedback-kind;
     in property <length> bottom-inset: 29px;
-    out property <length> header-height: root.stack-header ? 96px : 48px;
+    out property <length> header-height: root.header.height;
     callback branch-selected(string);
     callback create-branch();
     callback activate-entry(string);
@@ -643,19 +675,11 @@ export component PartitionPane inherits Rectangle {
     private property <bool> grid-layout: root.partition.kind == "grid" && !root.ordering;
     private property <bool> grid-controls: root.grid-layout && !root.searching;
     private property <length> row-action-space: root.grid-controls ? 42px : 0px;
-    private property <bool> show-add-row-label: root.width >= 400px;
-    private property <length> add-row-width: root.grid-controls ? (root.show-add-row-label ? 108px : 38px) : 0px;
     private property <bool> collection: root.partition.kind == "view";
     private property <bool> has-sort: !root.collection && root.partition.entries.length > 1;
     private property <bool> show-add-entry: !root.collection && root.partition.kind != "grid";
-    private property <bool> header-status: root.width >= 650px;
-    private property <length> actions-width: root.ordering ? 88px : 38px
-        + (root.has-sort ? 42px : 0px) + (root.show-add-entry ? 42px : 0px)
-        + (root.grid-controls ? root.add-row-width + 4px : 0px);
-    private property <length> action-left: max(0px, root.width - root.actions-width);
-    private property <length> caption-width: max(0px, root.action-left - (root.header-status ? 155px : 12px));
-    private property <bool> stack-header: root.partition.title != "" && root.caption-width
-        < (root.partition.branches.length == 0 ? 216px : 290px);
+    private property <PaneHeaderMetrics> header: PaneHeaderLayout.resolve(root.width, root.partition, root.searching, root.ordering);
+    private property <length> action-left: max(0px, root.width - root.header.actions-width);
     private property <length> body-top: root.header-height + 14px + (root.searching && !root.ordering ? 44px : 0px);
     private property <length> body-limit: max(root.grid-layout ? 0px : 38px, root.height - root.body-top - root.bottom-inset);
     private property <length> grid-gap: root.grid-layout ? 6px : 0px;
@@ -696,7 +720,7 @@ export component PartitionPane inherits Rectangle {
         PromptCaption {
             x: 0px;
             y: 0px;
-            width: root.stack-header ? root.width : root.caption-width;
+            width: root.header.caption-width;
             mode: root.ordering && root.partition.branches.length == 0
                 ? root.partition.title == "" ? "调整顺序" : root.partition.title + " · 调整顺序"
                 : root.partition.title;
@@ -709,7 +733,7 @@ export component PartitionPane inherits Rectangle {
         HorizontalLayout {
             x: root.action-left;
             y: root.header-height - 43px;
-            width: root.actions-width;
+            width: root.header.actions-width;
             height: 38px;
             spacing: 4px;
 
@@ -726,9 +750,9 @@ export component PartitionPane inherits Rectangle {
                 clicked => { root.clear-search(); root.ordering = true; }
             }
             if root.grid-controls: ClassicButton {
-                width: root.add-row-width;
+                width: root.header.row-label ? 108px : 38px;
                 icon: "add-row";
-                text: root.show-add-row-label ? "新增一行" : "";
+                text: root.header.row-label ? "新增一行" : "";
                 label: "新增一行";
                 clicked => { root.edit-grid-layout("add-row", "", ""); }
             }
@@ -806,6 +830,7 @@ export component PartitionPane inherits Rectangle {
                     property <int> end: parent.packed.cells.length;
                     property <int> next-column: self.end == 0 ? 0
                         : parent.packed.cells[self.end - 1].column + parent.packed.cells[self.end - 1].span;
+                    width: min(parent.width, self.empty ? 96px : 36px);
                     x: min(max(0px, parent.width - self.width), self.next-column * (parent.slot-width + root.grid-gap));
                     y: (root.tile-height - self.height) / 2;
                     empty: self.end == 0;
@@ -818,14 +843,14 @@ export component PartitionPane inherits Rectangle {
         }
 
         Text {
-            x: root.header-status ? root.action-left - 147px : 0px;
-            y: root.header-status ? 12px : root.body-top + min(root.body-limit,
+            x: root.header.inline-status ? root.action-left - 147px : 0px;
+            y: root.header.inline-status ? 12px : root.body-top + min(root.body-limit,
                 root.rows == 0 ? 73px : root.rows * root.row-height) + 6px;
-            width: root.header-status ? 135px : root.width;
+            width: root.header.inline-status ? 135px : root.width;
             height: 24px;
             color: root.status-error ? DeskTheme.danger : DeskTheme.accent;
             text: root.status;
-            horizontal-alignment: root.header-status ? right : left;
+            horizontal-alignment: root.header.inline-status ? right : left;
             vertical-alignment: center;
             overflow: elide;
             font-size: 13.33px;
