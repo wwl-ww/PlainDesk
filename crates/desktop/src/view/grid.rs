@@ -105,6 +105,18 @@ pub fn pack_grid(
     columns: i32,
 ) -> ModelRc<GridRow> {
     let columns = columns.max(1);
+    let mut packed = Vec::new();
+    let entries = entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (index as i32, entry));
+    if manual_rows.row_count() == 0 {
+        if entries.len() != 0 {
+            pack_row(&mut packed, entries, &SharedString::default(), columns);
+        }
+        return model(packed);
+    }
+
     let ids: Vec<_> = manual_rows.iter().collect();
     let positions: HashMap<_, _> = ids
         .iter()
@@ -113,14 +125,13 @@ pub fn pack_grid(
         .collect();
     let mut groups = vec![Vec::new(); ids.len() + 1];
     let mut group = 0;
-    for (index, entry) in entries.iter().enumerate() {
+    for (index, entry) in entries {
         if !entry.folder_member {
             group = positions.get(&entry.grid_row_id).copied().unwrap_or(0);
         }
-        groups[group].push((index as i32, entry));
+        groups[group].push((index, entry));
     }
 
-    let mut packed = Vec::new();
     for (entries, id) in groups
         .into_iter()
         .zip(std::iter::once(SharedString::default()).chain(ids))
@@ -134,7 +145,7 @@ pub fn pack_grid(
 
 fn pack_row(
     rows: &mut Vec<GridRow>,
-    entries: Vec<(i32, EntryView)>,
+    entries: impl IntoIterator<Item = (i32, EntryView)>,
     id: &SharedString,
     columns: i32,
 ) {

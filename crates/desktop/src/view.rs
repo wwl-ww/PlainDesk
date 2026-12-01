@@ -100,12 +100,8 @@ impl Projection {
         }
     }
 
-    pub fn render(
-        &mut self,
-        workspace: &Workspace,
-        source: &Source,
-        query: &str,
-    ) -> Vec<PartitionView> {
+    pub fn render(&mut self, entries: &EntryProjection<'_>, source: &Source) -> Vec<PartitionView> {
+        let workspace = entries.workspace;
         let mut rows = Vec::new();
         match source {
             Source::Empty => {}
@@ -113,18 +109,13 @@ impl Projection {
                 id: workspace.main_partition_id.as_str().into(),
                 title: "备忘".into(),
                 kind: "notes".into(),
-                entries: entry_rows(
-                    workspace,
-                    workspace.entries_without_partitions(""),
-                    false,
-                    query,
-                ),
+                entries: entries.rows(workspace.entries_without_partitions(""), false),
                 ..geometry(Area::FULL)
             }),
             Source::Layout(key) => {
                 if let Some(root) = workspace.layouts.get(key) {
                     layout_areas(root, Area::FULL, None, &mut |partition, area| {
-                        rows.push(self.partition_view(workspace, partition, query, area));
+                        rows.push(self.partition_view(entries, partition, area));
                     });
                 }
             }
@@ -134,9 +125,8 @@ impl Projection {
 
     fn partition_view(
         &mut self,
-        workspace: &Workspace,
+        entries: &EntryProjection<'_>,
         partition: &Partition,
-        query: &str,
         area: Area,
     ) -> PartitionView {
         let (branches, active_branch) = if partition.kind.owns_entries() {
@@ -182,12 +172,7 @@ impl Projection {
             } else {
                 Default::default()
             },
-            entries: entry_rows(
-                workspace,
-                workspace.entries_for(partition, ""),
-                false,
-                query,
-            ),
+            entries: entries.rows(entries.workspace.entries_for(partition, ""), false),
             ..geometry(area)
         }
     }
@@ -459,32 +444,73 @@ pub fn script_shell_name(shell: ScriptShell) -> &'static str {
     }
 }
 
-pub fn entry_rows(
-    workspace: &Workspace,
-    entries: Vec<&Memo>,
-    reference: bool,
-    query: &str,
-) -> ModelRc<EntryView> {
-    let preview_query = query.trim().to_lowercase();
-    let favorites: HashSet<_> = workspace
-        .preferences
-        .favorites
-        .iter()
-        .map(String::as_str)
-        .collect();
-    model(
-        workspace
-            .folder_rows(entries, reference, query)
-            .into_iter()
-            .map(|row| {
-                entry(
-                    &row,
-                    favorites.contains(row.memo.id.as_str()),
-                    &preview_query,
-                )
-            })
-            .collect(),
-    )
+pub struct EntryProjection<'a> {
+    workspace: &'a Workspace,
+    favorites: HashSet<&'a str>,
+    query: String,
+}
+
+impl<'a> EntryProjection<'a> {
+    pub fn new(workspace: &'a Workspace, query: &str) -> Self {
+        Self {
+            workspace,
+            favorites: workspace
+                .preferences
+                .favorites
+                .iter()
+                .map(String::as_str)
+                .collect(),
+            query: query.trim().to_lowercase(),
+        }
+    }
+
+    pub fn rows(&self, entries: Vec<&Memo>, reference: bool) -> ModelRc<EntryView> {
+        if entries.is_empty() {
+            return ModelRc::default();
+        }
+        model(
+            self.workspace
+                .folder_rows(entries, reference, &self.query)
+                .into_iter()
+                .map(|row| {
+                    entry(
+                        &row,
+                        self.favorites.contains(row.memo.id.as_str()),
+                        &self.query,
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    pub fn reference_rows(&self) -> ModelRc<EntryView> {
+        let favorites = &self.workspace.preferences.favorites;
+        if favorites.len() <= 1 {
+            return self.rows(
+                favorites
+                    .iter()
+                    .filter_map(|id| self.workspace.memo(id))
+                    .collect(),
+                true,
+            );
+        }
+        let mut by_id = HashMap::with_capacity(self.favorites.len());
+        for memo in &self.workspace.memos {
+            if self.favorites.contains(memo.id.as_str()) {
+                by_id.entry(memo.id.as_str()).or_insert(memo);
+                if by_id.len() == self.favorites.len() {
+                    break;
+                }
+            }
+        }
+        self.rows(
+            favorites
+                .iter()
+                .filter_map(|id| by_id.get(id.as_str()).copied())
+                .collect(),
+            true,
+        )
+    }
 }
 
 fn entry(row: &FolderRow<'_>, favorite: bool, query: &str) -> EntryView {
@@ -548,29 +574,34 @@ fn memo_preview(memo: &Memo, query: &str) -> SharedString {
             break (line, !remaining.is_empty());
         }
     };
+    let trimmed_heading = heading.trim();
     if !query.is_empty()
-        && let Some(excerpt) = memo
-            .text
-            .lines()
-            .map(str::trim)
-            .find(|line| *line != heading.trim() && line.to_lowercase().contains(query))
+        && let Some(excerpt) = memo.text.lines().map(str::trim).find(|line| {
+            *line != trimmed_heading
+                && (line.contains(query) || line.to_lowercase().contains(query))
+        })
     {
-        return if heading.trim().is_empty() {
+        return if trimmed_heading.is_empty() {
             bounded_preview(excerpt).as_ref().into()
         } else {
             format!(
                 "{}  ·  {}",
                 bounded_preview(excerpt),
-                bounded_preview(heading.trim())
+                bounded_preview(trimmed_heading)
             )
             .into()
         };
     }
-    let heading = bounded_preview(heading).replace('\t', "    ");
+    let heading = bounded_preview(heading);
+    let heading = if heading.contains('\t') {
+        heading.replace('\t', "    ").into()
+    } else {
+        heading
+    };
     if continued && !heading.ends_with('…') {
         format!("{heading}…").into()
     } else {
-        heading.into()
+        heading.as_ref().into()
     }
 }
 
@@ -579,6 +610,31 @@ fn bounded_preview(value: &str) -> Cow<'_, str> {
         return format!("{}…", &value[..end]).into();
     }
     value.into()
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::*;
+    use slint::Model;
+
+    #[test]
+    fn favorite_projection_keeps_preference_order_and_search_excerpts() {
+        let mut workspace = Workspace::default();
+        let earlier = Memo::new("标题\n运行 RUN".into());
+        let later = Memo::new("另一条".into());
+        workspace.preferences.favorites =
+            vec![later.id.clone(), "missing".into(), earlier.id.clone()];
+        workspace.memos = vec![earlier, later];
+
+        let rows = EntryProjection::new(&workspace, "").reference_rows();
+        assert_eq!(rows.row_count(), 2);
+        assert_eq!(rows.row_data(0).unwrap().preview, "另一条");
+        assert!(rows.row_data(1).unwrap().favorite);
+
+        let filtered = EntryProjection::new(&workspace, "  RuN ").reference_rows();
+        assert_eq!(filtered.row_count(), 1);
+        assert_eq!(filtered.row_data(0).unwrap().preview, "运行 RUN  ·  标题");
+    }
 }
 
 #[cfg(test)]

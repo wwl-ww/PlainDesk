@@ -206,9 +206,9 @@ impl Session {
         let Some(surface) = self.surfaces.get_mut(id) else {
             return;
         };
-        let partitions =
-            self.projection
-                .render(self.app.workspace(), &surface.spec.source, &surface.query);
+        let workspace = self.app.workspace();
+        let entries = view::EntryProjection::new(workspace, &surface.query);
+        let partitions = self.projection.render(&entries, &surface.spec.source);
         surface
             .window
             .set_partition_dividers(view::model(view::dividers(&partitions)));
@@ -219,7 +219,6 @@ impl Session {
                 .map_or(-1, |index| index as i32),
         );
         surface.partitions.set_vec(partitions);
-        let workspace = self.app.workspace();
         surface.sync_appearance(&workspace.preferences.appearance);
         let candidate = surface.layout_root(workspace);
         surface
@@ -276,22 +275,16 @@ impl Session {
         } else {
             Default::default()
         });
-        Self::render_reference_entries(workspace, surface);
+        Self::render_reference_entries(&entries, surface);
         surface.window.set_status(self.status.clone());
         surface.window.set_status_error(self.status_error);
     }
 
-    fn render_reference_entries(workspace: &plaindesk_core::Workspace, surface: &Surface) {
+    fn render_reference_entries(entries: &view::EntryProjection<'_>, surface: &Surface) {
         surface
             .window
             .set_reference_entries(if surface.window.get_reference_visible() {
-                let favorites = workspace
-                    .preferences
-                    .favorites
-                    .iter()
-                    .filter_map(|id| workspace.memo(id))
-                    .collect();
-                view::entry_rows(workspace, favorites, true, &surface.query)
+                entries.reference_rows()
             } else {
                 Default::default()
             });
@@ -345,6 +338,7 @@ impl Session {
         }
         surface.query = query;
         let workspace = self.app.workspace();
+        let projection = view::EntryProjection::new(workspace, &surface.query);
         for (index, mut pane) in surface.partitions.iter().enumerate() {
             if !view::displays_entries(&pane) {
                 continue;
@@ -357,10 +351,10 @@ impl Session {
                     .unwrap_or_default(),
                 Source::Empty => continue,
             };
-            pane.entries = view::entry_rows(workspace, entries, false, &surface.query);
+            pane.entries = projection.rows(entries, false);
             surface.partitions.set_row_data(index, pane);
         }
-        Self::render_reference_entries(workspace, surface);
+        Self::render_reference_entries(&projection, surface);
     }
 
     fn render_split_geometry(&self, id: &str, resize: Option<(&str, f32)>) {
