@@ -1,0 +1,195 @@
+import { ScrollView } from "std-widgets.slint";
+import { ClassicLineField } from "form-chrome.slint";
+import { GridIconView } from "models.slint";
+import { ClassicIcon, DeskButton, DeskTheme } from "theme.slint";
+
+component IconTile inherits Rectangle {
+    in property <GridIconView> icon;
+    in property <bool> selected;
+    callback choose();
+    forward-focus: keys;
+
+    border-radius: 9px;
+    border-width: root.selected || keys.has-focus ? 2px : 1px;
+    border-color: root.selected ? DeskTheme.accent : keys.has-focus ? DeskTheme.accent-hover : DeskTheme.divider;
+    background: root.selected || touch.has-hover ? DeskTheme.hover : DeskTheme.surface;
+    accessible-role: button;
+    accessible-label: root.icon.label;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.choose(); }
+
+    ClassicIcon {
+        name: root.icon.key;
+        x: (parent.width - 23px) / 2;
+        y: 10px;
+        width: 23px;
+        height: 23px;
+        tint: root.selected ? DeskTheme.accent : DeskTheme.text;
+    }
+    Text {
+        x: 4px;
+        y: 38px;
+        width: parent.width - 8px;
+        height: 19px;
+        text: root.icon.label;
+        color: root.selected ? DeskTheme.text : DeskTheme.subtle;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.choose();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.choose(); }
+    }
+}
+
+export component GridIconPicker inherits Window {
+    preferred-width: 568px;
+    preferred-height: 492px;
+    min-width: 360px;
+    min-height: 320px;
+    title: "选择短栅格图标";
+    default-font-family: DeskTheme.ui-font;
+    background: DeskTheme.panel;
+
+    pure callback filter-icons(string, string) -> [GridIconView];
+    pure callback icon-label(string) -> string;
+    callback picked(string);
+    callback cancelled();
+    private property <string> group;
+    private property <string> selected-key;
+    private property <[GridIconView]> matches: root.filter-icons(search.text, root.group);
+    private property <[string]> groups: ["全部", "常用", "工作", "媒体", "生活", "工具"];
+
+    public function prepare(selected: string) {
+        root.selected-key = selected;
+        root.group = "";
+        search.text = "";
+        search.focus();
+    }
+
+    FocusScope {
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { root.cancelled(); return accept; }
+            if (search.has-focus && (event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift))) {
+                confirm.focus();
+                return accept;
+            }
+            if (confirm.has-focus && event.text == Key.Tab && !event.modifiers.shift) {
+                search.focus();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                height: 38px;
+                spacing: 12px;
+                search := ClassicLineField {
+                    label: "搜索图标";
+                    placeholder: "搜索图标";
+                    edited => { chooser-scroll.content-y = 0px; }
+                    accepted => {
+                        if (root.matches.length > 0) { root.selected-key = root.matches[0].key; }
+                    }
+                }
+                Text {
+                    width: 48px;
+                    text: root.matches.length + " 个";
+                    color: DeskTheme.subtle;
+                    font-size: 12px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    accessible-label: root.matches.length + " 个匹配图标";
+                    accessible-live-region: polite;
+                }
+            }
+            HorizontalLayout {
+                height: 38px;
+                spacing: 4px;
+                for category[index] in root.groups: DeskButton {
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    text: category;
+                    primary: root.group == (index == 0 ? "" : category);
+                    quiet: true;
+                    accessible-item-selectable: true;
+                    accessible-item-selected: self.primary;
+                    clicked => {
+                        root.group = index == 0 ? "" : category;
+                        chooser-scroll.content-y = 0px;
+                    }
+                }
+            }
+
+            chooser-scroll := ScrollView {
+                content-width: self.visible-width;
+                content-height: list.height;
+                list := Rectangle {
+                    width: parent.width;
+                    private property <int> columns: clamp(floor(self.width / 76px), 1, 7);
+                    private property <length> pitch: self.width / self.columns;
+                    height: root.matches.length == 0 ? 96px : ceil(1.0 * root.matches.length / self.columns) * 70px;
+                    if root.matches.length == 0: Text {
+                        y: 26px;
+                        width: parent.width;
+                        height: 24px;
+                        text: "没有匹配的图标";
+                        horizontal-alignment: center;
+                        color: DeskTheme.subtle;
+                        accessible-live-region: polite;
+                    }
+                    for option[index] in root.matches: IconTile {
+                        width: max(0px, list.pitch - 8px);
+                        height: 62px;
+                        x: floor(mod(index, list.columns) * list.pitch / 1px) * 1px;
+                        y: floor(index / list.columns) * 70px;
+                        icon: option;
+                        selected: root.selected-key == option.key;
+                        choose => { root.selected-key = option.key; }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: DeskTheme.divider; }
+            HorizontalLayout {
+                height: 40px;
+                spacing: 8px;
+                ClassicIcon {
+                    name: root.selected-key;
+                    tint: DeskTheme.accent;
+                    cross-axis-self-alignment: center;
+                }
+                Text {
+                    text: root.icon-label(root.selected-key);
+                    color: DeskTheme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    accessible-live-region: polite;
+                }
+                DeskButton { text: "取消"; quiet: true; clicked => { root.cancelled(); } }
+                confirm := DeskButton {
+                    text: "使用图标";
+                    primary: true;
+                    enabled: root.selected-key != "";
+                    clicked => { root.picked(root.selected-key); }
+                }
+            }
+        }
+    }
+}

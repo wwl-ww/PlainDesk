@@ -107,7 +107,7 @@ impl Layout {
         for (memo, location) in workspace.memos.iter().zip(workspace.entry_locations()) {
             if memo.kind == MemoKind::Folder {
                 directories.insert(location.into());
-            } else {
+            } else if !memo.is_grid_spacer() {
                 bodies.insert(memo.id.clone(), location.into());
             }
         }

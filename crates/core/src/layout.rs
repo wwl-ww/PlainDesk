@@ -204,6 +204,8 @@ impl Workspace {
                 break;
             }
         }
+        self.memos
+            .retain(|memo| !memo.is_grid_spacer() || memo.partition_id.as_deref() != Some(id));
         if let Some(main) = next_main {
             self.main_partition_id = main;
         }

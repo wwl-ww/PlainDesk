@@ -1,12 +1,13 @@
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
-use plaindesk_ui::{EntryDraft, PicturePlacement, ResizePhase};
+use plaindesk_core::{ThemeColor, ThemePreset};
+use plaindesk_ui::{DeskTheme, EntryDraft, PicturePlacement, ResizePhase};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::winit_030::{SlintEvent, winit};
 use slint::{ComponentHandle, Model};
 use winit::platform::windows::EventLoopBuilderExtWindows;
 
-use super::surfaces::native_of;
+use super::surfaces::{native_of, native_of_window};
 use super::*;
 
 #[test]
@@ -154,6 +155,7 @@ fn slint_branch_edit_persists_through_clean_exit() {
                     kind: "todo".into(),
                     script_shell: "powershell".into(),
                     grid_tile: "long".into(),
+                    ..Default::default()
                 },
             ));
             let entry = window
@@ -183,7 +185,8 @@ fn slint_branch_edit_persists_through_clean_exit() {
                     body: "横向排列".into(),
                     kind: "todo".into(),
                     script_shell: "powershell".into(),
-                    grid_tile: "clock".into(),
+                    grid_tile: "camera".into(),
+                    ..Default::default()
                 },
             ));
             let second = window
@@ -200,15 +203,16 @@ fn slint_branch_edit_persists_through_clean_exit() {
                     .to_logical(window.window().scale_factor());
                 let margin = (size.width / 24.0).floor().clamp(20.0, 44.0);
                 let grid_width = size.width * 0.5 - margin - 12.5;
-                let columns = ((grid_width - 6.0) / 58.0).floor();
+                let columns = ((grid_width - 48.0) / 58.0).floor();
                 assert!(columns >= 4.0);
-                let header_height = if grid_width - 134.0 < 290.0 {
+                let row_action = if grid_width >= 400.0 { 112.0 } else { 42.0 };
+                let header_height = if grid_width - 92.0 - row_action < 290.0 {
                     96.0
                 } else {
                     48.0
                 };
                 let position = slint::LogicalPosition::new(
-                    margin + 3.5 * (grid_width - 6.0) / columns,
+                    margin + 3.5 * (grid_width - 48.0) / columns,
                     margin + header_height + 30.0,
                 );
                 window.window().dispatch_event(WindowEvent::PointerPressed {
@@ -364,6 +368,56 @@ fn slint_branch_edit_persists_through_clean_exit() {
                 );
                 assert_eq!(converted.entries.row_data(0).unwrap().id, entry.id);
             }
+            let main = with_session(|session| {
+                session
+                    .surfaces
+                    .values()
+                    .find(|surface| surface.spec.primary)
+                    .unwrap()
+                    .spec
+                    .id
+                    .clone()
+            })
+            .unwrap();
+            assert!(window.invoke_choose_grid_icon("camera".into()));
+            with_session(|session| {
+                let picker = session.surfaces[&main].icon_picker.as_ref().unwrap();
+                assert_ne!(native_of_window(picker.window()), native_of(&window));
+                assert!(picker.invoke_filter_icons("".into(), "".into()).row_count() >= 30);
+                assert_eq!(
+                    picker
+                        .invoke_filter_icons("相机".into(), "媒体".into())
+                        .row_count(),
+                    1
+                );
+                session.finish_grid_picker(&main, "");
+            })
+            .unwrap();
+            let color = slint::Color::from_rgb_u8(0x23, 0x3c, 0x57);
+            assert_eq!(window.get_theme_presets().row_count(), 3);
+            assert_eq!(
+                window
+                    .get_theme_groups()
+                    .iter()
+                    .map(|group| group.roles.row_count())
+                    .sum::<usize>(),
+                24
+            );
+            assert_eq!(window.invoke_color_hex(color), "#233C57");
+            assert_eq!(window.invoke_parse_color(" 233c57 ".into()).swatch, color);
+            assert!(!window.invoke_parse_color("#2233".into()).valid);
+            let partitions = window.get_partitions();
+            assert!(window.invoke_theme_selected("midnight".into()));
+            assert!(window.invoke_theme_color_changed("grid-tile".into(), color));
+            assert_eq!(window.global::<DeskTheme>().get_palette().grid_tile, color);
+            assert!(partitions == window.get_partitions());
+            assert!(window.invoke_theme_selected("forest".into()));
+            assert_ne!(window.global::<DeskTheme>().get_palette().grid_tile, color);
+            assert!(window.invoke_theme_color_changed("grid-tile".into(), color));
+            assert!(window.invoke_theme_reset());
+            assert_ne!(window.global::<DeskTheme>().get_palette().grid_tile, color);
+            assert!(window.invoke_theme_selected("midnight".into()));
+            assert_eq!(window.global::<DeskTheme>().get_palette().grid_tile, color);
             with_session(Session::exit);
             (
                 partition, branch.id, entry.id, image.id, second.id, split.id, share,
@@ -414,8 +468,15 @@ fn slint_branch_edit_persists_through_clean_exit() {
     assert_eq!(entry.grid_icon, None);
     assert_eq!(
         reopened.workspace.memo(&short_memo).unwrap().grid_icon,
-        Some(plaindesk_core::GridIcon::Clock)
+        Some(plaindesk_core::GridIcon::Camera)
     );
+    let appearance = &reopened.workspace.preferences.appearance;
+    assert_eq!(appearance.active, ThemePreset::Midnight);
+    assert_eq!(
+        appearance.color(ThemePreset::Midnight, ThemeColor::GridTile),
+        0x233c57
+    );
+    assert!(!appearance.is_customized(ThemePreset::Forest));
     assert_eq!(entry.text, "第一行\nSecond line");
     assert!(entry.completed);
     assert_eq!(

@@ -18,6 +18,7 @@ export struct EntryView {
     folder-member: bool,
     grid-label: string,
     grid-icon: string,
+    grid-row-id: string,
 }
 
 export struct EntryDraft {
@@ -26,6 +27,8 @@ export struct EntryDraft {
     kind: string,
     script-shell: string,
     grid-tile: string,
+    grid-row-id: string,
+    grid-after-entry: string,
 }
 
 export struct GridIconView {
@@ -40,8 +43,68 @@ export struct GridCell {
     span: int,
 }
 
+export struct ThemePaletteView {
+    background: color,
+    pane: color,
+    panel: color,
+    surface: color,
+    grid-tile: color,
+    reference: color,
+    control: color,
+    accent-ink: color,
+    divider: color,
+    text: color,
+    subtle: color,
+    dimmed: color,
+    on-accent: color,
+    prompt-text: color,
+    accent: color,
+    accent-hover: color,
+    accent-pressed: color,
+    hover: color,
+    pressed: color,
+    prompt-gold: color,
+    success: color,
+    warning: color,
+    lavender: color,
+    danger: color,
+}
+
+export struct ThemePresetView {
+    key: string,
+    label: string,
+    description: string,
+    background: color,
+    surface: color,
+    accent: color,
+    gold: color,
+    customized: bool,
+}
+
+export struct ThemeColorView {
+    key: string,
+    label: string,
+    swatch: color,
+    original: color,
+    comparison: color,
+    use-as-text: bool,
+    contrast-target: float,
+}
+
+export struct ThemeGroupView {
+    label: string,
+    roles: [ThemeColorView],
+}
+
+export struct ParsedColor {
+    valid: bool,
+    swatch: color,
+}
+
 export struct GridRow {
     cells: [GridCell],
+    id: string,
+    last-entry: string,
 }
 
 export struct PicturePlacement {
@@ -64,6 +127,7 @@ export struct PartitionView {
     branches: [BranchView],
     active-branch: int,
     entries: [EntryView],
+    grid-rows: [string],
 }
 
 export struct PartitionDivider {

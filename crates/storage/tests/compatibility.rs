@@ -16,7 +16,7 @@ const NOTE: &str = "10000000-0000-0000-0000-000000000005";
 const SCRIPT: &str = "10000000-0000-0000-0000-000000000006";
 
 #[test]
-fn prior_snapshots_get_default_image_options_and_new_options_round_trip() {
+fn prior_snapshots_get_default_appearance_and_image_options() {
     let data = tempfile::tempdir().unwrap();
     let snapshot = data.path().join("workspace-v1.json");
     let mut prior =
@@ -25,6 +25,10 @@ fn prior_snapshots_get_default_image_options_and_new_options_round_trip() {
         .as_object_mut()
         .unwrap()
         .remove("image_presentation");
+    prior["workspace"]["preferences"]
+        .as_object_mut()
+        .unwrap()
+        .remove("appearance");
     json_file(&snapshot, prior);
 
     let image_id;
@@ -37,6 +41,10 @@ fn prior_snapshots_get_default_image_options_and_new_options_round_trip() {
     {
         let store = WorkspaceStore::new(data.path().into(), None);
         let loaded = store.load().unwrap();
+        assert_eq!(
+            loaded.workspace.preferences.appearance,
+            plaindesk_core::Appearance::default()
+        );
         let main = loaded.workspace.main_partition_id.clone();
         assert_eq!(
             loaded

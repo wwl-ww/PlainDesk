@@ -1,13 +1,14 @@
 use std::io;
 use std::rc::Rc;
 
-use plaindesk_core::{Partition, ScriptShell, Workspace};
-use plaindesk_ui::{DesktopWindow, PartitionView, SplitHandleView};
+use plaindesk_core::{Appearance, Partition, ScriptShell, Workspace};
+use plaindesk_ui::{DeskTheme, DesktopWindow, GridIconPicker, PartitionView, SplitHandleView};
 use plaindesk_windows::{DesktopHost, Monitor, NativeWindow, Rect};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{ComponentHandle, LogicalSize, SharedString, VecModel};
 
 use super::input::connect;
+use crate::settings;
 use crate::view::Source;
 
 pub(super) struct SurfaceSpec {
@@ -22,12 +23,14 @@ pub(super) struct Surface {
     pub(super) host: Option<DesktopHost>,
     pub(super) native: Option<NativeWindow>,
     pub(super) window: DesktopWindow,
+    pub(super) icon_picker: Option<GridIconPicker>,
     pub(super) spec: SurfaceSpec,
     pub(super) query: SharedString,
     pub(super) partitions: Rc<VecModel<PartitionView>>,
     pub(super) split_handles: Rc<VecModel<SplitHandleView>>,
     pub(super) script_under_review: Option<(String, ScriptShell)>,
     pub(super) feedback_generation: u64,
+    appearance: Option<Appearance>,
     shown: bool,
 }
 
@@ -46,14 +49,36 @@ impl Surface {
             host: None,
             native: None,
             window,
+            icon_picker: None,
             spec,
             query: SharedString::default(),
             partitions,
             split_handles,
             script_under_review: None,
             feedback_generation: 0,
+            appearance: None,
             shown: false,
         })
+    }
+
+    pub(super) fn sync_appearance(&mut self, appearance: &Appearance) {
+        if self.appearance.as_ref() == Some(appearance) {
+            return;
+        }
+        let palette = settings::appearance::palette(appearance);
+        self.window
+            .global::<DeskTheme>()
+            .set_palette(palette.clone());
+        if let Some(picker) = &self.icon_picker {
+            picker.global::<DeskTheme>().set_palette(palette);
+        }
+        self.window
+            .set_theme_presets(settings::appearance::presets(appearance));
+        self.window
+            .set_theme_groups(settings::appearance::groups(appearance));
+        self.window
+            .set_active_theme(settings::appearance::preset_key(appearance.active).into());
+        self.appearance = Some(appearance.clone());
     }
 
     pub(super) fn layout_root<'a>(&self, workspace: &'a Workspace) -> Option<&'a Partition> {
@@ -119,7 +144,11 @@ impl Drop for Surface {
 }
 
 pub(super) fn native_of(window: &DesktopWindow) -> Option<NativeWindow> {
-    let handle = window.window().window_handle();
+    native_of_window(window.window())
+}
+
+pub(super) fn native_of_window(window: &slint::Window) -> Option<NativeWindow> {
+    let handle = window.window_handle();
     match handle.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd),
         _ => None,

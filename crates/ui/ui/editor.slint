@@ -1,7 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { ClassicBodyField, ClassicFieldLabel, ClassicLineField, ClassicSettingsButton, FormTheme } from "form-chrome.slint";
 import { ClassicButton, DeskTheme } from "theme.slint";
-import { GridIconView } from "models.slint";
 
 struct EntryType {
     key: string,
@@ -16,7 +15,7 @@ export component EntryEditor inherits Rectangle {
     in-out property <string> kind: "memo";
     in-out property <string> script-shell: "powershell";
     in property <bool> edit-grid;
-    in property <[GridIconView]> grid-icons;
+    in property <string> grid-icon-label;
     in-out property <bool> short-grid;
     in-out property <string> grid-icon;
     out property <string> grid-tile: !root.edit-grid ? "" : root.short-grid ? root.grid-icon : "long";
@@ -33,10 +32,8 @@ export component EntryEditor inherits Rectangle {
     private property <length> body-height: single-line-address ? 40px
         : kind == "memo" || kind == "script" || kind == "folder" ? 232px
         : kind == "todo" || kind == "tip" ? 104px : 92px;
-    private property <int> icon-columns: max(1, floor((root.width - 14px) / 38px));
-    private property <length> icon-height: root.short-grid ? ceil(1.0 * root.grid-icons.length / root.icon-columns) * 38px : 0px;
     private property <length> grid-header-height: root.width < 242px ? 72px : 38px;
-    private property <length> grid-height: root.edit-grid ? root.grid-header-height + 6px + root.icon-height : 0px;
+    private property <length> grid-height: root.edit-grid ? root.grid-header-height + 6px + (root.short-grid ? 44px : 0px) : 0px;
     out property <length> preferred-body-height: toolbar-height + 114px + shell-height + body-height + grid-height
         + (show-actions ? 38px : 0px);
     private property <string> field-label: kind == "link" ? "链接网址"
@@ -60,6 +57,7 @@ export component EntryEditor inherits Rectangle {
     callback cancel();
     callback duplicate();
     callback save();
+    callback choose-icon();
 
     public function focus-editor() {
         if (root.single-line-address) { address.focus(); }
@@ -68,6 +66,7 @@ export component EntryEditor inherits Rectangle {
 
     public function cancel-edit() { root.cancel(); }
     public function save-draft() { root.save(); }
+    public function focus-icon() { icon-button.focus(); }
 
     background: DeskTheme.background;
     clip: true;
@@ -124,7 +123,8 @@ export component EntryEditor inherits Rectangle {
                     }
                 }
 
-                if root.edit-grid: Rectangle {
+                Rectangle {
+                    visible: root.edit-grid;
                     height: root.grid-height;
                     ClassicFieldLabel { x: 2px; y: 4px; text: "栅格"; }
                     ClassicButton {
@@ -151,24 +151,16 @@ export component EntryEditor inherits Rectangle {
                         accessible-checked: root.short-grid;
                         clicked => { root.short-grid = true; }
                     }
-                    if root.short-grid: Rectangle {
+                    icon-button := ClassicButton {
+                        visible: root.short-grid;
                         y: root.grid-header-height;
-                        height: root.icon-height;
-                        accessible-role: groupbox;
-                        accessible-label: "短栅格图标";
-                        for option[index] in root.grid-icons: ClassicButton {
-                            x: mod(index, root.icon-columns) * 38px;
-                            y: floor(index / root.icon-columns) * 38px;
-                            width: 36px;
-                            height: 36px;
-                            radius: 7px;
-                            icon: option.key;
-                            label: option.label;
-                            primary: root.grid-icon == option.key;
-                            accessible-checkable: true;
-                            accessible-checked: root.grid-icon == option.key;
-                            clicked => { root.grid-icon = option.key; }
-                        }
+                        width: min(parent.width, 174px);
+                        height: 40px;
+                        icon: root.grid-icon;
+                        text: "选择图标 · " + root.grid-icon-label;
+                        label: "选择短栅格图标，当前为" + root.grid-icon-label;
+                        emphasized: true;
+                        clicked => { root.choose-icon(); }
                     }
                 }
 

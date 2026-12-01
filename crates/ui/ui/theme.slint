@@ -1,22 +1,56 @@
+import { ThemePaletteView } from "models.slint";
+
 export global DeskTheme {
-    out property <color> background: #282c34;
-    out property <color> surface: #313640;
-    out property <color> control: #383f4b;
-    out property <color> hover: #38404e;
-    out property <color> pressed: #28384e;
-    out property <color> divider: #4b5565;
-    out property <color> text: #dcdfe4;
-    out property <color> subtle: #adb8c8;
-    out property <color> dimmed: #758092;
-    out property <color> accent: #61afef;
-    out property <color> accent-hover: #91c7f3;
-    out property <color> accent-pressed: #53a5e5;
-    out property <color> accent-ink: #20252d;
-    out property <color> prompt-gold: #f3ae35;
-    out property <color> success: #59c9a5;
-    out property <color> warning: #e5c07b;
-    out property <color> lavender: #bda6e8;
-    out property <color> danger: #e1838b;
+    in-out property <ThemePaletteView> palette: {
+        background: #282c34,
+        pane: #282c34,
+        panel: #282c34,
+        surface: #313640,
+        grid-tile: #313640,
+        reference: #313640,
+        control: #383f4b,
+        accent-ink: #20252d,
+        divider: #4b5565,
+        text: #dcdfe4,
+        subtle: #adb8c8,
+        dimmed: #758092,
+        on-accent: #20252d,
+        prompt-text: #20252d,
+        accent: #61afef,
+        accent-hover: #91c7f3,
+        accent-pressed: #53a5e5,
+        hover: #38404e,
+        pressed: #28384e,
+        prompt-gold: #f3ae35,
+        success: #59c9a5,
+        warning: #e5c07b,
+        lavender: #bda6e8,
+        danger: #e1838b,
+    };
+    out property <color> background: self.palette.background;
+    out property <color> pane: self.palette.pane;
+    out property <color> panel: self.palette.panel;
+    out property <color> surface: self.palette.surface;
+    out property <color> grid-tile: self.palette.grid-tile;
+    out property <color> reference: self.palette.reference;
+    out property <color> control: self.palette.control;
+    out property <color> accent-ink: self.palette.accent-ink;
+    out property <color> divider: self.palette.divider;
+    out property <color> text: self.palette.text;
+    out property <color> subtle: self.palette.subtle;
+    out property <color> dimmed: self.palette.dimmed;
+    out property <color> on-accent: self.palette.on-accent;
+    out property <color> prompt-text: self.palette.prompt-text;
+    out property <color> accent: self.palette.accent;
+    out property <color> accent-hover: self.palette.accent-hover;
+    out property <color> accent-pressed: self.palette.accent-pressed;
+    out property <color> hover: self.palette.hover;
+    out property <color> pressed: self.palette.pressed;
+    out property <color> prompt-gold: self.palette.prompt-gold;
+    out property <color> success: self.palette.success;
+    out property <color> warning: self.palette.warning;
+    out property <color> lavender: self.palette.lavender;
+    out property <color> danger: self.palette.danger;
     out property <string> ui-font: "Microsoft YaHei UI";
     in-out property <string> mono-font: "Cascadia Mono";
 }
@@ -34,6 +68,7 @@ export component ClassicIcon inherits Path {
     stroke-line-join: round;
     fill: root.name == "more" || root.name == "swatch" ? root.tint : transparent;
     commands: root.name == "add" ? "M3 8H13 M8 3V13"
+        : root.name == "add-row" ? "M2 4H13 M2 8H7 M2 12H7 M9 11H15 M12 8V14"
         : root.name == "search" ? "M10.5 6.25A4.25 4.25 0 1 0 2 6.25A4.25 4.25 0 1 0 10.5 6.25M9.4 9.4L14 14"
         : root.name == "sort" ? "M2 4H9 M2 8H7 M2 12H5 M12 5V13 M10 11L12 13L14 11"
         : root.name == "check" ? "M3 8L6 11L13 4"
@@ -72,6 +107,29 @@ export component ClassicIcon inherits Path {
         : root.name == "clock" ? "M14 8A6 6 0 1 0 2 8A6 6 0 1 0 14 8Z M8 4.5V8L10.5 9.5"
         : root.name == "music" ? "M6 11.5V4L13 2V9.5 M6 11.5A2 1.5 0 1 1 2 11.5A2 1.5 0 1 1 6 11.5Z M13 9.5A2 1.5 0 1 1 9 9.5A2 1.5 0 1 1 13 9.5Z"
         : root.name == "note" ? "M3 2H10L13 5V14H3Z M10 2V5H13 M6 8H10 M6 11H10"
+        : root.name == "home" ? "M2 7.5L8 2L14 7.5V13.5H10V9H6V13.5H2Z"
+        : root.name == "bookmark" ? "M4 2H12V14L8 11L4 14Z"
+        : root.name == "pin" ? "M6 2H10L9.5 6L12 8V9H4V8L6.5 6Z M8 9V14"
+        : root.name == "heart" ? "M8 14L2.7 8.7A3.4 3.4 0 0 1 8 4.4A3.4 3.4 0 0 1 13.3 8.7Z"
+        : root.name == "mail" ? "M2 4H14V12H2Z M2 4.5L8 8.5L14 4.5"
+        : root.name == "briefcase" ? "M2 5H14V13H2Z M5.5 5V2.7H10.5V5 M2 8H14 M7 8V9.5H9V8"
+        : root.name == "book" ? "M8 4C6 2.5 4 2.5 2 3V12C4 11.5 6 11.5 8 13C10 11.5 12 11.5 14 12V3C12 2.5 10 2.5 8 4V13"
+        : root.name == "chat" ? "M2.5 3H13.5V11H7L3.5 14V11H2.5Z M5 7H11"
+        : root.name == "chart" ? "M2.5 2.5V13.5H14 M5.5 11V8 M8.5 11V5 M11.5 11V3.5"
+        : root.name == "flag" ? "M3 14V2.5H12.8L10.8 5.5L12.8 8.5H3"
+        : root.name == "camera" ? "M2 5H5L6 3.5H10L11 5H14V13H2Z M10.5 9A2.5 2.5 0 1 0 5.5 9A2.5 2.5 0 1 0 10.5 9Z"
+        : root.name == "play" ? "M5 2.5L13 8L5 13.5Z"
+        : root.name == "microphone" ? "M6 4A2 2 0 0 1 10 4V8A2 2 0 0 1 6 8Z M4 7.5V8A4 4 0 0 0 12 8V7.5 M8 12V14 M6 14H10"
+        : root.name == "headphones" ? "M2 9V8A6 6 0 0 1 14 8V9 M2 9H5V13H3C2.4 13 2 12.6 2 12Z M14 9H11V13H13C13.6 13 14 12.6 14 12Z"
+        : root.name == "sun" ? "M11 8A3 3 0 1 0 5 8A3 3 0 1 0 11 8Z M8 1.5V3 M8 13V14.5 M1.5 8H3 M13 8H14.5 M3.4 3.4L4.4 4.4 M11.6 11.6L12.6 12.6 M3.4 12.6L4.4 11.6 M11.6 4.4L12.6 3.4"
+        : root.name == "moon" ? "M13.7 10.2A6 6 0 1 1 5.8 2.3A5.2 5.2 0 0 0 13.7 10.2Z"
+        : root.name == "cloud" ? "M4.5 12.5A3 3 0 1 1 4.6 6.5A3.6 3.6 0 0 1 11.6 6.7A3 3 0 0 1 11.7 12.5Z"
+        : root.name == "coffee" ? "M3 6H11V9.5A3.5 3.5 0 0 1 7.5 13H6.5A3.5 3.5 0 0 1 3 9.5Z M11 7H12A2 2 0 0 1 12 11H10.7 M6 2.5V4 M9 2.5V4"
+        : root.name == "location" ? "M12.5 6A4.5 4.5 0 1 0 3.5 6C3.5 9 8 14 8 14S12.5 9 12.5 6Z M9 6A1 1 0 1 0 7 6A1 1 0 1 0 9 6Z"
+        : root.name == "gift" ? "M2 6H14V8.5H2Z M3.5 8.5V14H12.5V8.5 M8 6V14 M8 6C3.5 6 3 2.5 5.2 2.5C6.6 2.5 8 4.7 8 6Z M8 6C12.5 6 13 2.5 10.8 2.5C9.4 2.5 8 4.7 8 6Z"
+        : root.name == "download" ? "M8 2V10 M5 7L8 10L11 7 M2.5 10V13.5H13.5V10"
+        : root.name == "lock" ? "M3.5 7H12.5V14H3.5Z M5.5 7V4.5A2.5 2.5 0 0 1 10.5 4.5V7 M8 10V11.5"
+        : root.name == "globe" ? "M14 8A6 6 0 1 0 2 8A6 6 0 0 0 14 8Z M2 8H14 M8 2C4.5 4.5 4.5 11.5 8 14C11.5 11.5 11.5 4.5 8 2Z"
         : "";
 }
 
@@ -104,7 +162,7 @@ export component ClassicButton inherits Rectangle {
     }
 
     private property <bool> pointed: root.enabled && (pointer.has-hover || keyboard.has-focus || root.emphasized);
-    private property <color> ink: root.primary ? DeskTheme.accent-ink : !root.enabled ? DeskTheme.dimmed
+    private property <color> ink: root.primary ? DeskTheme.on-accent : !root.enabled ? DeskTheme.dimmed
         : root.tint != DeskTheme.subtle ? root.tint
         : root.pointed ? DeskTheme.text : DeskTheme.subtle;
     private property <length> label-width: root.text == "" ? 0px : caption.preferred-width;
@@ -202,7 +260,7 @@ export component DeskButton inherits Rectangle {
         vertical-alignment: center;
         horizontal-alignment: center;
         color: !root.enabled ? DeskTheme.subtle
-            : root.primary && !pointer.has-hover && !pointer.pressed ? DeskTheme.accent-ink
+            : root.primary && !pointer.has-hover && !pointer.pressed ? DeskTheme.on-accent
             : root.destructive ? DeskTheme.danger
             : DeskTheme.text;
         font-size: 13px;

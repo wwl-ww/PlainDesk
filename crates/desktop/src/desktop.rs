@@ -1,3 +1,4 @@
+mod icon_picker;
 mod input;
 mod launch;
 mod options;
@@ -219,6 +220,7 @@ impl Session {
         );
         surface.partitions.set_vec(partitions);
         let workspace = self.app.workspace();
+        surface.sync_appearance(&workspace.preferences.appearance);
         let candidate = surface.layout_root(workspace);
         surface
             .split_handles
@@ -432,6 +434,7 @@ impl Session {
         }
         let layout = matches!(&command, Command::EditLayout(_));
         let resize = matches!(&command, Command::EditLayout(LayoutEdit::SetRatio { .. }));
+        let appearance = matches!(&command, Command::UpdateAppearance(_));
         let previous_main = layout.then(|| self.app.workspace().main_partition_id.clone());
         let rehost = match &command {
             Command::EditLayout(LayoutEdit::SetEnabled(_) | LayoutEdit::EnsureDisplay { .. }) => {
@@ -466,7 +469,12 @@ impl Session {
         if change.changed {
             let main_changed =
                 previous_main.is_some_and(|id| id != self.app.workspace().main_partition_id);
-            if rehost || main_changed {
+            if appearance {
+                let appearance = &self.app.workspace().preferences.appearance;
+                for surface in self.surfaces.values_mut() {
+                    surface.sync_appearance(appearance);
+                }
+            } else if rehost || main_changed {
                 if let Err(error) = self.reconcile() {
                     self.say(format!("更新桌面失败：{error}"), true);
                 }

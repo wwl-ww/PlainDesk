@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +66,31 @@ pub enum GridIcon {
     Calendar,
     Clock,
     Music,
+    Home,
+    Bookmark,
+    Pin,
+    Heart,
+    Mail,
+    Briefcase,
+    Book,
+    Chat,
+    Chart,
+    Flag,
+    Camera,
+    Play,
+    Microphone,
+    Headphones,
+    Sun,
+    Moon,
+    Cloud,
+    Coffee,
+    Location,
+    Gift,
+    Code,
+    Download,
+    Lock,
+    Globe,
+    Blank,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +109,8 @@ pub struct Memo {
     pub branch_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid_icon: Option<GridIcon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid_row: Option<String>,
 }
 
 impl Memo {
@@ -102,10 +129,14 @@ impl Memo {
             partition_id: None,
             branch_id: None,
             grid_icon: None,
+            grid_row: None,
         }
     }
 
     pub fn preview(&self) -> &str {
+        if self.is_grid_spacer() {
+            return "空白图标";
+        }
         let source = self
             .title
             .as_deref()
@@ -132,18 +163,23 @@ impl Memo {
 
     pub(crate) fn matches(&self, query: &str) -> bool {
         query.is_empty()
-            || self
-                .title
-                .as_ref()
-                .is_some_and(|title| contains_lowercase(title, query))
-            || (self.kind != MemoKind::Folder && contains_lowercase(&self.text, query))
-            || self.kind.label().contains(query)
-            || (self.kind == MemoKind::Script
-                && match self.shell {
-                    ScriptShell::Cmd => "cmd",
-                    ScriptShell::PowerShell => "powershell",
-                }
-                .contains(query))
+            || (!self.is_grid_spacer()
+                && (self
+                    .title
+                    .as_ref()
+                    .is_some_and(|title| contains_lowercase(title, query))
+                    || (self.kind != MemoKind::Folder && contains_lowercase(&self.text, query))
+                    || self.kind.label().contains(query)
+                    || (self.kind == MemoKind::Script
+                        && match self.shell {
+                            ScriptShell::Cmd => "cmd",
+                            ScriptShell::PowerShell => "powershell",
+                        }
+                        .contains(query))))
+    }
+
+    pub fn is_grid_spacer(&self) -> bool {
+        self.grid_icon == Some(GridIcon::Blank)
     }
 }
 
@@ -255,6 +291,14 @@ pub struct Partition {
     pub branches: Vec<Branch>,
     pub active_branch_id: Option<String>,
     pub split: Option<PartitionSplit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grid_rows: Vec<GridLayoutRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GridLayoutRow {
+    pub id: String,
+    pub branch_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -280,6 +324,7 @@ impl Partition {
             branches: Vec::new(),
             active_branch_id: None,
             split: None,
+            grid_rows: Vec::new(),
         }
     }
 
@@ -355,6 +400,8 @@ pub struct Preferences {
     pub reference_display_id: Option<String>,
     pub open_folders: Vec<String>,
     pub open_reference_folders: Vec<String>,
+    #[serde(default)]
+    pub appearance: crate::Appearance,
 }
 
 impl Default for Preferences {
@@ -371,6 +418,7 @@ impl Default for Preferences {
             reference_display_id: None,
             open_folders: Vec::new(),
             open_reference_folders: Vec::new(),
+            appearance: crate::Appearance::default(),
         }
     }
 }
@@ -381,6 +429,7 @@ impl Preferences {
         self.list_width = self.list_width.clamp(420, 1200);
         self.tab_width = self.tab_width.clamp(2, 8);
         self.reference_width = self.reference_width.clamp(220, 520);
+        self.appearance.normalize();
     }
 }
 
@@ -432,7 +481,7 @@ impl Workspace {
         let query = query.trim().to_lowercase();
         self.memos
             .iter()
-            .filter(|memo| memo.matches(&query))
+            .filter(|memo| !memo.is_grid_spacer() && memo.matches(&query))
             .collect()
     }
 
@@ -479,19 +528,54 @@ impl Workspace {
                 .recorded_owner(memo)
                 .filter(|id| owned.contains(id))
                 .unwrap_or(&self.main_partition_id);
-            owner == partition.id && self.branch_of(memo, partition) == branch
+            owner == partition.id
+                && self.branch_of(memo, partition) == branch
+                && (!memo.is_grid_spacer() || memo.partition_id.as_deref() == Some(&partition.id))
         })
+    }
+
+    pub(crate) fn ordered_grid_entries<'a>(
+        &'a self,
+        partition: &'a Partition,
+        branch: Option<&'a str>,
+    ) -> Vec<&'a Memo> {
+        let mut entries: Vec<_> = self.entries_in_branch(partition, branch).collect();
+        if !partition.grid_rows.is_empty() {
+            let ranks: HashMap<_, _> = partition
+                .grid_rows
+                .iter()
+                .filter(|row| row.branch_id.as_deref() == branch)
+                .enumerate()
+                .map(|(index, row)| (row.id.as_str(), index + 1))
+                .collect();
+            entries.sort_by_key(|memo| {
+                memo.grid_row
+                    .as_deref()
+                    .and_then(|id| ranks.get(id))
+                    .copied()
+                    .unwrap_or(0)
+            });
+        }
+        entries
     }
 
     /// Selects entries matching the pane and current branch or its collection source.
     pub fn entries_for<'a>(&'a self, partition: &'a Partition, query: &str) -> Vec<&'a Memo> {
         let query = query.trim().to_lowercase();
         let active = partition.active_branch().map(|branch| branch.id.as_str());
-        let basics = self.memos.iter().filter(|memo| memo.matches(&query));
+        let basics = self
+            .memos
+            .iter()
+            .filter(|memo| !memo.is_grid_spacer() && memo.matches(&query));
         match partition.kind {
-            PartitionKind::Notes | PartitionKind::Grid => self
-                .entries_in_branch(partition, active)
+            PartitionKind::Grid => self
+                .ordered_grid_entries(partition, active)
+                .into_iter()
                 .filter(|memo| memo.matches(&query))
+                .collect(),
+            PartitionKind::Notes => self
+                .entries_in_branch(partition, active)
+                .filter(|memo| !memo.is_grid_spacer() && memo.matches(&query))
                 .collect(),
             PartitionKind::View if partition.source == PartitionContent::Favorites => {
                 let ids: HashSet<&str> = self

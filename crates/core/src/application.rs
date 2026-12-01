@@ -1,6 +1,6 @@
 use crate::{
-    Branch, GridIcon, LayoutEdit, Memo, MemoColor, MemoKind, Partition, PartitionKind, Preferences,
-    ScriptShell, Workspace, folders,
+    Appearance, Branch, GridIcon, GridLayoutRow, LayoutEdit, Memo, MemoColor, MemoKind, Partition,
+    PartitionKind, Preferences, ScriptShell, Workspace, folders,
 };
 use uuid::Uuid;
 
@@ -25,6 +25,21 @@ pub enum Command {
         kind: MemoKind,
         shell: ScriptShell,
         grid_tile: Option<GridTile>,
+        grid_placement: Option<GridPlacement>,
+    },
+    AddGridRow {
+        partition_id: String,
+        branch_id: Option<String>,
+    },
+    RemoveEmptyGridRow {
+        partition_id: String,
+        branch_id: Option<String>,
+        row_id: String,
+    },
+    InsertGridSpacer {
+        partition_id: String,
+        branch_id: Option<String>,
+        placement: GridPlacement,
     },
     DeleteMemo {
         memo_id: String,
@@ -46,6 +61,7 @@ pub enum Command {
     },
     EditLayout(LayoutEdit),
     UpdatePreferences(Preferences),
+    UpdateAppearance(Appearance),
     ToggleFolder {
         memo_id: String,
         reference: bool,
@@ -75,6 +91,12 @@ pub enum GridTile {
     Short(GridIcon),
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct GridPlacement {
+    pub row_id: Option<String>,
+    pub after_entry: Option<String>,
+}
+
 struct MemoEdit {
     partition_id: String,
     branch_id: Option<String>,
@@ -84,6 +106,7 @@ struct MemoEdit {
     kind: MemoKind,
     shell: ScriptShell,
     grid_tile: Option<GridTile>,
+    grid_placement: Option<GridPlacement>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -113,6 +136,8 @@ pub enum DomainError {
     MemoOutsidePartition,
     EmptyMemo,
     InvalidTitle,
+    InvalidGridRow,
+    GridRowNotEmpty,
     CannotCopyMemo,
     NotAFolder,
     ScriptChanged,
@@ -136,6 +161,8 @@ impl std::fmt::Display for DomainError {
             Self::MemoOutsidePartition => "此分区或分支中找不到该条目。",
             Self::EmptyMemo => "请输入正文。",
             Self::InvalidTitle => "标题请填写一行。",
+            Self::InvalidGridRow => "找不到这个栅格行。",
+            Self::GridRowNotEmpty => "请先移除这一行的图标。",
             Self::CannotCopyMemo => "此条目无法复制。",
             Self::NotAFolder => "条目已移除或已经不是文件夹。",
             Self::ScriptChanged => "脚本已变更，请重新核对。",
@@ -227,6 +254,7 @@ impl Application {
                 kind,
                 shell,
                 grid_tile,
+                grid_placement,
             } => (
                 self.save_memo(MemoEdit {
                     partition_id,
@@ -237,9 +265,62 @@ impl Application {
                     kind,
                     shell,
                     grid_tile,
+                    grid_placement,
                 })?,
                 None,
             ),
+            Command::AddGridRow {
+                partition_id,
+                branch_id,
+            } => {
+                self.grid_partition(&partition_id, branch_id.as_deref())?;
+                let row = GridLayoutRow {
+                    id: Uuid::new_v4().to_string(),
+                    branch_id,
+                };
+                self.workspace
+                    .partition_mut(&partition_id)
+                    .unwrap()
+                    .grid_rows
+                    .push(row);
+                (true, None)
+            }
+            Command::RemoveEmptyGridRow {
+                partition_id,
+                branch_id,
+                row_id,
+            } => {
+                let partition = self.grid_partition(&partition_id, branch_id.as_deref())?;
+                self.validate_grid_row(partition, branch_id.as_deref(), &row_id)?;
+                if self
+                    .workspace
+                    .entries_in_branch(partition, branch_id.as_deref())
+                    .any(|memo| memo.grid_row.as_deref() == Some(&row_id))
+                {
+                    return Err(DomainError::GridRowNotEmpty);
+                }
+                self.workspace
+                    .partition_mut(&partition_id)
+                    .unwrap()
+                    .grid_rows
+                    .retain(|row| row.id != row_id);
+                (true, None)
+            }
+            Command::InsertGridSpacer {
+                partition_id,
+                branch_id,
+                placement,
+            } => {
+                let partition = self.grid_partition(&partition_id, branch_id.as_deref())?;
+                let index = self.grid_insert_index(partition, branch_id.as_deref(), &placement)?;
+                let mut spacer = Memo::new(String::new());
+                spacer.partition_id = Some(partition_id);
+                spacer.branch_id = branch_id;
+                spacer.grid_row = placement.row_id;
+                spacer.grid_icon = Some(GridIcon::Blank);
+                self.workspace.memos.insert(index, spacer);
+                (true, None)
+            }
             Command::DeleteMemo { memo_id } => {
                 let index = self.find_memo(&memo_id)?;
                 self.workspace.memos.remove(index);
@@ -260,13 +341,15 @@ impl Application {
             Command::InteractMemo { memo_id } => self.interact(&memo_id)?,
             Command::CopyMemo { memo_id } => {
                 let memo = &self.workspace.memos[self.find_memo(&memo_id)?];
-                if matches!(memo.kind, MemoKind::Folder | MemoKind::Tip) {
+                if memo.is_grid_spacer() || matches!(memo.kind, MemoKind::Folder | MemoKind::Tip) {
                     return Err(DomainError::CannotCopyMemo);
                 }
                 (false, Some(Effect::CopyText(memo.text.clone())))
             }
             Command::SetFavorite { memo_id, favorite } => {
-                self.find_memo(&memo_id)?;
+                if self.workspace.memos[self.find_memo(&memo_id)?].is_grid_spacer() {
+                    return Err(DomainError::ReadOnlyPartition);
+                }
                 let favorites = &mut self.workspace.preferences.favorites;
                 let changed = favorites.contains(&memo_id) != favorite;
                 if changed {
@@ -285,6 +368,9 @@ impl Application {
             } => {
                 let index = self.find_memo(&memo_id)?;
                 let memo = &mut self.workspace.memos[index];
+                if memo.is_grid_spacer() {
+                    return Err(DomainError::ReadOnlyPartition);
+                }
                 let changed = memo.color != color || memo.emphasized != emphasized;
                 memo.color = color;
                 memo.emphasized = emphasized;
@@ -292,6 +378,13 @@ impl Application {
             }
             Command::EditLayout(edit) => (self.workspace.edit_layout(edit)?, None),
             Command::UpdatePreferences(preferences) => (self.update_preferences(preferences), None),
+            Command::UpdateAppearance(mut appearance) => {
+                appearance.normalize();
+                let current = &mut self.workspace.preferences.appearance;
+                let changed = appearance != *current;
+                *current = appearance;
+                (changed, None)
+            }
             Command::ToggleFolder { memo_id, reference } => {
                 (self.toggle_folder(memo_id, reference)?, None)
             }
@@ -348,6 +441,56 @@ impl Application {
             .ok_or(DomainError::UnknownMemo)
     }
 
+    fn grid_partition(&self, id: &str, branch: Option<&str>) -> Result<&Partition, DomainError> {
+        let partition = self
+            .workspace
+            .partition(id)
+            .ok_or(DomainError::UnknownPartition)?;
+        if partition.kind != PartitionKind::Grid {
+            return Err(DomainError::ReadOnlyPartition);
+        }
+        validate_branch(partition, branch)?;
+        Ok(partition)
+    }
+
+    fn validate_grid_row(
+        &self,
+        partition: &Partition,
+        branch: Option<&str>,
+        id: &str,
+    ) -> Result<(), DomainError> {
+        if partition
+            .grid_rows
+            .iter()
+            .any(|row| row.id == id && row.branch_id.as_deref() == branch)
+        {
+            return Ok(());
+        }
+        Err(DomainError::InvalidGridRow)
+    }
+
+    fn grid_insert_index(
+        &self,
+        partition: &Partition,
+        branch: Option<&str>,
+        placement: &GridPlacement,
+    ) -> Result<usize, DomainError> {
+        if let Some(row_id) = placement.row_id.as_deref() {
+            self.validate_grid_row(partition, branch, row_id)?;
+        }
+        let Some(anchor) = placement.after_entry.as_deref() else {
+            return Ok(self.workspace.memos.len());
+        };
+        let index = self.find_memo(anchor)?;
+        let memo = &self.workspace.memos[index];
+        if self.workspace.owner_of(memo) != partition.id
+            || self.workspace.branch_of(memo, partition) != branch
+        {
+            return Err(DomainError::MemoOutsidePartition);
+        }
+        Ok(index + 1)
+    }
+
     fn save_memo(&mut self, edit: MemoEdit) -> Result<bool, DomainError> {
         let MemoEdit {
             partition_id,
@@ -358,6 +501,7 @@ impl Application {
             kind,
             shell,
             grid_tile,
+            grid_placement,
         } = edit;
         let title = title.trim();
         if title.contains(['\r', '\n']) {
@@ -375,6 +519,11 @@ impl Application {
             .map(|id| self.find_memo(id))
             .transpose()?;
         let original = index.map(|index| &self.workspace.memos[index]);
+        if original.is_some_and(Memo::is_grid_spacer)
+            || grid_tile == Some(GridTile::Short(GridIcon::Blank))
+        {
+            return Err(DomainError::ReadOnlyPartition);
+        }
         if partition.kind.owns_entries() {
             validate_branch(partition, branch_id.as_deref())?;
             if (self.workspace.partitions_enabled || branch_id.is_some())
@@ -395,12 +544,20 @@ impl Application {
             return Err(DomainError::MemoOutsidePartition);
         }
 
+        let insertion = match (&grid_placement, original) {
+            (Some(placement), None) if partition.kind == PartitionKind::Grid => {
+                self.grid_insert_index(partition, branch_id.as_deref(), placement)?
+            }
+            (Some(_), _) => return Err(DomainError::InvalidGridRow),
+            (None, _) => self.workspace.memos.len(),
+        };
         let mut updated = original
             .cloned()
             .unwrap_or_else(|| Memo::new(String::new()));
         if original.is_none() {
             updated.partition_id = Some(partition_id);
             updated.branch_id = branch_id;
+            updated.grid_row = grid_placement.and_then(|placement| placement.row_id);
         }
         updated.kind = kind;
         updated.shell = if kind == MemoKind::Script {
@@ -432,7 +589,7 @@ impl Application {
         if let Some(index) = index {
             self.workspace.memos[index] = updated;
         } else {
-            self.workspace.memos.push(updated);
+            self.workspace.memos.insert(insertion, updated);
         }
         Ok(true)
     }
@@ -471,16 +628,26 @@ impl Application {
     fn move_memo(&mut self, id: &str, position: MemoPosition) -> Result<bool, DomainError> {
         let source = self.find_memo(id)?;
         let memo = &self.workspace.memos[source];
-        let entries = if self.workspace.partitions_enabled {
+        let (entries, grid) = if self.workspace.partitions_enabled {
             let owner = self.workspace.owner_of(memo);
             let pane = self
                 .workspace
                 .partition(owner)
                 .ok_or(DomainError::UnknownPartition)?;
             let branch = self.workspace.branch_of(memo, pane);
-            self.workspace.entries_in_branch(pane, branch).collect()
+            if pane.kind == PartitionKind::Grid {
+                (self.workspace.ordered_grid_entries(pane, branch), true)
+            } else {
+                (
+                    self.workspace
+                        .entries_in_branch(pane, branch)
+                        .filter(|memo| !memo.is_grid_spacer())
+                        .collect(),
+                    false,
+                )
+            }
         } else {
-            self.workspace.entries_without_partitions("")
+            (self.workspace.entries_without_partitions(""), false)
         };
         let rows = folders::rows(entries, &[], "");
         let Some(index) = rows.iter().position(|row| row.memo.id == id) else {
@@ -495,15 +662,24 @@ impl Application {
         if index == destination {
             return Ok(false);
         }
-        let target = self.find_memo(&rows[destination].memo.id)?;
-        let memo = self.workspace.memos.remove(source);
-        self.workspace.memos.insert(target, memo);
+        let neighbor = rows[destination].memo;
+        let target = self.find_memo(&neighbor.id)?;
+        let target_row = neighbor.grid_row.clone();
+        let mut memo = self.workspace.memos.remove(source);
+        if grid {
+            memo.grid_row = target_row;
+        }
+        let insertion = target - usize::from(source < target) + usize::from(index < destination);
+        self.workspace.memos.insert(insertion, memo);
         Ok(true)
     }
 
     fn interact(&mut self, id: &str) -> Result<(bool, Option<Effect>), DomainError> {
         let index = self.find_memo(id)?;
         let memo = &mut self.workspace.memos[index];
+        if memo.is_grid_spacer() {
+            return Ok((false, None));
+        }
         let effect = match memo.kind {
             MemoKind::Memo => Effect::CopyText(memo.text.clone()),
             MemoKind::Link | MemoKind::Software | MemoKind::File => Effect::Open {

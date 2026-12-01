@@ -1,11 +1,97 @@
 use std::fs;
 
 use plaindesk_core::{
-    Application, Branch, Command, LayoutEdit, Memo, MemoKind, PartitionKind, SplitDirection,
-    Workspace,
+    Application, Branch, Command, GridIcon, GridPlacement, GridTile, LayoutEdit, Memo, MemoKind,
+    PartitionKind, ScriptShell, SplitDirection, Workspace,
 };
 use plaindesk_storage::WorkspaceStore;
 use serde_json::{Value, json};
+
+#[test]
+fn saves_grid_rows_and_spacers_without_empty_body_files() {
+    let data = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::default();
+    let partition_id = workspace.main_partition_id.clone();
+    workspace.layouts.get_mut("").unwrap().kind = PartitionKind::Grid;
+    let mut app = Application::new(workspace);
+    app.dispatch(Command::CreateBranch {
+        partition_id: partition_id.clone(),
+        name: "板面".into(),
+    })
+    .unwrap();
+    let partition = || partition_id.clone();
+    let branch_id = app
+        .workspace()
+        .partition(&partition_id)
+        .unwrap()
+        .active_branch_id
+        .clone();
+    let branch = || branch_id.clone();
+    for _ in 0..2 {
+        app.dispatch(Command::AddGridRow {
+            partition_id: partition(),
+            branch_id: branch(),
+        })
+        .unwrap();
+    }
+    let row_id = app.workspace().partition(&partition_id).unwrap().grid_rows[0]
+        .id
+        .clone();
+    let save = |title: &str, after_entry| Command::SaveMemo {
+        partition_id: partition(),
+        branch_id: branch(),
+        memo_id: None,
+        title: title.into(),
+        text: format!("{title}正文"),
+        kind: MemoKind::Memo,
+        shell: ScriptShell::PowerShell,
+        grid_tile: Some(GridTile::Short(GridIcon::Star)),
+        grid_placement: Some(GridPlacement {
+            row_id: Some(row_id.clone()),
+            after_entry,
+        }),
+    };
+    app.dispatch(save("第一个", None)).unwrap();
+    let first_id = app.workspace().memos[0].id.clone();
+    app.dispatch(save("第二个", Some(first_id.clone())))
+        .unwrap();
+    app.dispatch(Command::InsertGridSpacer {
+        partition_id: partition(),
+        branch_id: branch(),
+        placement: GridPlacement {
+            row_id: Some(row_id.clone()),
+            after_entry: Some(first_id),
+        },
+    })
+    .unwrap();
+
+    let store = WorkspaceStore::new(data.path().into(), None);
+    store.save(app.revision(), app.workspace()).unwrap();
+    let entries = app.workspace().memos.as_slice();
+    assert_eq!(entries[0].preview(), "第一个");
+    assert!(entries[1].is_grid_spacer());
+    assert_eq!(entries[2].preview(), "第二个");
+    let branch_dir = data
+        .path()
+        .join("partitions")
+        .join(&partition_id)
+        .join(branch_id.unwrap());
+    assert!(!branch_dir.join(format!("{}.txt", entries[1].id)).exists());
+    assert_eq!(
+        fs::read_to_string(branch_dir.join(format!("{}.txt", entries[2].id))).unwrap(),
+        "第二个正文"
+    );
+    drop(store);
+
+    let loaded = WorkspaceStore::new(data.path().into(), None)
+        .load()
+        .unwrap();
+    assert_eq!(loaded.workspace, *app.workspace());
+    let pane = loaded.workspace.partition(&partition_id).unwrap();
+    assert_eq!(pane.grid_rows.len(), 2);
+    assert_eq!(loaded.workspace.entries_for(pane, "").len(), 3);
+    assert_eq!(loaded.workspace.entries_for(pane, "正文").len(), 2);
+}
 
 #[test]
 fn migrates_v1_into_partition_branch_and_folder_directories() {

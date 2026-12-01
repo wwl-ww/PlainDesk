@@ -148,7 +148,7 @@ pub(crate) fn rows<'a>(
 fn folder_members<'a>(entries: &[&'a Memo]) -> HashMap<&'a str, Vec<&'a Memo>> {
     let entry_index: HashMap<_, _> = entries
         .iter()
-        .filter(|memo| memo.kind != MemoKind::Folder)
+        .filter(|memo| memo.kind != MemoKind::Folder && !memo.is_grid_spacer())
         .map(|memo| (memo.id.as_str(), *memo))
         .collect();
     let mut assigned = HashSet::new();

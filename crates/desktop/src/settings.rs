@@ -1,3 +1,5 @@
+pub mod appearance;
+
 use plaindesk_core::{PartitionContent, PartitionKind, ReferencePlacement};
 
 pub fn reference_name(placement: ReferencePlacement) -> &'static str {

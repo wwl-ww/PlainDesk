@@ -15,7 +15,7 @@ use slint::{Color, Image, ModelRc, SharedString, VecModel};
 
 mod grid;
 mod image_layout;
-pub use grid::{grid_icons, pack_grid, parse_grid_tile};
+pub use grid::{grid_icon_label, grid_icons, pack_grid, parse_grid_tile};
 pub use image_layout::{ImageViewport, fit_image_partition};
 
 pub fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
@@ -170,6 +170,18 @@ impl Projection {
             picture: picture_placement(partition.image_presentation),
             branches,
             active_branch,
+            grid_rows: if partition.kind == PartitionKind::Grid {
+                model(
+                    partition
+                        .grid_rows
+                        .iter()
+                        .filter(|row| row.branch_id == partition.active_branch_id)
+                        .map(|row| row.id.as_str().into())
+                        .collect(),
+                )
+            } else {
+                Default::default()
+            },
             entries: entry_rows(
                 workspace,
                 workspace.entries_for(partition, ""),
@@ -512,11 +524,12 @@ fn entry(row: &FolderRow<'_>, favorite: bool, query: &str) -> EntryView {
             .map(grid::icon_key)
             .unwrap_or_default()
             .into(),
+        grid_row_id: memo.grid_row.as_deref().unwrap_or_default().into(),
     }
 }
 
 fn memo_preview(memo: &Memo, query: &str) -> SharedString {
-    if memo.kind == MemoKind::Folder {
+    if memo.kind == MemoKind::Folder || memo.is_grid_spacer() {
         return memo.preview().into();
     }
     let source = memo

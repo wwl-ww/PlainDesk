@@ -25,9 +25,13 @@ impl Workspace {
             if !valid_id(&memo.id) || !memo_ids.insert(&memo.id) {
                 return Err(format!("备忘 ID 无效或重复 {}。", memo.id));
             }
-            for id in [memo.partition_id.as_deref(), memo.branch_id.as_deref()]
-                .into_iter()
-                .flatten()
+            for id in [
+                memo.partition_id.as_deref(),
+                memo.branch_id.as_deref(),
+                memo.grid_row.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
             {
                 if !valid_id(id) {
                     return Err(format!("备忘 {} 的归属 ID 无效。", memo.id));
@@ -35,6 +39,9 @@ impl Workspace {
             }
             if memo.completed && memo.kind != MemoKind::Todo {
                 return Err(format!("备忘 {} 的完成状态无效。", memo.id));
+            }
+            if memo.is_grid_spacer() && (memo.kind != MemoKind::Memo || !memo.text.is_empty()) {
+                return Err(format!("空白图标 {} 包含条目内容。", memo.id));
             }
         }
         let prefs = &self.preferences;
@@ -95,6 +102,18 @@ fn validate_tree<'a>(
             .is_some_and(|id| !branches.contains(id))
         {
             return Err(format!("分区 {} 的当前分支不存在。", partition.id));
+        }
+        let mut rows = HashSet::new();
+        for row in &partition.grid_rows {
+            if !valid_id(&row.id)
+                || !rows.insert(&row.id)
+                || row
+                    .branch_id
+                    .as_deref()
+                    .is_some_and(|id| !branches.contains(id))
+            {
+                return Err(format!("分区 {} 的栅格行 {} 无效。", partition.id, row.id));
+            }
         }
     }
     Ok(())

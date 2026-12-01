@@ -123,7 +123,7 @@ export component PromptCaption inherits Rectangle {
         width: root.brand-width;
         height: 34px;
         text: "PlainDesk";
-        color: DeskTheme.accent-ink;
+        color: DeskTheme.prompt-text;
         font-family: DeskTheme.mono-font;
         font-size: 18.67px;
         font-weight: 700;
@@ -272,12 +272,14 @@ export component EntryRow inherits Rectangle {
     callback move(string);
 
     height: max(46px, ceil(root.text-size * 1.17 / 1px) * 1px + 23px);
-    background: root.grid-tile ? (root.entry.folder-member ? DeskTheme.accent-ink : DeskTheme.surface) : DeskTheme.background;
+    background: root.grid-tile ? (root.spacer ? transparent
+        : root.entry.folder-member ? DeskTheme.accent-ink : DeskTheme.grid-tile) : DeskTheme.pane;
     border-radius: root.grid-tile ? 7px : 0px;
-    border-width: root.grid-tile ? 1px : 0px;
+    border-width: root.grid-tile && (!root.spacer || keyboard.has-focus || pointer.has-hover) ? 1px : 0px;
     border-color: root.grid-tile && keyboard.has-focus ? DeskTheme.accent : DeskTheme.divider;
 
     private property <bool> compact: root.width < 200px;
+    private property <bool> spacer: root.entry.grid-icon == "blank";
     private property <bool> short-tile: root.grid-tile && root.entry.grid-icon != "";
     private property <bool> show-grid-menu: root.grid-tile && !root.short-tile
         && root.width >= root.text-size * 4 + 74px;
@@ -307,11 +309,14 @@ export component EntryRow inherits Rectangle {
         width: max(0px, root.preview-width - self.x);
         height: max(0px, parent.height - 1px);
         accessible-role: button;
-        accessible-label: root.entry.label + "：" + root.entry.preview
+        accessible-label: root.spacer ? "空白图标" : root.entry.label + "：" + root.entry.preview
             + (root.entry.kind == "todo" ? (root.entry.completed ? "，已完成" : "，未完成") : "")
             + (root.grid-tile && root.entry.folder-member ? "，文件夹内" : "");
         accessible-id: "entry-" + root.entry.id;
-        accessible-action-default => { root.activate(); }
+        accessible-action-default => {
+            if (root.spacer && !root.ordering) { root.open-actions(); }
+            else if (!root.spacer) { root.activate(); }
+        }
 
         Rectangle {
             x: 1px;
@@ -329,7 +334,7 @@ export component EntryRow inherits Rectangle {
             height: max(0px, parent.height - 12px);
             background: keyboard.has-focus ? DeskTheme.accent : root.text-ink;
         }
-        if root.inline-type: ClassicIcon {
+        if root.inline-type && !root.spacer: ClassicIcon {
             name: root.short-tile ? root.entry.grid-icon : root.type-icon;
             x: root.short-tile ? (parent.width - self.width) / 2 : 10px;
             y: (parent.height - self.height) / 2;
@@ -357,7 +362,8 @@ export component EntryRow inherits Rectangle {
         keyboard := FocusScope {
             key-pressed(event) => {
                 if (event.text == Key.Return || event.text == Key.Space) {
-                    root.activate();
+                    if (root.spacer && !root.ordering) { root.open-actions(); }
+                    else if (!root.spacer) { root.activate(); }
                     return accept;
                 }
                 if (!root.ordering && event.modifiers.shift && event.text == Key.F10) {
@@ -368,8 +374,8 @@ export component EntryRow inherits Rectangle {
             }
         }
         pointer := TouchArea {
-            mouse-cursor: MouseCursor.pointer;
-            clicked => { keyboard.focus(); root.activate(); }
+            mouse-cursor: root.spacer ? MouseCursor.default : MouseCursor.pointer;
+            clicked => { keyboard.focus(); if (!root.spacer) { root.activate(); } }
             pointer-event(event) => {
                 if (!root.ordering && event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
                     root.open-actions();
@@ -379,7 +385,7 @@ export component EntryRow inherits Rectangle {
     }
 
     type-meta := ClassicIcon {
-        visible: !root.grid-tile && (!root.compact || root.ordering) && root.feedback != "copied";
+        visible: !root.spacer && !root.grid-tile && (!root.compact || root.ordering) && root.feedback != "copied";
         x: root.preview-width + 11px;
         y: (root.height - 16px) / 2 - (root.feedback == "" ? 0px : 9px);
         name: root.type-icon;
@@ -439,8 +445,8 @@ export component EntryRow inherits Rectangle {
     actions := PopupWindow {
         x: root.grid-tile ? max(0px, root.width - 38px) : root.width + 8px;
         y: root.grid-tile ? root.height + 3px : (root.height - 38px) / 2;
-        width: 38px;
-        height: root.choosing-color ? 278px : (root.entry.kind == "tip" || root.entry.kind == "folder" ? 5 : 6)
+        width: root.spacer ? 154px : 38px;
+        height: root.spacer ? 38px : root.choosing-color ? 278px : (root.entry.kind == "tip" || root.entry.kind == "folder" ? 5 : 6)
             * 40px + (root.collection ? 0px : 40px) - 2px;
         close-policy: close-on-click-outside;
         Rectangle {
@@ -455,7 +461,13 @@ export component EntryRow inherits Rectangle {
                     }
                     return reject;
                 }
-                if !root.choosing-color: VerticalLayout {
+                if root.spacer: BranchMenuItem {
+                    text: "移除空白图标";
+                    height: 38px;
+                    init => { self.focus(); }
+                    clicked => { actions.close(); root.remove(); }
+                }
+                if !root.spacer && !root.choosing-color: VerticalLayout {
                     padding: 0px;
                     spacing: 2px;
                     ClassicButton {
@@ -535,6 +547,70 @@ export component EntryRow inherits Rectangle {
     if !root.grid-tile: Rectangle { y: parent.height - 1px; height: 1px; background: DeskTheme.divider; }
 }
 
+component GridRowActions inherits Rectangle {
+    in property <bool> empty;
+    in property <bool> row-hovered;
+    callback add-entry(bool);
+    callback add-spacer();
+    callback remove-row();
+
+    width: root.empty ? 96px : 36px;
+    height: 38px;
+    trigger := ClassicButton {
+        opacity: root.empty || root.row-hovered || self.has-focus || menu.is-open ? 1 : 0;
+        icon: root.empty ? "" : "add";
+        icon-size: root.empty ? 0px : 16px;
+        text: root.empty ? "添加内容" : "";
+        label: "在行尾添加";
+        radius: 7px;
+        emphasized: menu.is-open;
+        accessible-expandable: true;
+        accessible-expanded: menu.is-open;
+        clicked => { if (menu.is-open) { menu.close(); } else { menu.show(); } }
+    }
+    menu := PopupWindow {
+        x: max(-root.x, root.width - self.width);
+        y: root.height + 3px;
+        width: 158px;
+        height: root.empty ? 134px : 102px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: DeskTheme.surface;
+            border-color: DeskTheme.divider;
+            border-width: 1px;
+            border-radius: 7px;
+            FocusScope {
+                focus-on-tab-navigation: false;
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape) { menu.close(); trigger.focus(); return accept; }
+                    return reject;
+                }
+                VerticalLayout {
+                    padding: 4px;
+                    spacing: 2px;
+                    BranchMenuItem {
+                        text: "添加短栅格图标";
+                        init => { self.focus(); }
+                        clicked => { menu.close(); root.add-entry(true); }
+                    }
+                    BranchMenuItem {
+                        text: "添加长栅格";
+                        clicked => { menu.close(); root.add-entry(false); }
+                    }
+                    BranchMenuItem {
+                        text: "添加空白图标";
+                        clicked => { menu.close(); root.add-spacer(); }
+                    }
+                    if root.empty: BranchMenuItem {
+                        text: "移除空行";
+                        clicked => { menu.close(); root.remove-row(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component PartitionPane inherits Rectangle {
     in property <PartitionView> partition;
     in property <length> text-size;
@@ -557,16 +633,25 @@ export component PartitionPane inherits Rectangle {
     callback emphasis-entry(string);
     callback move-entry(string, string);
     callback add-entry();
+    callback add-grid-entry(string, string, bool);
+    callback edit-grid-layout(string, string, string);
     callback search-toggle();
     callback clear-search();
-    pure callback pack-grid([EntryView], int) -> [GridRow];
+    pure callback pack-grid([EntryView], [string], int) -> [GridRow];
 
     private property <bool> ordering;
     private property <bool> grid-layout: root.partition.kind == "grid" && !root.ordering;
+    private property <bool> grid-controls: root.grid-layout && !root.searching;
+    private property <length> row-action-space: root.grid-controls ? 42px : 0px;
+    private property <bool> show-add-row-label: root.width >= 400px;
+    private property <length> add-row-width: root.grid-controls ? (root.show-add-row-label ? 108px : 38px) : 0px;
     private property <bool> collection: root.partition.kind == "view";
     private property <bool> has-sort: !root.collection && root.partition.entries.length > 1;
+    private property <bool> show-add-entry: !root.collection && root.partition.kind != "grid";
     private property <bool> header-status: root.width >= 650px;
-    private property <length> actions-width: root.ordering ? 88px : root.collection ? 38px : root.has-sort ? 122px : 80px;
+    private property <length> actions-width: root.ordering ? 88px : 38px
+        + (root.has-sort ? 42px : 0px) + (root.show-add-entry ? 42px : 0px)
+        + (root.grid-controls ? root.add-row-width + 4px : 0px);
     private property <length> action-left: max(0px, root.width - root.actions-width);
     private property <length> caption-width: max(0px, root.action-left - (root.header-status ? 155px : 12px));
     private property <bool> stack-header: root.partition.title != "" && root.caption-width
@@ -576,15 +661,16 @@ export component PartitionPane inherits Rectangle {
     private property <length> grid-gap: root.grid-layout ? 6px : 0px;
     private property <length> minimum-tile-width: max(52px, (root.text-size * 4 + 66px) / 3);
     private property <int> columns: root.grid-layout
-        ? max(1, floor((root.width - 12px + root.grid-gap) / (root.minimum-tile-width + root.grid-gap))) : 1;
-    private property <[GridRow]> packed-grid: root.grid-layout ? root.pack-grid(root.partition.entries, root.columns) : [];
+        ? max(1, floor((root.width - root.row-action-space - 12px + root.grid-gap) / (root.minimum-tile-width + root.grid-gap))) : 1;
+    private property <[GridRow]> packed-grid: root.grid-layout ? root.pack-grid(root.partition.entries,
+        root.searching ? [] : root.partition.grid-rows, root.columns) : [];
     private property <int> rows: root.grid-layout ? root.packed-grid.length : root.partition.entries.length;
     private property <length> tile-height: root.grid-layout
         ? max(48px, ceil(root.text-size * 1.17 / 1px) * 1px + 16px)
         : max(46px, ceil(root.text-size * 1.17 / 1px) * 1px + 23px);
     private property <length> row-height: root.tile-height + root.grid-gap;
 
-    background: DeskTheme.background;
+    background: DeskTheme.pane;
 
     if root.partition.kind == "image" && root.partition.image.width > 0: PictureFrame {
         x: 0px;
@@ -639,7 +725,14 @@ export component PartitionPane inherits Rectangle {
                 label: "排序";
                 clicked => { root.clear-search(); root.ordering = true; }
             }
-            if !root.ordering && !root.collection: ClassicButton {
+            if root.grid-controls: ClassicButton {
+                width: root.add-row-width;
+                icon: "add-row";
+                text: root.show-add-row-label ? "新增一行" : "";
+                label: "新增一行";
+                clicked => { root.edit-grid-layout("add-row", "", ""); }
+            }
+            if !root.ordering && root.show-add-entry: ClassicButton {
                 width: 38px;
                 icon: "add";
                 label: "新增";
@@ -657,13 +750,14 @@ export component PartitionPane inherits Rectangle {
 
         Rectangle { y: root.header-height + 2px; height: 1px; background: DeskTheme.divider; }
 
-        if root.partition.entries.length == 0: Text {
+        if root.rows == 0: Text {
             x: 12px;
             y: root.body-top;
             width: max(0px, parent.width - 20px);
             height: min(73px, root.body-limit);
             text: root.searching ? "没有匹配的条目，试试其他关键词。"
-                : root.collection ? "没有匹配的条目。" : "点「新增」创建条目。";
+                : root.collection ? "没有匹配的条目。"
+                : root.grid-layout ? "点「新增一行」开始排布图标。" : "点「新增」创建条目。";
             color: DeskTheme.subtle;
             font-size: 13.33px;
             vertical-alignment: center;
@@ -673,16 +767,18 @@ export component PartitionPane inherits Rectangle {
         if root.rows > 0 && root.body-limit > 0px: tiles := ListView {
             y: root.body-top;
             height: min(root.body-limit, root.rows * root.row-height);
-            for row in root.rows: Rectangle {
+            for row in root.rows: visual-row := TouchArea {
                 width: tiles.visible-width;
                 height: root.row-height;
-                for column in root.grid-layout ? root.packed-grid[row].cells.length : 1: EntryRow {
-                    property <GridCell> cell: root.grid-layout ? root.packed-grid[row].cells[column]
+                enabled: root.grid-controls;
+                property <GridRow> packed: root.grid-layout ? root.packed-grid[row] : {};
+                property <length> slot-width: max(0px, (self.width - root.row-action-space - (root.columns - 1) * root.grid-gap) / root.columns);
+                for column in root.grid-layout ? visual-row.packed.cells.length : 1: EntryRow {
+                    property <GridCell> cell: root.grid-layout ? parent.packed.cells[column]
                         : { entry: root.partition.entries[row], index: row, column: 0, span: 1 };
-                    property <length> slot-width: max(0px, (parent.width - (root.columns - 1) * root.grid-gap) / root.columns);
-                    x: self.cell.column * (self.slot-width + root.grid-gap);
+                    x: self.cell.column * (parent.slot-width + root.grid-gap);
                     y: 0px;
-                    width: self.cell.span * self.slot-width + (self.cell.span - 1) * root.grid-gap;
+                    width: self.cell.span * parent.slot-width + (self.cell.span - 1) * root.grid-gap;
                     height: root.tile-height;
                     entry: self.cell.entry;
                     grid-tile: root.grid-layout;
@@ -705,6 +801,18 @@ export component PartitionPane inherits Rectangle {
                     change-color(color) => { root.color-entry(self.entry.id, color); }
                     toggle-emphasis => { root.emphasis-entry(self.entry.id); }
                     move(direction) => { root.move-entry(self.entry.id, direction); }
+                }
+                if root.grid-controls: GridRowActions {
+                    property <int> end: parent.packed.cells.length;
+                    property <int> next-column: self.end == 0 ? 0
+                        : parent.packed.cells[self.end - 1].column + parent.packed.cells[self.end - 1].span;
+                    x: min(max(0px, parent.width - self.width), self.next-column * (parent.slot-width + root.grid-gap));
+                    y: (root.tile-height - self.height) / 2;
+                    empty: self.end == 0;
+                    row-hovered: visual-row.has-hover;
+                    add-entry(short) => { root.add-grid-entry(parent.packed.id, parent.packed.last-entry, short); }
+                    add-spacer => { root.edit-grid-layout("add-spacer", parent.packed.id, parent.packed.last-entry); }
+                    remove-row => { root.edit-grid-layout("remove-row", parent.packed.id, ""); }
                 }
             }
         }
