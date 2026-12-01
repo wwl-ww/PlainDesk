@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
@@ -8,11 +9,13 @@ use plaindesk_core::{
 };
 use plaindesk_ui::{
     BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView,
-    PicturePlacement,
+    PicturePlacement, SplitHandleView,
 };
 use slint::{Color, Image, ModelRc, SharedString, VecModel};
 
+mod grid;
 mod image_layout;
+pub use grid::{grid_icon_label, grid_icons, pack_grid, parse_grid_tile};
 pub use image_layout::{ImageViewport, fit_image_partition};
 
 pub fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
@@ -26,7 +29,7 @@ pub enum Source {
     Layout(String),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Area {
     left: f32,
     top: f32,
@@ -43,7 +46,7 @@ impl Area {
     };
 
     fn split(self, side_by_side: bool, ratio: f64) -> (Self, Self) {
-        let ratio = ratio.clamp(0.05, 0.95) as f32;
+        let ratio = Self::split_ratio(ratio);
         if side_by_side {
             let cut = self.width * ratio;
             (
@@ -68,6 +71,10 @@ impl Area {
                 },
             )
         }
+    }
+
+    fn split_ratio(ratio: f64) -> f32 {
+        ratio.clamp(0.05, 0.95) as f32
     }
 }
 
@@ -116,7 +123,7 @@ impl Projection {
             }),
             Source::Layout(key) => {
                 if let Some(root) = workspace.layouts.get(key) {
-                    layout_areas(root, Area::FULL, &mut |partition, area| {
+                    layout_areas(root, Area::FULL, None, &mut |partition, area| {
                         rows.push(self.partition_view(workspace, partition, query, area));
                     });
                 }
@@ -132,7 +139,7 @@ impl Projection {
         query: &str,
         area: Area,
     ) -> PartitionView {
-        let (branches, active_branch) = if partition.kind == PartitionKind::Notes {
+        let (branches, active_branch) = if partition.kind.owns_entries() {
             let mut branches = vec![BranchView {
                 id: SharedString::default(),
                 name: "main".into(),
@@ -163,6 +170,18 @@ impl Projection {
             picture: picture_placement(partition.image_presentation),
             branches,
             active_branch,
+            grid_rows: if partition.kind == PartitionKind::Grid {
+                model(
+                    partition
+                        .grid_rows
+                        .iter()
+                        .filter(|row| row.branch_id == partition.active_branch_id)
+                        .map(|row| row.id.as_str().into())
+                        .collect(),
+                )
+            } else {
+                Default::default()
+            },
             entries: entry_rows(
                 workspace,
                 workspace.entries_for(partition, ""),
@@ -195,19 +214,27 @@ impl Projection {
         if partition.kind == PartitionKind::Image
             && let Some(path) = &partition.image_path
         {
-            return self
-                .images
-                .entry(path.clone())
-                .or_insert_with(|| Image::load_from_path(Path::new(path)).unwrap_or_default())
-                .clone();
+            return self.stored_image(path);
         }
         Image::default()
     }
 
-    pub fn layout_panes(&mut self, root: Option<&Partition>) -> ModelRc<LayoutPaneView> {
+    pub fn stored_image(&mut self, path: &str) -> Image {
+        if let Some(image) = self.images.get(path) {
+            return image.clone();
+        }
+        let image = Image::load_from_path(Path::new(path)).unwrap_or_default();
+        self.images.insert(path.to_owned(), image.clone());
+        image
+    }
+
+    pub fn layout_panes(
+        root: Option<&Partition>,
+        resize: Option<(&str, f32)>,
+    ) -> ModelRc<LayoutPaneView> {
         let mut rows = Vec::new();
         if let Some(root) = root {
-            layout_areas(root, Area::FULL, &mut |pane, area| {
+            layout_areas(root, Area::FULL, resize, &mut |pane, area| {
                 rows.push(LayoutPaneView {
                     id: pane.id.as_str().into(),
                     title: pane.caption().into(),
@@ -215,7 +242,6 @@ impl Projection {
                     kind: crate::settings::kind_name(pane.kind).into(),
                     source: crate::settings::source_name(pane.source).into(),
                     image_path: pane.image_path.as_deref().unwrap_or_default().into(),
-                    image: self.partition_image(pane),
                     picture: picture_placement(pane.image_presentation),
                     left: area.left,
                     top: area.top,
@@ -228,6 +254,64 @@ impl Projection {
     }
 }
 
+pub fn split_handles(
+    root: Option<&Partition>,
+    resize: Option<(&str, f32)>,
+) -> Vec<SplitHandleView> {
+    let mut handles = Vec::new();
+    if let Some(root) = root {
+        walk_layout(root, Area::FULL, resize, &mut |pane, area, ratio| {
+            if let Some((vertical, ratio)) = ratio {
+                handles.push(SplitHandleView {
+                    id: pane.id.as_str().into(),
+                    left: area.left,
+                    top: area.top,
+                    width: area.width,
+                    height: area.height,
+                    ratio,
+                    vertical,
+                });
+            }
+        });
+    }
+    handles
+}
+
+pub fn resize_partitions(
+    root: &Partition,
+    partitions: &VecModel<PartitionView>,
+) -> Vec<PartitionView> {
+    use slint::Model;
+
+    let mut rows = Vec::new();
+    let mut index = 0;
+    layout_areas(root, Area::FULL, None, &mut |pane, area| {
+        let row_index = index;
+        index += 1;
+        let Some(mut row) = partitions
+            .row_data(row_index)
+            .filter(|row| row.id == pane.id.as_str())
+        else {
+            return;
+        };
+        let old = Area {
+            left: row.left,
+            top: row.top,
+            width: row.width,
+            height: row.height,
+        };
+        if old != area {
+            row.left = area.left;
+            row.top = area.top;
+            row.width = area.width;
+            row.height = area.height;
+            partitions.set_row_data(row_index, row.clone());
+        }
+        rows.push(row);
+    });
+    rows
+}
+
 fn picture_placement(options: ImagePresentation) -> PicturePlacement {
     PicturePlacement {
         cover: options.fit == ImageFit::Cover,
@@ -238,10 +322,7 @@ fn picture_placement(options: ImagePresentation) -> PicturePlacement {
 }
 
 pub fn dividers(panes: &[PartitionView]) -> Vec<PartitionDivider> {
-    let text_panes: Vec<_> = panes
-        .iter()
-        .filter(|pane| matches!(pane.kind.as_str(), "notes" | "view"))
-        .collect();
+    let text_panes: Vec<_> = panes.iter().filter(|pane| displays_entries(pane)).collect();
     let mut dividers = Vec::new();
     for (index, first) in text_panes.iter().enumerate() {
         let first_x = (first.left, first.left + first.width);
@@ -274,6 +355,10 @@ pub fn dividers(panes: &[PartitionView]) -> Vec<PartitionDivider> {
     dividers
 }
 
+pub fn displays_entries(pane: &PartitionView) -> bool {
+    matches!(pane.kind.as_str(), "notes" | "grid" | "view")
+}
+
 // Split coordinates are expressed as fractions, so adjacent edges can differ by roundoff.
 const EDGE_TOLERANCE: f32 = 8.0 * f32::EPSILON;
 
@@ -293,14 +378,40 @@ fn intersection(first: (f32, f32), second: (f32, f32)) -> Option<(f32, f32)> {
     (length > EDGE_TOLERANCE).then_some((start, length))
 }
 
-fn layout_areas(partition: &Partition, area: Area, place: &mut impl FnMut(&Partition, Area)) {
+fn layout_areas(
+    partition: &Partition,
+    area: Area,
+    resize: Option<(&str, f32)>,
+    place: &mut impl FnMut(&Partition, Area),
+) {
+    walk_layout(partition, area, resize, &mut |pane, area, split| {
+        if split.is_none() {
+            place(pane, area);
+        }
+    });
+}
+
+fn walk_layout(
+    partition: &Partition,
+    area: Area,
+    resize: Option<(&str, f32)>,
+    visit: &mut impl FnMut(&Partition, Area, Option<(bool, f32)>),
+) {
     let Some(split) = &partition.split else {
-        place(partition, area);
+        visit(partition, area, None);
         return;
     };
-    let (first, second) = area.split(split.side_by_side, split.ratio);
-    layout_areas(&split.first, first, place);
-    layout_areas(&split.second, second, place);
+    let ratio = resize
+        .filter(|(id, _)| *id == partition.id)
+        .map_or(split.ratio, |(_, ratio)| f64::from(ratio));
+    visit(
+        partition,
+        area,
+        Some((split.side_by_side, Area::split_ratio(ratio))),
+    );
+    let (first, second) = area.split(split.side_by_side, ratio);
+    walk_layout(&split.first, first, resize, visit);
+    walk_layout(&split.second, second, resize, visit);
 }
 
 fn geometry(area: Area) -> PartitionView {
@@ -396,9 +507,8 @@ fn entry(row: &FolderRow<'_>, favorite: bool, query: &str) -> EntryView {
         title: memo.title.as_deref().unwrap_or_default().into(),
         preview: row
             .caption
-            .map(SharedString::from)
+            .map(|caption| bounded_preview(caption).as_ref().into())
             .unwrap_or_else(|| memo_preview(memo, query)),
-        body: memo.text.as_str().into(),
         kind: kind_name(memo.kind).into(),
         label: label.into(),
         completed: memo.completed,
@@ -408,11 +518,18 @@ fn entry(row: &FolderRow<'_>, favorite: bool, query: &str) -> EntryView {
         script_shell: script_shell_name(memo.shell).into(),
         folder_expanded: row.expanded,
         folder_member: row.is_member,
+        grid_label: grid::label(row.caption.unwrap_or_else(|| memo.preview())).into(),
+        grid_icon: memo
+            .grid_icon
+            .map(grid::icon_key)
+            .unwrap_or_default()
+            .into(),
+        grid_row_id: memo.grid_row.as_deref().unwrap_or_default().into(),
     }
 }
 
 fn memo_preview(memo: &Memo, query: &str) -> SharedString {
-    if memo.kind == MemoKind::Folder {
+    if memo.kind == MemoKind::Folder || memo.is_grid_spacer() {
         return memo.preview().into();
     }
     let source = memo
@@ -439,17 +556,29 @@ fn memo_preview(memo: &Memo, query: &str) -> SharedString {
             .find(|line| *line != heading.trim() && line.to_lowercase().contains(query))
     {
         return if heading.trim().is_empty() {
-            excerpt.into()
+            bounded_preview(excerpt).as_ref().into()
         } else {
-            format!("{excerpt}  ·  {}", heading.trim()).into()
+            format!(
+                "{}  ·  {}",
+                bounded_preview(excerpt),
+                bounded_preview(heading.trim())
+            )
+            .into()
         };
     }
-    let heading = heading.replace('\t', "    ");
-    if continued {
+    let heading = bounded_preview(heading).replace('\t', "    ");
+    if continued && !heading.ends_with('…') {
         format!("{heading}…").into()
     } else {
         heading.into()
     }
+}
+
+fn bounded_preview(value: &str) -> Cow<'_, str> {
+    if let Some((end, _)) = value.char_indices().nth(240) {
+        return format!("{}…", &value[..end]).into();
+    }
+    value.into()
 }
 
 #[cfg(test)]

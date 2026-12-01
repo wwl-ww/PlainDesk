@@ -1,11 +1,13 @@
 import { ListView, TextEdit } from "std-widgets.slint";
 import { BranchEditor, EntryEditor, EntryReader } from "editor.slint";
-import { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView, PicturePlacement } from "models.slint";
+import { BranchView, EntryDraft, EntryView, ExtensionView, GridCell, GridIconView, GridRow, LayoutPaneView, PartitionDivider, PartitionView, PicturePlacement, ResizePhase, SplitHandleView } from "models.slint";
+import { ParsedColor, ThemeColorView, ThemeGroupView, ThemePaletteView, ThemePresetView } from "models.slint";
 import { PartitionPane, PromptCaption } from "partition.slint";
 import { LayoutSettings } from "settings.slint";
-import { ClassicButton, DeskTheme } from "theme.slint";
+import { GridIconPicker } from "icon-picker.slint";
+import { ClassicButton, ClassicIcon, DeskTheme } from "theme.slint";
 
-export { BranchView, EntryView, ExtensionView, LayoutPaneView, PartitionDivider, PartitionView }
+export { BranchView, DeskTheme, EntryDraft, EntryView, ExtensionView, GridCell, GridIconPicker, GridIconView, GridRow, LayoutPaneView, ParsedColor, PartitionDivider, PartitionView, ResizePhase, SplitHandleView, ThemeColorView, ThemeGroupView, ThemePaletteView, ThemePresetView }
 
 component References inherits Rectangle {
     in property <[ExtensionView]> extensions;
@@ -15,7 +17,7 @@ component References inherits Rectangle {
     in property <bool> status-error;
     callback activate-entry(string);
     callback edit-entry(EntryView);
-    background: DeskTheme.surface;
+    background: DeskTheme.reference;
     clip: true;
 
     VerticalLayout {
@@ -115,6 +117,7 @@ export component DesktopWindow inherits Window {
     in property <bool> layout-enabled;
     in property <[LayoutPaneView]> layout-panes;
     in property <[PartitionDivider]> partition-dividers;
+    in property <[SplitHandleView]> split-handles;
     in property <int> first-searchable-pane: -1;
     in property <int> layout-preview-width;
     in property <int> layout-preview-height;
@@ -132,9 +135,14 @@ export component DesktopWindow inherits Window {
     callback search-edited(string);
     callback settings-requested();
     callback entry-activated(string, string);
+    callback entry-body(string) -> string;
     callback copy-entry(string);
     callback create-branch(string, string) -> bool;
-    callback entry-saved(string, string, string, string, string, string) -> bool;
+    pure callback grid-icon-label(string) -> string;
+    callback choose-grid-icon(string) -> bool;
+    pure callback pack-grid([EntryView], [string], int) -> [GridRow];
+    callback grid-layout-edited(string, string, string, string) -> bool;
+    callback entry-saved(string, string, EntryDraft) -> bool;
     callback entry-deleted(string) -> bool;
     callback favorite-toggled(string) -> bool;
     callback entry-moved(string, string) -> bool;
@@ -143,19 +151,35 @@ export component DesktopWindow inherits Window {
     callback script-confirmed(string, string);
     callback layout-enabled-changed(bool) -> bool;
     callback layout-split(string, string, string) -> bool;
+    callback settings-resize-split(string, float, ResizePhase);
     callback layout-removed(string) -> bool;
     callback layout-updated(string, string, string, string, string, PicturePlacement) -> bool;
     callback select-partition-image() -> string;
     callback preview-partition-image(string) -> image;
+    callback stored-partition-image(string) -> image;
     callback fit-partition-image(string, float, float) -> bool;
     callback text-preferences-changed(int, bool) -> bool;
     callback reference-placement-changed(string) -> bool;
     callback list-width-changed(int) -> bool;
+    callback reference-width-changed(int) -> bool;
+    in property <[ThemePresetView]> theme-presets;
+    in property <[ThemeGroupView]> theme-groups;
+    in property <string> active-theme;
+    callback theme-selected(string) -> bool;
+    callback theme-color-changed(string, color) -> bool;
+    callback theme-reset() -> bool;
+    pure callback color-hex(color) -> string;
+    pure callback parse-color(string) -> ParsedColor;
+    pure callback color-contrast(color, color) -> float;
 
     private property <string> editor-mode;
+    private property <bool> choosing-grid-icon;
     private property <string> editor-partition-id;
     private property <string> editor-entry-id;
+    private property <string> editor-grid-row;
+    private property <string> editor-grid-after;
     private property <EntryView> original-entry;
+    private property <string> original-body;
     private property <length> entry-font-size: clamp(root.entry-text-size, 90, 180) * 2px / 15;
     private property <int> active-pane-index: 0;
     private property <int> search-pane-index: -1;
@@ -169,15 +193,17 @@ export component DesktopWindow inherits Window {
     private property <bool> modal-view: root.editor-mode == "branch" || root.editor-mode == "layout";
     out property <bool> has-unsaved-entry: root.editor-mode == "entry" && (
         entry-form.draft-title != root.original-entry.title
-        || entry-form.body != root.original-entry.body
+        || entry-form.body != root.original-body
         || entry-form.kind != root.original-entry.kind
         || entry-form.script-shell != root.original-entry.script-shell
+        || (entry-form.edit-grid && entry-form.grid-tile !=
+            (root.original-entry.grid-icon == "" ? "long" : root.original-entry.grid-icon))
     );
 
     public function focus-search() {
         if (root.editor-mode == "" && root.first-searchable-pane >= 0) {
-            if (root.search-pane.kind != "notes" && root.search-pane.kind != "view") {
-                root.search-pane-index = root.active-pane.kind == "notes" || root.active-pane.kind == "view"
+            if (!root.displays-entries(root.search-pane)) {
+                root.search-pane-index = root.displays-entries(root.active-pane)
                     ? root.active-pane-index : root.first-searchable-pane;
             }
             search.focus();
@@ -214,18 +240,31 @@ export component DesktopWindow inherits Window {
         root.status = "";
         root.editor-partition-id = partition-id;
         root.editor-entry-id = entry.id;
+        root.editor-grid-row = "";
+        root.editor-grid-after = "";
         entry-form.draft-title = entry.title;
-        entry-form.body = entry.body;
+        entry-form.body = entry.id == "" ? "" : root.entry-body(entry.id);
         entry-form.kind = entry.kind == "" ? "memo" : entry.kind;
         entry-form.script-shell = entry.script-shell == "cmd" ? "cmd" : "powershell";
+        entry-form.short-grid = entry.grid-icon != "";
+        entry-form.grid-icon = entry.grid-icon == "" ? "note" : entry.grid-icon;
         root.original-entry = {
             title: entry-form.draft-title,
-            body: entry-form.body,
             kind: entry-form.kind,
             script-shell: entry-form.script-shell,
+            grid-icon: entry.grid-icon,
         };
+        root.original-body = entry-form.body;
         root.editor-mode = "entry";
         entry-form.focus-editor();
+    }
+
+    public function finish-icon-choice(key: string) {
+        root.choosing-grid-icon = false;
+        if (root.editor-mode == "entry") {
+            if (key != "") { entry-form.grid-icon = key; }
+            entry-form.focus-icon();
+        }
     }
 
     function close-editor() {
@@ -233,9 +272,12 @@ export component DesktopWindow inherits Window {
         root.editor-mode = "";
         root.editor-partition-id = "";
         root.editor-entry-id = "";
+        root.editor-grid-row = "";
+        root.editor-grid-after = "";
         entry-form.draft-title = "";
         entry-form.body = "";
         root.original-entry = {};
+        root.original-body = "";
         branch-form.name = "";
         entry-reader.body = "";
         if (was-settings && root.has-settings) { settings-button.focus(); }
@@ -253,6 +295,10 @@ export component DesktopWindow inherits Window {
         root.layout-enabled && kind != "image" ? (edge ? root.desktop-margin : root.pane-gutter) : 0px
     }
 
+    pure function displays-entries(pane: PartitionView) -> bool {
+        pane.kind == "notes" || pane.kind == "grid" || pane.kind == "view"
+    }
+
     pure function pane-left(pane: PartitionView) -> length {
         workspace.width * pane.left + root.edge-margin(pane.kind, pane.left <= 0.001)
     }
@@ -262,10 +308,14 @@ export component DesktopWindow inherits Window {
     }
 
     pure function pane-width(pane: PartitionView) -> length {
+        let right-edge = pane.left + pane.width >= 0.999;
+        let right-margin = pane.kind == "grid" && pane.top <= 0.001 && right-edge && root.has-settings
+            ? max(50px, root.desktop-margin) : root.edge-margin(pane.kind, right-edge);
         min(
-            pane.kind == "image" || pane.kind == "blank" ? workspace.width : clamp(root.list-width, 420, 1200) * 1px,
+            pane.kind == "image" || pane.kind == "blank" || pane.kind == "grid"
+                ? workspace.width : clamp(root.list-width, 420, 1200) * 1px,
             max(0px, workspace.width * pane.width - root.edge-margin(pane.kind, pane.left <= 0.001)
-                - root.edge-margin(pane.kind, pane.left + pane.width >= 0.999))
+                - right-margin)
         )
     }
 
@@ -276,7 +326,8 @@ export component DesktopWindow inherits Window {
 
     pure function pane-header-height(pane: PartitionView) -> length {
         let width = root.pane-width(pane);
-        let actions = pane.kind == "view" ? 38px : pane.entries.length > 1 ? 122px : 80px;
+        let actions = 38px + (pane.kind != "view" && pane.entries.length > 1 ? 42px : 0px)
+            + (pane.kind == "notes" ? 42px : 0px);
         let caption = width - actions - (width >= 650px ? 155px : 12px);
         return pane.title != "" && caption < (pane.branches.length == 0 ? 216px : 290px) ? 96px : 48px;
     }
@@ -300,6 +351,7 @@ export component DesktopWindow inherits Window {
         height: root.height;
         focus-on-tab-navigation: false;
         capture-key-pressed(event) => {
+            if (root.choosing-grid-icon) { return accept; }
             if (root.editor-mode == "") {
                 if (event.modifiers.control && event.text == ",") {
                     root.open-settings();
@@ -355,6 +407,7 @@ export component DesktopWindow inherits Window {
                         status-error: root.status-error;
                         feedback-entry: root.feedback-entry;
                         feedback-kind: root.feedback-kind;
+                        pack-grid(entries, rows, columns) => { return root.pack-grid(entries, rows, columns); }
                         branch-selected(branch) => {
                             root.active-pane-index = index;
                             root.branch-selected(partition.id, branch);
@@ -379,7 +432,7 @@ export component DesktopWindow inherits Window {
                             root.active-pane-index = index;
                             if (entry.kind == "folder") { root.entry-activated(partition.id, entry.id); }
                             else {
-                                root.show-entry(entry.id, entry.title, entry.body);
+                                root.show-entry(entry.id, entry.title, root.entry-body(entry.id));
                                 entry-reader.show-heading = entry.kind == "tip" && entry.title != "";
                             }
                         }
@@ -410,6 +463,17 @@ export component DesktopWindow inherits Window {
                         add-entry => {
                             root.active-pane-index = index;
                             root.edit-entry(partition.id, { kind: "memo" });
+                        }
+                        add-grid-entry(row, after, short) => {
+                            root.active-pane-index = index;
+                            root.edit-entry(partition.id, { kind: "memo", grid-icon: short ? "note" : "" });
+                            root.editor-grid-row = row;
+                            root.editor-grid-after = after;
+                            if (short && root.choose-grid-icon("note")) { root.choosing-grid-icon = true; }
+                        }
+                        edit-grid-layout(action, row, after) => {
+                            root.active-pane-index = index;
+                            root.grid-layout-edited(partition.id, action, row, after);
                         }
                         search-toggle => {
                             if (root.search-pane-index == index) { root.clear-search(); }
@@ -465,7 +529,7 @@ export component DesktopWindow inherits Window {
         }
 
         search-frame := Rectangle {
-            visible: (root.search-pane.kind == "notes" || root.search-pane.kind == "view")
+            visible: root.displays-entries(root.search-pane)
                 && !root.pane-view && !root.modal-view;
             x: workspace.x + root.pane-left(root.search-pane) + root.pane-width(root.search-pane) - self.width;
             y: workspace.y + root.pane-top(root.search-pane) + root.search-header-height + 14px;
@@ -473,26 +537,32 @@ export component DesktopWindow inherits Window {
             height: 36px;
             background: DeskTheme.surface;
             border-radius: 9px;
+            border-width: 1px;
+            border-color: search.has-focus ? DeskTheme.accent : DeskTheme.divider;
+            clip: true;
 
-            if search.has-focus: Rectangle {
-                x: 5px;
+            ClassicIcon {
+                name: "search";
+                x: 11px;
                 y: 10px;
-                width: 2px;
+                width: 16px;
                 height: 16px;
-                background: DeskTheme.accent;
+                tint: search.has-focus ? DeskTheme.accent : DeskTheme.subtle;
             }
-            if root.search-query == "": Text {
-                x: 12px;
-                width: max(0px, parent.width - 24px);
+            if root.search-query == "" && search.preedit-text == "": Text {
+                x: search.x;
+                width: search.width;
                 text: "搜索标题、内容或类型";
                 color: DeskTheme.subtle;
                 vertical-alignment: center;
                 font-size: 13.33px;
+                overflow: elide;
+                accessible-role: none;
             }
             search := TextInput {
                 enabled: search-frame.visible;
-                x: 12px;
-                width: max(0px, parent.width - 24px);
+                x: 36px;
+                width: max(0px, parent.width - self.x - (root.search-query != "" && parent.width >= 92px ? 36px : 12px));
                 height: parent.height;
                 color: DeskTheme.text;
                 text <=> root.search-query;
@@ -501,7 +571,19 @@ export component DesktopWindow inherits Window {
                 font-size: 13.33px;
                 vertical-alignment: center;
                 accessible-label: "全文搜索";
+                accessible-placeholder-text: "搜索标题、内容或类型";
                 edited => { root.search-edited(self.text); }
+            }
+            if root.search-query != "" && parent.width >= 92px: ClassicButton {
+                x: parent.width - self.width;
+                y: -1px;
+                width: 34px;
+                height: 38px;
+                icon: "cancel";
+                icon-size: 13px;
+                radius: 7px;
+                label: "清空搜索";
+                clicked => { root.search-query = ""; root.search-edited(""); search.focus(); }
             }
         }
 
@@ -509,7 +591,7 @@ export component DesktopWindow inherits Window {
             visible: root.pane-view;
             x: workspace.x + root.pane-left(root.active-pane);
             y: workspace.y + root.pane-top(root.active-pane);
-            width: root.pane-width(root.active-pane);
+            width: min(root.pane-width(root.active-pane), clamp(root.list-width, 420, 1200) * 1px);
             private property <bool> reader-tip: root.editor-mode == "reader" && entry-reader.show-heading;
             private property <length> buttons-width: editor-header.reader-tip ? 88px : 172px;
             private property <string> mode-name: root.editor-mode == "entry"
@@ -585,14 +667,23 @@ export component DesktopWindow inherits Window {
             status-error: root.status-error;
             text-size: root.entry-font-size;
             wrap: root.entry-wrap;
+            edit-grid: root.editor-partition-id == root.active-pane.id && root.active-pane.kind == "grid";
+            grid-icon-label: root.grid-icon-label(self.grid-icon);
+            choose-icon => {
+                if (root.choose-grid-icon(self.grid-icon)) { root.choosing-grid-icon = true; }
+            }
             cancel => { root.close-editor(); }
             duplicate => {
                 root.editor-entry-id = "";
                 root.original-entry = {};
+                root.original-body = "";
             }
             save => {
-                if (root.entry-saved(root.editor-partition-id, root.editor-entry-id,
-                    self.draft-title, self.body, self.kind, self.script-shell)) {
+                if (root.entry-saved(root.editor-partition-id, root.editor-entry-id, {
+                    title: self.draft-title, body: self.body, kind: self.kind,
+                    script-shell: self.script-shell, grid-tile: self.grid-tile,
+                    grid-row-id: root.editor-grid-row, grid-after-entry: root.editor-grid-after,
+                })) {
                     root.close-editor();
                 }
             }
@@ -633,11 +724,12 @@ export component DesktopWindow inherits Window {
         }
         layout-form := LayoutSettings {
             visible: root.editor-mode == "layout";
-            width: min(1110px, max(0px, root.width - 32px));
-            height: min(676px, max(0px, root.height - 32px));
+            width: min(1160px, max(0px, root.width - 32px));
+            height: min(720px, max(0px, root.height - 32px));
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             panes: root.layout-panes;
+            split-handles: root.split-handles;
             display-role: root.layout-preview-label;
             display-width: root.layout-preview-width;
             display-height: root.layout-preview-height;
@@ -647,22 +739,39 @@ export component DesktopWindow inherits Window {
             entry-text-size: root.entry-text-size;
             entry-wrap: root.entry-wrap;
             reference-placement: root.reference-placement;
+            reference-width: root.reference-width;
             list-width: root.list-width;
+            theme-presets: root.theme-presets;
+            theme-groups: root.theme-groups;
+            active-theme: root.active-theme;
             status: root.status;
             status-error: root.status-error;
             close => { root.close-editor(); }
             toggle(enabled) => { root.layout-enabled-changed(enabled) }
             split(id, direction, kind) => { root.layout-split(id, direction, kind) }
+            resize(id, ratio, phase) => { root.settings-resize-split(id, ratio, phase); }
             remove(id) => { root.layout-removed(id) }
             update(id, name, kind, source, path, picture) => { root.layout-updated(id, name, kind, source, path, picture) }
             select-image => { root.select-partition-image() }
             preview-image(path) => { root.preview-partition-image(path) }
+            stored-image(path) => { root.stored-partition-image(path) }
             fit-image(id) => {
                 root.fit-partition-image(id, root.width / 1px, root.height / 1px)
             }
             text-preferences-changed(size, wrap) => { root.text-preferences-changed(size, wrap) }
             reference-placement-changed(placement) => { root.reference-placement-changed(placement) }
             list-width-changed(width) => { root.list-width-changed(width) }
+            reference-width-changed(width) => { root.reference-width-changed(width) }
+            color-hex(color) => { return root.color-hex(color); }
+            parse-color(hex) => { return root.parse-color(hex); }
+            color-contrast(a, b) => { return root.color-contrast(a, b); }
+            theme-selected(key) => { return root.theme-selected(key); }
+            theme-color-changed(key, color) => { return root.theme-color-changed(key, color); }
+            theme-reset => { return root.theme-reset(); }
+        }
+        if root.choosing-grid-icon: Rectangle {
+            background: #00000038;
+            TouchArea { clicked => { root.choose-grid-icon(entry-form.grid-icon); } }
         }
     }
 }

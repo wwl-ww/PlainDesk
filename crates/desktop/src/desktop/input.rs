@@ -1,14 +1,113 @@
 use plaindesk_core::{
-    Command, ImageFit, ImagePresentation, LayoutEdit, MemoColor, MemoPosition, PartitionKind,
-    ScriptShell, SplitDirection, Workspace,
+    Command, GridPlacement, ImageFit, ImagePresentation, LayoutEdit, MemoColor, MemoPosition,
+    PartitionKind, ScriptShell, SplitDirection, Workspace,
 };
-use plaindesk_ui::DesktopWindow;
+use plaindesk_ui::{DesktopWindow, EntryDraft};
 use slint::{CloseRequestResponse, ComponentHandle};
 
 use super::{Session, with_session};
 use crate::{settings, view};
 
 pub(super) fn connect(window: &DesktopWindow, id: &str) {
+    window.on_grid_icon_label(|key| view::grid_icon_label(&key).into());
+    window.on_color_hex(|swatch| settings::appearance::hex(swatch).into());
+    window.on_parse_color(|hex| settings::appearance::parse_hex(&hex));
+    window.on_color_contrast(settings::appearance::contrast);
+    let surface = id.to_owned();
+    window.on_theme_selected(move |key| {
+        with_session(|session| {
+            let Some(preset) = settings::appearance::parse_preset(&key) else {
+                return false;
+            };
+            let mut appearance = session.app.workspace().preferences.appearance.clone();
+            appearance.active = preset;
+            session.dispatch(&surface, Command::UpdateAppearance(appearance))
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_theme_color_changed(move |key, swatch| {
+        with_session(|session| {
+            let Some(role) = settings::appearance::parse_role(&key) else {
+                return false;
+            };
+            let mut appearance = session.app.workspace().preferences.appearance.clone();
+            appearance.set_color(role, settings::appearance::rgb(swatch));
+            session.dispatch(&surface, Command::UpdateAppearance(appearance))
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_theme_reset(move || {
+        with_session(|session| {
+            let mut appearance = session.app.workspace().preferences.appearance.clone();
+            appearance.reset();
+            session.dispatch(&surface, Command::UpdateAppearance(appearance))
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_reference_width_changed(move |width| {
+        with_session(|session| {
+            let mut preferences = session.app.workspace().preferences.clone();
+            preferences.reference_width = width;
+            session.dispatch(&surface, Command::UpdatePreferences(preferences))
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_choose_grid_icon(move |selected| {
+        with_session(|session| session.open_grid_picker(&surface, selected)).unwrap_or(false)
+    });
+    window.on_pack_grid(view::pack_grid);
+    let surface = id.to_owned();
+    window.on_grid_layout_edited(move |partition, action, row, after| {
+        with_session(|session| {
+            let partition_id = partition.to_string();
+            let branch_id = session
+                .app
+                .workspace()
+                .partition(&partition)
+                .and_then(|pane| pane.active_branch_id.clone());
+            let command = match action.as_str() {
+                "add-row" => Command::AddGridRow {
+                    partition_id,
+                    branch_id,
+                },
+                "remove-row" => Command::RemoveEmptyGridRow {
+                    partition_id,
+                    branch_id,
+                    row_id: row.to_string(),
+                },
+                "add-spacer" => Command::InsertGridSpacer {
+                    partition_id,
+                    branch_id,
+                    placement: GridPlacement {
+                        row_id: string_id(&row),
+                        after_entry: string_id(&after),
+                    },
+                },
+                _ => return false,
+            };
+            session.dispatch(&surface, command)
+        })
+        .unwrap_or(false)
+    });
+    let surface = id.to_owned();
+    window.on_settings_resize_split(move |id, ratio, phase| {
+        with_session(|session| session.resize_split(&surface, &id, ratio, phase));
+    });
+    window.on_entry_body(|id| {
+        with_session(|session| {
+            session
+                .app
+                .workspace()
+                .memo(&id)
+                .map(|memo| slint::SharedString::from(memo.text.as_str()))
+        })
+        .flatten()
+        .unwrap_or_default()
+    });
     let surface = id.to_owned();
     window.on_search_edited(move |query| {
         with_session(|session| session.search(&surface, query));
@@ -54,18 +153,11 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
         });
     });
     let surface = id.to_owned();
-    window.on_entry_saved(move |partition, entry, title, body, kind, shell| {
+    window.on_entry_saved(move |partition, entry, draft| {
         with_session(|session| {
-            let Ok(command) = save_command(
-                session.app.workspace(),
-                &partition,
-                &entry,
-                &title,
-                &body,
-                &kind,
-                &shell,
-            )
-            .map_err(|message| session.say(message, true)) else {
+            let Ok(command) = save_command(session.app.workspace(), &partition, &entry, draft)
+                .map_err(|message| session.say(message, true))
+            else {
                 return false;
             };
             session.dispatch(&surface, command)
@@ -256,6 +348,9 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
         })
         .unwrap_or(false)
     });
+    window.on_stored_partition_image(|path| {
+        with_session(|session| session.projection.stored_image(&path)).unwrap_or_default()
+    });
     window.on_preview_partition_image(|path| {
         with_session(
             |session| match session.projection.preview_image(path.trim()) {
@@ -349,12 +444,9 @@ fn save_command(
     workspace: &Workspace,
     partition: &str,
     entry: &str,
-    title: &str,
-    body: &str,
-    kind: &str,
-    shell: &str,
+    draft: EntryDraft,
 ) -> Result<Command, &'static str> {
-    let kind = view::parse_kind(kind).ok_or("请选择条目类型。")?;
+    let kind = view::parse_kind(&draft.kind).ok_or("请选择条目类型。")?;
     let memo_id = string_id(entry);
     let placement = memo_id
         .as_deref()
@@ -378,13 +470,20 @@ fn save_command(
         partition_id: partition_id.to_owned(),
         branch_id,
         memo_id,
-        title: title.to_owned(),
-        text: body.to_owned(),
+        title: draft.title.to_string(),
+        text: draft.body.to_string(),
         kind,
-        shell: if shell == "cmd" {
+        shell: if draft.script_shell == "cmd" {
             ScriptShell::Cmd
         } else {
             ScriptShell::PowerShell
         },
+        grid_tile: view::parse_grid_tile(&draft.grid_tile)?,
+        grid_placement: (!draft.grid_row_id.is_empty() || !draft.grid_after_entry.is_empty()).then(
+            || GridPlacement {
+                row_id: string_id(&draft.grid_row_id),
+                after_entry: string_id(&draft.grid_after_entry),
+            },
+        ),
     })
 }

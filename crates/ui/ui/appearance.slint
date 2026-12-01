@@ -1,0 +1,573 @@
+import { ScrollView } from "std-widgets.slint";
+import { ClassicLineField } from "form-chrome.slint";
+import { ParsedColor, ThemeColorView, ThemeGroupView, ThemePresetView } from "models.slint";
+import { ClassicButton, ClassicIcon, DeskButton, DeskTheme } from "theme.slint";
+
+component Heading inherits Text {
+    height: 29px;
+    vertical-stretch: 0;
+    color: DeskTheme.text;
+    font-weight: 650;
+    font-size: 17px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component PresetCard inherits Rectangle {
+    in property <ThemePresetView> preset;
+    in property <bool> chosen;
+    callback apply();
+
+    border-radius: 10px;
+    border-width: root.chosen || keys.has-focus ? 2px : 1px;
+    border-color: root.chosen ? DeskTheme.accent : keys.has-focus ? DeskTheme.accent-hover : DeskTheme.divider;
+    background: mouse.has-hover ? DeskTheme.hover : DeskTheme.surface;
+    accessible-role: button;
+    accessible-label: root.preset.label + (root.preset.customized ? "，自定义配色" : "");
+    accessible-item-selectable: true;
+    accessible-item-selected: root.chosen;
+    accessible-action-default => { root.apply(); }
+
+    Rectangle {
+        x: 10px;
+        y: 10px;
+        width: parent.height < 100px ? 71px : parent.width - 20px;
+        height: parent.height < 100px ? parent.height - 20px : 44px;
+        border-radius: 6px;
+        background: root.preset.background;
+        Rectangle {
+            x: 9px;
+            y: 9px;
+            width: parent.width * 0.36;
+            height: 6px;
+            border-radius: 3px;
+            background: root.preset.gold;
+        }
+        Rectangle {
+            x: 9px;
+            y: 22px;
+            width: parent.width * 0.56;
+            height: max(6px, parent.height - 29px);
+            border-radius: 3px;
+            background: root.preset.surface;
+        }
+        Rectangle {
+            x: parent.width - 22px;
+            y: 9px;
+            width: 13px;
+            height: 13px;
+            border-radius: 4px;
+            background: root.preset.accent;
+        }
+    }
+    Text {
+        x: parent.height < 100px ? 94px : 12px;
+        y: parent.height < 100px ? 11px : 59px;
+        width: parent.width - self.x - 32px;
+        height: 24px;
+        color: DeskTheme.text;
+        font-size: 14px;
+        font-weight: 650;
+        text: root.preset.label;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.height < 100px ? 94px : 12px;
+        y: parent.height < 100px ? 35px : 83px;
+        width: parent.width - self.x - 12px;
+        height: 18px;
+        color: DeskTheme.subtle;
+        font-size: 12px;
+        text: root.preset.customized ? "已自定义" : root.preset.description;
+        overflow: elide;
+    }
+    if root.chosen: ClassicIcon {
+        name: "check";
+        tint: DeskTheme.accent;
+        x: parent.width - 25px;
+        y: parent.height < 100px ? 15px : 64px;
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) { root.apply(); return accept; }
+            return reject;
+        }
+    }
+    mouse := TouchArea { mouse-cursor: pointer; clicked => { keys.focus(); root.apply(); } }
+}
+
+component ColorRoleRow inherits Rectangle {
+    in property <ThemeColorView> role;
+    in property <string> hex;
+    callback edit();
+    border-radius: 8px;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? DeskTheme.accent : DeskTheme.divider;
+    background: mouse.has-hover ? DeskTheme.hover : DeskTheme.surface;
+    accessible-role: button;
+    accessible-label: "调整" + root.role.label + "，当前颜色" + root.hex;
+    accessible-action-default => { root.edit(); }
+    Rectangle {
+        x: 10px;
+        y: (parent.height - 20px) / 2;
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        border-width: 1px;
+        border-color: DeskTheme.divider;
+        background: root.role.swatch;
+    }
+    Text {
+        x: 40px;
+        width: max(0px, parent.width - 130px);
+        text: root.role.label;
+        color: DeskTheme.text;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - 80px;
+        width: 68px;
+        text: root.hex;
+        font-family: DeskTheme.mono-font;
+        font-size: 12px;
+        color: DeskTheme.subtle;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) { root.edit(); return accept; }
+            return reject;
+        }
+    }
+    mouse := TouchArea { mouse-cursor: pointer; clicked => { keys.focus(); root.edit(); } }
+}
+
+component PalettePlane inherits Rectangle {
+    in-out property <float> saturation;
+    in-out property <float> brightness;
+    in property <float> hue;
+    callback adjusted();
+    background: @linear-gradient(90deg, white, hsv(root.hue, 1, 1));
+    border-radius: 7px;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: DeskTheme.accent;
+    clip: true;
+    accessible-role: slider;
+    accessible-label: "饱和度和明度";
+    accessible-value: round(root.saturation * 100) + "%，" + round(root.brightness * 100) + "%";
+
+    function select-at(x: length, y: length) {
+        root.saturation = clamp(x / max(1px, root.width), 0, 1);
+        root.brightness = 1.0 - clamp(y / max(1px, root.height), 0, 1);
+        root.adjusted();
+    }
+    Rectangle {
+        background: @linear-gradient(180deg, transparent, black);
+        border-radius: 7px;
+    }
+    Rectangle {
+        x: clamp(root.saturation * parent.width - 6px, 0px, parent.width - 12px);
+        y: clamp((1.0 - root.brightness) * parent.height - 6px, 0px, parent.height - 12px);
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        border-width: 2px;
+        border-color: white;
+        background: hsv(root.hue, root.saturation, root.brightness);
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow || event.text == Key.RightArrow) {
+                root.saturation = clamp(root.saturation + (event.text == Key.LeftArrow ? -0.04 : 0.04), 0, 1);
+                root.adjusted();
+                return accept;
+            }
+            if (event.text == Key.UpArrow || event.text == Key.DownArrow) {
+                root.brightness = clamp(root.brightness + (event.text == Key.DownArrow ? -0.04 : 0.04), 0, 1);
+                root.adjusted();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    TouchArea {
+        mouse-cursor: crosshair;
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                keys.focus();
+                root.select-at(self.mouse-x, self.mouse-y);
+            }
+        }
+        moved => { if (self.pressed) { root.select-at(self.mouse-x, self.mouse-y); } }
+    }
+}
+
+component HueStrip inherits Rectangle {
+    in-out property <float> hue;
+    callback adjusted();
+    background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.67%, #00ff00 33.33%,
+        #00ffff 50%, #0000ff 66.67%, #ff00ff 83.33%, #ff0000 100%);
+    border-radius: 7px;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: DeskTheme.accent;
+    accessible-role: slider;
+    accessible-label: "色相";
+    accessible-value: round(root.hue) + "°";
+
+    function select-at(x: length) {
+        root.hue = clamp(x / max(1px, root.width) * 360.0, 0, 359.9);
+        root.adjusted();
+    }
+    Rectangle {
+        x: clamp(root.hue / 360.0 * parent.width - 5px, 0px, parent.width - 10px);
+        width: 10px;
+        height: parent.height;
+        border-radius: 5px;
+        border-width: 2px;
+        border-color: white;
+        background: hsv(root.hue, 1, 1);
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow || event.text == Key.RightArrow) {
+                root.hue = clamp(root.hue + (event.text == Key.LeftArrow ? -5 : 5), 0, 359.9);
+                root.adjusted();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    TouchArea {
+        mouse-cursor: crosshair;
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                keys.focus();
+                root.select-at(self.mouse-x);
+            }
+        }
+        moved => { if (self.pressed) { root.select-at(self.mouse-x); } }
+    }
+}
+
+component ColorEditor inherits Rectangle {
+    in property <ThemeColorView> role;
+    pure callback color-hex(color) -> string;
+    pure callback parse-color(string) -> ParsedColor;
+    pure callback color-contrast(color, color) -> float;
+    callback cancel();
+    callback apply(color);
+
+    private property <float> hue;
+    private property <float> saturation;
+    private property <float> brightness;
+    private property <ParsedColor> parsed: root.parse-color(code.text);
+    private property <color> candidate: hsv(root.hue, root.saturation, root.brightness);
+    private property <color> sample: root.parsed.valid ? root.parsed.swatch : root.candidate;
+    private property <float> ratio: root.color-contrast(root.sample, root.role.comparison);
+    private property <[color]> swatches: [
+        #E16370, #E59164, #E8B95D, #E7D57C, #86C98B, #55BB9D, #5EBFCA, #61AFEF,
+        #7A8FE4, #AA92E2, #D68DB1, #F4F5F7, #ABB6C5, #68778B, #39465B, #1C2535,
+    ];
+
+    function read-color(swatch: color) {
+        let hsv-values = swatch.to-hsv();
+        root.hue = hsv-values.hue;
+        root.saturation = hsv-values.saturation;
+        root.brightness = hsv-values.value;
+    }
+
+    function set-color(swatch: color) {
+        root.read-color(swatch);
+        code.text = root.color-hex(swatch);
+    }
+
+    init => { root.set-color(root.role.swatch); code.focus(); }
+    changed role => { root.set-color(root.role.swatch); }
+
+    border-width: 1px;
+    border-color: DeskTheme.divider;
+    border-radius: 14px;
+    background: DeskTheme.panel;
+    clip: true;
+
+    FocusScope {
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { root.cancel(); return accept; }
+            if (close-button.has-focus && (event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift))) {
+                apply-button.focus();
+                return accept;
+            }
+            if (apply-button.has-focus && event.text == Key.Tab && !event.modifiers.shift) {
+                close-button.focus();
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 9px;
+            HorizontalLayout {
+                height: 38px;
+                Heading { horizontal-stretch: 1; text: "调整" + root.role.label; }
+                close-button := ClassicButton {
+                    width: 38px;
+                    height: 38px;
+                    icon: "cancel";
+                    label: "关闭调色盘";
+                    clicked => { root.cancel(); }
+                }
+            }
+            ScrollView {
+                content-width: self.visible-width;
+                content-height: controls.preferred-height;
+                controls := VerticalLayout {
+                    width: parent.width;
+                    spacing: 10px;
+                    PalettePlane {
+                        height: 126px;
+                        hue: root.hue;
+                        saturation <=> root.saturation;
+                        brightness <=> root.brightness;
+                        adjusted => { code.text = root.color-hex(root.candidate); }
+                    }
+                    HueStrip {
+                        height: 22px;
+                        hue <=> root.hue;
+                        adjusted => { code.text = root.color-hex(root.candidate); }
+                    }
+                    swatch-grid := Rectangle {
+                        height: ceil(16.0 / self.columns) * 27px;
+                        private property <int> columns: min(16, max(1, floor(self.width / 25px)));
+                        for swatch[index] in root.swatches: ClassicButton {
+                            x: mod(index, swatch-grid.columns) * swatch-grid.width / swatch-grid.columns;
+                            y: floor(index / swatch-grid.columns) * 27px;
+                            width: swatch-grid.width / swatch-grid.columns;
+                            height: 27px;
+                            icon: "swatch";
+                            icon-size: 19px;
+                            tint: swatch;
+                            label: root.color-hex(swatch);
+                            emphasized: root.parsed.valid && root.parsed.swatch == swatch;
+                            clicked => { root.set-color(swatch); }
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 40px;
+                        spacing: 8px;
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 6px;
+                            cross-axis-self-alignment: center;
+                            background: root.sample;
+                            border-width: 1px;
+                            border-color: DeskTheme.divider;
+                        }
+                        code := ClassicLineField {
+                            label: "十六进制颜色";
+                            placeholder: "#RRGGBB";
+                            error-message: root.parsed.valid ? "" : "输入六位十六进制颜色";
+                            edited => { if (root.parsed.valid) { root.read-color(root.parsed.swatch); } }
+                            accepted => { if (root.parsed.valid) { root.apply(root.parsed.swatch); } }
+                        }
+                        DeskButton {
+                            text: "原配色";
+                            label: "使用这一项的预设原配色";
+                            quiet: true;
+                            clicked => { root.set-color(root.role.original); }
+                        }
+                    }
+                    if !root.parsed.valid: Text {
+                        height: 22px;
+                        text: "请输入六位十六进制颜色";
+                        color: DeskTheme.danger;
+                        font-size: 12px;
+                        accessible-live-region: polite;
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: DeskTheme.divider; }
+            HorizontalLayout {
+                height: 40px;
+                spacing: 8px;
+                if root.role.contrast-target > 0: Rectangle {
+                    width: 30px;
+                    height: 24px;
+                    cross-axis-self-alignment: center;
+                    border-radius: 4px;
+                    background: root.role.use-as-text ? root.role.comparison : root.sample;
+                    Text {
+                        text: "Aa";
+                        color: root.role.use-as-text ? root.sample : root.role.comparison;
+                        font-size: 13px;
+                        font-weight: 650;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    private property <string> ratio-text: round(root.ratio * 10) / 10.0 + ":1";
+                    text: root.role.contrast-target == 0 ? "" : (root.width >= 370px ? "对比度 " : "") + self.ratio-text;
+                    color: root.ratio < root.role.contrast-target ? DeskTheme.warning : DeskTheme.subtle;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-label: root.role.contrast-target == 0 ? ""
+                        : "对比度 " + self.ratio-text + (root.ratio < root.role.contrast-target ? "，文字可能较难辨认" : "");
+                }
+                DeskButton { text: "取消"; quiet: true; clicked => { root.cancel(); } }
+                apply-button := DeskButton {
+                    text: "应用颜色";
+                    enabled: root.parsed.valid;
+                    primary: true;
+                    clicked => { root.apply(root.parsed.swatch); }
+                }
+            }
+        }
+    }
+}
+
+export component AppearanceSettings inherits Rectangle {
+    in property <[ThemePresetView]> presets;
+    in property <[ThemeGroupView]> groups;
+    in property <string> active-theme;
+    in property <length> window-height;
+    in property <length> inset: 24px;
+    pure callback color-hex(color) -> string;
+    pure callback parse-color(string) -> ParsedColor;
+    pure callback color-contrast(color, color) -> float;
+    callback choose-preset(string) -> bool;
+    callback save-color(string, color) -> bool;
+    callback reset() -> bool;
+
+    private property <int> group-index;
+    private property <ThemeColorView> selected-role;
+    private property <bool> confirm-reset;
+    private property <bool> customized: root.presets.length >= 3 && (
+        root.presets[0].key == root.active-theme ? root.presets[0].customized
+        : root.presets[1].key == root.active-theme ? root.presets[1].customized : root.presets[2].customized);
+
+    ScrollView {
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            width: parent.width;
+            padding: root.inset;
+            spacing: 12px;
+
+            HorizontalLayout {
+                height: 32px;
+                Heading { text: "外观预设"; horizontal-stretch: 1; }
+                if root.customized && !root.confirm-reset: DeskButton {
+                    text: "恢复原配色";
+                    quiet: true;
+                    clicked => { root.confirm-reset = true; }
+                }
+            }
+            if root.confirm-reset: HorizontalLayout {
+                height: 42px;
+                spacing: 6px;
+                Rectangle { horizontal-stretch: 1; }
+                DeskButton { text: "取消"; quiet: true; clicked => { root.confirm-reset = false; } }
+                DeskButton {
+                    text: "确认恢复";
+                    destructive: true;
+                    clicked => { if (root.reset()) { root.confirm-reset = false; } }
+                }
+            }
+            cards := Rectangle {
+                private property <int> columns: self.width >= 520px ? 3 : 1;
+                private property <length> row-height: self.columns == 3 ? 108px : 66px;
+                private property <length> pitch: (self.width + 10px) / self.columns;
+                height: ceil(1.0 * root.presets.length / self.columns) * (self.row-height + 8px);
+                for item[index] in root.presets: PresetCard {
+                    width: cards.pitch - 10px;
+                    height: cards.row-height;
+                    x: mod(index, cards.columns) * cards.pitch;
+                    y: floor(index / cards.columns) * (cards.row-height + 8px);
+                    preset: item;
+                    chosen: item.key == root.active-theme;
+                    apply => { if (root.choose-preset(item.key)) { root.confirm-reset = false; } }
+                }
+            }
+            Rectangle { height: 1px; background: DeskTheme.divider; }
+            role-header := Rectangle {
+                private property <bool> inline: self.width >= 540px;
+                height: self.inline ? 38px : 70px;
+                Heading {
+                    x: 0px;
+                    y: 0px;
+                    height: 34px;
+                    text: "部件配色";
+                }
+                HorizontalLayout {
+                    x: role-header.inline ? parent.width - self.width : 0px;
+                    y: role-header.inline ? 0px : 34px;
+                    width: role-header.inline ? 320px : parent.width;
+                    height: 36px;
+                    spacing: 6px;
+                    for group[index] in root.groups: DeskButton {
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                        text: group.label;
+                        quiet: index != root.group-index;
+                        accessible-item-selectable: true;
+                        accessible-item-selected: index == root.group-index;
+                        clicked => { root.group-index = index; }
+                        if index == root.group-index: Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            y: parent.height - 3px;
+                            width: 20px;
+                            height: 2px;
+                            border-radius: 1px;
+                            background: DeskTheme.accent;
+                        }
+                    }
+                }
+            }
+            roles := Rectangle {
+                private property <[ThemeColorView]> items: root.groups.length == 0 ? [] : root.groups[root.group-index].roles;
+                private property <int> columns: self.width >= 526px ? 2 : 1;
+                private property <length> pitch: (self.width + 9px) / self.columns;
+                height: ceil(1.0 * self.items.length / self.columns) * 48px;
+                for role[index] in roles.items: ColorRoleRow {
+                    width: roles.pitch - 9px;
+                    height: 40px;
+                    x: mod(index, roles.columns) * roles.pitch;
+                    y: floor(index / roles.columns) * 48px;
+                    role: role;
+                    hex: root.color-hex(role.swatch);
+                    edit => { root.selected-role = role; palette.show(); }
+                }
+            }
+        }
+    }
+    palette := PopupWindow {
+        width: min(432px, max(280px, root.width - 16px));
+        height: min(400px, max(250px, root.window-height - 36px));
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        close-policy: close-on-click-outside;
+        ColorEditor {
+            role: root.selected-role;
+            color-hex(swatch) => { return root.color-hex(swatch); }
+            parse-color(hex) => { return root.parse-color(hex); }
+            color-contrast(a, b) => { return root.color-contrast(a, b); }
+            cancel => { palette.close(); }
+            apply(swatch) => {
+                if (root.save-color(root.selected-role.key, swatch)) { palette.close(); }
+            }
+        }
+    }
+}

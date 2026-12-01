@@ -40,6 +40,8 @@ fn branches_isolate_entries_and_keep_default_memos_visible_when_reselected() {
         text: "cargo build\r\n复核产物".into(),
         kind: MemoKind::Memo,
         shell: ScriptShell::PowerShell,
+        grid_tile: None,
+        grid_placement: None,
     })
     .unwrap();
     let active = app.workspace().partition(&pane).unwrap();
@@ -104,6 +106,8 @@ fn split_keeps_ownership_and_removal_leaves_entries_in_the_main_partition() {
         text: "保留我".into(),
         kind: MemoKind::Memo,
         shell: ScriptShell::PowerShell,
+        grid_tile: None,
+        grid_placement: None,
     })
     .unwrap();
     app.dispatch(Command::EditLayout(LayoutEdit::Remove {

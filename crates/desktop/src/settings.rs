@@ -1,3 +1,5 @@
+pub mod appearance;
+
 use plaindesk_core::{PartitionContent, PartitionKind, ReferencePlacement};
 
 pub fn reference_name(placement: ReferencePlacement) -> &'static str {
@@ -23,6 +25,7 @@ pub fn kind_name(kind: PartitionKind) -> &'static str {
         PartitionKind::View => "view",
         PartitionKind::Blank => "blank",
         PartitionKind::Image => "image",
+        PartitionKind::Grid => "grid",
     }
 }
 
@@ -32,6 +35,7 @@ pub fn parse_kind(kind: &str) -> Option<PartitionKind> {
         PartitionKind::View,
         PartitionKind::Blank,
         PartitionKind::Image,
+        PartitionKind::Grid,
     ]
     .into_iter()
     .find(|candidate| kind_name(*candidate) == kind)

@@ -8,7 +8,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
 };
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
@@ -27,11 +27,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::w;
 
+use crate::hotkey::{DESKTOP_KEY, WinVHook};
 use crate::{APP_ICON_RESOURCE_ID, NativeWindow, hwnd};
 
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const NIN_KEYSELECT: u32 = WM_USER + 1;
 const HOTKEY_ID: i32 = 1;
+const DESKTOP_HOTKEY_ID: i32 = 2;
+pub const DESKTOP_HOTKEY_LABEL: &str = "Win+V";
 const TRAY_ID: u32 = 1;
 const OPEN: usize = 1;
 const DESKTOP: usize = 2;
@@ -42,6 +45,7 @@ const CLASS_NAME: *const u16 = w!("PlainDesk.Rust.SystemEvents");
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SystemEvent {
     QuickMemo,
+    ToggleDesktopLayer,
     DisplayChanged,
     ExplorerRestarted,
     OpenWindow,
@@ -55,6 +59,7 @@ pub struct SystemEvents {
     window: NativeWindow,
     worker: Option<JoinHandle<()>>,
     hotkey_registered: bool,
+    desktop_hotkey_registered: bool,
     tray_registered: bool,
 }
 
@@ -65,6 +70,10 @@ impl SystemEvents {
 
     pub fn tray_registered(&self) -> bool {
         self.tray_registered
+    }
+
+    pub fn desktop_hotkey_registered(&self) -> bool {
+        self.desktop_hotkey_registered
     }
 }
 
@@ -99,17 +108,24 @@ fn start_events_inner(
         ))
     });
     match startup {
-        Ok((window, hotkey_registered, tray_registered)) => Ok(SystemEvents {
+        Ok((window, registered)) => Ok(SystemEvents {
             window,
             worker: Some(worker),
-            hotkey_registered,
-            tray_registered,
+            hotkey_registered: registered.quick_memo,
+            desktop_hotkey_registered: registered.desktop,
+            tray_registered: registered.tray,
         }),
         Err(error) => {
             let _ = worker.join();
             Err(error)
         }
     }
+}
+
+struct Registration {
+    quick_memo: bool,
+    desktop: bool,
+    tray: bool,
 }
 
 struct State {
@@ -126,7 +142,7 @@ impl State {
 }
 
 fn run(
-    ready: SyncSender<io::Result<(NativeWindow, bool, bool)>>,
+    ready: SyncSender<io::Result<(NativeWindow, Registration)>>,
     callback: Box<dyn Fn(SystemEvent) + Send>,
     register_interaction: bool,
 ) {
@@ -145,21 +161,46 @@ fn run(
     // SAFETY: the HWND and its message queue belong to this thread. No callback
     // outlives this stack frame because the window is destroyed first.
     unsafe {
-        let hotkey = register_interaction
+        let quick_memo = register_interaction
             && RegisterHotKey(
                 hwnd(window),
                 HOTKEY_ID,
                 MOD_ALT | MOD_CONTROL | MOD_NOREPEAT,
                 u32::from(b'K'),
             ) != 0;
+        let registered_desktop = register_interaction
+            && RegisterHotKey(
+                hwnd(window),
+                DESKTOP_HOTKEY_ID,
+                MOD_WIN | MOD_NOREPEAT,
+                u32::from(DESKTOP_KEY),
+            ) != 0;
+        // Explorer usually reserves Win+V for its clipboard panel.
+        let desktop_hook = if register_interaction && !registered_desktop {
+            WinVHook::install(hwnd(window), DESKTOP_HOTKEY_ID).ok()
+        } else {
+            None
+        };
+        let desktop = registered_desktop || desktop_hook.is_some();
         let tray = register_interaction && register_tray(hwnd(window));
-        if ready.send(Ok((window, hotkey, tray))).is_ok() {
+        if ready
+            .send(Ok((
+                window,
+                Registration {
+                    quick_memo,
+                    desktop,
+                    tray,
+                },
+            )))
+            .is_ok()
+        {
             let mut message = MSG::default();
             while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
         }
+        drop(desktop_hook);
         // DestroyWindow is a no-op if WM_CLOSE already closed our invisible listener.
         if GetWindowLongPtrW(hwnd(window), GWLP_USERDATA) == (&raw const state) as isize {
             DestroyWindow(hwnd(window));
@@ -222,6 +263,10 @@ unsafe extern "system" fn window_proc(
                     state.emit(SystemEvent::QuickMemo);
                     return 0;
                 }
+                WM_HOTKEY if wparam == DESKTOP_HOTKEY_ID as usize => {
+                    state.emit(SystemEvent::ToggleDesktopLayer);
+                    return 0;
+                }
                 WM_DISPLAYCHANGE => state.emit(SystemEvent::DisplayChanged),
                 WM_SETTINGCHANGE if wparam == SPI_SETWORKAREA as usize => {
                     state.emit(SystemEvent::DisplayChanged);
@@ -234,6 +279,7 @@ unsafe extern "system" fn window_proc(
                 WM_DESTROY => {
                     if state.register_interaction {
                         UnregisterHotKey(window, HOTKEY_ID);
+                        UnregisterHotKey(window, DESKTOP_HOTKEY_ID);
                         Shell_NotifyIconW(NIM_DELETE, &tray_data(window));
                     }
                     PostQuitMessage(0);
@@ -381,6 +427,10 @@ mod tests {
         unsafe {
             assert_ne!(PostMessageW(window, WM_DISPLAYCHANGE, 0, 0), 0);
             assert_ne!(PostMessageW(window, WM_HOTKEY, HOTKEY_ID as usize, 0), 0);
+            assert_ne!(
+                PostMessageW(window, WM_HOTKEY, DESKTOP_HOTKEY_ID as usize, 0),
+                0
+            );
         }
         assert_eq!(
             receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
@@ -389,6 +439,10 @@ mod tests {
         assert_eq!(
             receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
             SystemEvent::QuickMemo
+        );
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
+            SystemEvent::ToggleDesktopLayer
         );
         drop(listener);
         assert!(matches!(

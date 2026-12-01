@@ -1,6 +1,6 @@
 use plaindesk_core::{
     Application, Command, ImageFit, ImagePresentation, LayoutEdit, Memo, MemoColor, MemoKind,
-    PartitionContent, PartitionKind, ScriptShell, SplitDirection,
+    PartitionContent, PartitionKind, ScriptShell, SplitDirection, Workspace,
 };
 use plaindesk_storage::WorkspaceStore;
 use serde_json::json;
@@ -16,20 +16,59 @@ const NOTE: &str = "10000000-0000-0000-0000-000000000005";
 const SCRIPT: &str = "10000000-0000-0000-0000-000000000006";
 
 #[test]
-fn prior_snapshots_get_default_image_options_and_new_options_round_trip() {
+fn new_workspace_saves_the_starter_layout_once() {
+    let data = tempfile::tempdir().unwrap();
+    let store = WorkspaceStore::new(data.path().into(), None);
+    let initial = store.load().unwrap();
+    assert!(initial.workspace.partitions_enabled);
+    assert_eq!(
+        initial.workspace.layouts[""].split.as_ref().unwrap().ratio,
+        0.5
+    );
+    let panes: Vec<_> = initial.workspace.partitions().collect();
+    assert_eq!(panes.len(), 2);
+    assert_eq!(panes[0].kind, PartitionKind::Notes);
+    assert_eq!(panes[0].id, initial.workspace.main_partition_id);
+    let notes = initial.workspace.entries_for(panes[0], "");
+    assert!(
+        notes
+            .iter()
+            .any(|memo| memo.kind == MemoKind::Link && memo.text == "https://www.baidu.com/")
+    );
+    assert!(notes.iter().any(|memo| memo.kind == MemoKind::Script
+        && memo.shell == ScriptShell::PowerShell
+        && memo.script_needs_review
+        && memo.text.contains("Write-Output 'Hello, world!'")));
+    assert_eq!(panes[1].kind, PartitionKind::Grid);
+    assert_eq!(panes[1].grid_rows.len(), 2);
+    assert_eq!(initial.workspace.entries_for(panes[1], "").len(), 2);
+    drop(store);
+
+    let store = WorkspaceStore::new(data.path().into(), None);
+    let mut loaded = store.load().unwrap();
+    assert_eq!(loaded.workspace, initial.workspace);
+    loaded.workspace.memos.clear();
+    store.save(loaded.revision + 1, &loaded.workspace).unwrap();
+    drop(store);
+
+    let store = WorkspaceStore::new(data.path().into(), None);
+    assert_eq!(store.load().unwrap().workspace, loaded.workspace);
+}
+
+#[test]
+fn prior_snapshots_get_default_appearance_and_image_options() {
     let data = tempfile::tempdir().unwrap();
     let snapshot = data.path().join("workspace-v1.json");
-    {
-        let store = WorkspaceStore::new(data.path().into(), None);
-        let loaded = store.load().unwrap();
-        store.save(0, &loaded.workspace).unwrap();
-    }
-    let mut prior: serde_json::Value =
-        serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
+    let mut prior =
+        json!({ "format_version": 1, "revision": 0, "workspace": Workspace::default() });
     prior["workspace"]["layouts"][""]
         .as_object_mut()
         .unwrap()
         .remove("image_presentation");
+    prior["workspace"]["preferences"]
+        .as_object_mut()
+        .unwrap()
+        .remove("appearance");
     json_file(&snapshot, prior);
 
     let image_id;
@@ -42,6 +81,10 @@ fn prior_snapshots_get_default_image_options_and_new_options_round_trip() {
     {
         let store = WorkspaceStore::new(data.path().into(), None);
         let loaded = store.load().unwrap();
+        assert_eq!(
+            loaded.workspace.preferences.appearance,
+            plaindesk_core::Appearance::default()
+        );
         let main = loaded.workspace.main_partition_id.clone();
         assert_eq!(
             loaded
@@ -202,10 +245,10 @@ fn rejects_unsafe_or_interrupted_import_without_writing_new_snapshot() {
     );
     let store = WorkspaceStore::new(destination.clone(), Some(legacy.clone()));
     assert!(store.load().unwrap_err().to_string().contains("文件名"));
-    assert!(!destination.join("workspace-v1.json").exists());
+    assert!(!destination.join("workspace-v2.json").exists());
     fs::create_dir(legacy.join("notes.pending")).unwrap();
     assert!(store.load().unwrap_err().to_string().contains("未完成"));
-    assert!(!destination.join("workspace-v1.json").exists());
+    assert!(!destination.join("workspace-v2.json").exists());
 }
 
 #[test]
@@ -218,7 +261,7 @@ fn a_second_store_cannot_write_while_the_first_session_is_open() {
     let second = WorkspaceStore::new(root.path().into(), None);
     assert!(second.load().is_err());
     drop(first);
-    assert_eq!(second.load().unwrap().workspace.memos[0].text, "写入成功");
+    assert_eq!(second.load().unwrap().workspace, loaded.workspace);
 }
 
 #[test]
@@ -242,7 +285,7 @@ fn saves_draft_bytes_by_scope_and_preserves_conflicting_archive() {
 
     let store = WorkspaceStore::new(destination.clone(), Some(legacy.clone()));
     assert!(store.load().unwrap_err().to_string().contains("同名草稿"));
-    assert!(!destination.join("workspace-v1.json").exists());
+    assert!(!destination.join("workspace-v2.json").exists());
     assert_eq!(
         fs::read(archived.join(&scoped_name)).unwrap(),
         b"different archive"
@@ -271,7 +314,7 @@ fn invalid_model_snapshot_cannot_silently_replace_saved_data() {
     let first = WorkspaceStore::new(root.path().into(), None);
     let mut loaded = first.load().unwrap();
     first.save(1, &loaded.workspace).unwrap();
-    let snapshot = root.path().join("workspace-v1.json");
+    let snapshot = root.path().join("workspace-v2.json");
     let bytes = fs::read(&snapshot).unwrap();
     loaded.workspace.main_partition_id = PANE.into();
     assert!(
@@ -289,5 +332,5 @@ fn invalid_model_snapshot_cannot_silently_replace_saved_data() {
     json_file(&snapshot, invalid);
     let replacement = WorkspaceStore::new(root.path().into(), None);
     let problem = replacement.load().unwrap_err().to_string();
-    assert!(problem.contains("workspace-v1.json") && problem.contains("主分区"));
+    assert!(problem.contains("workspace-v2.json") && problem.contains("主分区"));
 }

@@ -1,60 +1,51 @@
 # PlainDesk
 
-PlainDesk 是一个 Windows 文字桌面。切回桌面，点一下备忘就能复制完整正文，也可以打开常用路径和网址，或切换待办状态。分区和分支可以把不同工作上下文中的条目留在各自的位置。
+**在 Windows 桌面上放好常用文字、链接和待办。**
 
-Rust 版沿用旧版的 One Half Dark 配色、金色 Powerline 标题、等宽字体和贴左的定宽列表。
+点击备忘即可复制正文。也可以把常用软件、文件和脚本排进快捷栅格，按 `Win+V` 呼出整个桌面。
 
-## 运行 Rust 版
+[下载](#下载与安装) · [核心功能](#核心功能) · [快速上手](#快速上手) · [备份与迁移](#备份与迁移) · [更新记录](CHANGELOG.md)
 
-在 Windows 上安装 Rust 1.95 或更新版本，以及带 Windows SDK 的 MSVC C++ Build Tools。然后在仓库根目录运行。
+![PlainDesk 桌面预览，左侧是备忘列表，右侧是快捷栅格](docs/screenshots/desktop.png)
 
-```powershell
-cargo run --locked -p plaindesk
-```
+## 下载与安装
 
-默认将界面挂载到 Explorer 桌面，并在系统托盘提供打开、转到桌面和退出。按 `Ctrl+Alt+K` 可以打开并聚焦搜索。
+选择适合电脑的 Windows x64 或 ARM64 版本。 [下载安装包与便携包](https://github.com/wwl-ww/PlainDesk/releases)
 
-想在独立窗口里用临时数据试用时，可以运行以下命令。
-
-```powershell
-cargo run --locked -p plaindesk -- --windowed --no-import --data-dir "$env:TEMP\PlainDesk-preview"
-```
-
-Windows x64 和 ARM64 的安装包与便携包可在发布页下载。 [PlainDesk Releases](https://github.com/wwl-ww/PlainDesk/releases)
-
-## 使用桌面
-
-- 点击条目执行默认动作。备忘复制完整正文，链接打开浏览器，软件或路径条目交给 Windows 打开，待办切换完成状态，脚本先展示正文供确认。
-- 点击编辑按钮修改条目、调整顺序或加入收藏。收藏和已启用的本地文字扩展可在参考区查看。 [文字扩展格式](docs/extensions.md)
-- 用搜索框或 `Ctrl+F` 按标题、正文和类型查找条目。
-- 在「设置」中打开分屏桌面。普通分区存放独立条目并支持分支，视图分区收集指定类型或收藏。空白分区和图片分区都没有分界线。图片可从本地选取，支持透明 PNG、缩放裁切和按图片比例调整分区。
-- 在「设置」中调整列表字号和换行。显示器连接变化时，应用会按已保存的显示器布局更新桌面。
-
-## 迁移和备份
-
-首次启动从 `%LOCALAPPDATA%\PlainDesk` 导入条目、分区、分支及设置，并将工作区写入 `%LOCALAPPDATA%\PlainDesk-Rust\workspace-v1.json`。原目录原样保留。旧版未提交的草稿单独复制到新目录的 `legacy-drafts/`，可按原文件名查找。
-
-用 `--legacy-dir` 和 `--data-dir` 可以指定来源和目标目录。导入完成后，Rust 版保存到独立快照。之后用外部程序修改旧 `notes/` 中的 TXT，改动仍保存在原目录。备份 Rust 版时，先从托盘退出，再复制整个 Rust 数据目录。
-
-## 开发
-
-```powershell
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
-cargo build --locked --release -p plaindesk
-```
-
-| 路径 | 职责 |
+| 版本 | 使用方法 |
 | --- | --- |
-| `crates/desktop` | 应用入口、事件适配、窗口调度与后台保存 |
-| `crates/core` | 工作区、条目、分区和分支的状态与规则 |
-| `crates/ui` | Slint 组件、界面状态和视图数据 |
-| `crates/windows` | Explorer 挂载、显示器、托盘、快捷键与剪贴板 |
-| `crates/storage` | 旧数据导入、快照校验与原子写入 |
-| `crates/plugins` | 声明式文字扩展 |
-| `installer` | Inno Setup 安装脚本 |
+| 安装包 | 运行安装程序，安装后从开始菜单打开 PlainDesk。 |
+| 便携包 | 解压后直接运行 `PlainDesk.exe`。 |
 
-模块接口和 Explorer 集成测试见 [重构.md](重构.md)。
+## 核心功能
 
-[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev/)
+- **桌面备忘**。点击条目复制正文、打开网站或本地路径、勾选待办。脚本会先展示正文，确认后才运行。
+- **快捷栅格**。长栅格可显示四个字，短栅格可从 36 个内置图标中挑选，也可以用空白图标留出间隔。分区宽度变化时，栅格会自动换行。
+- **分区与分支**。用分区和分支分开工作、学习等内容。视图分区可汇集同类条目或收藏，参考区可显示收藏和启用的文字扩展。
+- **按习惯布置桌面**。在设置里拖动分区边界，选个本地图片作为图片分区，或用调色盘调整文字、背景和卡片配色。图片支持透明 PNG、缩放与裁切。
+
+## 快速上手
+
+1. 启动后切回桌面。初次打开时，左侧备忘和右侧快捷栅格各占一半。可以试着复制一条示例备忘、打开百度，或确认运行 Hello World 脚本。
+2. 在备忘区点顶部的 `+` 新增条目。编辑、删除或收藏条目时，打开该条目的操作菜单。
+3. 在栅格区点「新增一行」，然后点「添加内容」。要往已有的行加内容，把鼠标移到该行并点行尾的 `+`，也可以用 Tab 聚焦该按钮。
+4. 点击右上角的齿轮调整布局、字体和配色。在「分屏布局」预览里拖动边界即可调整大小，也可以用 Tab 聚焦拖柄后按方向键微调。
+
+### 常用快捷键
+
+| 快捷键 | 操作 |
+| --- | --- |
+| `Win+V` | 将 PlainDesk 提到前面，再按一次放回桌面层。 |
+| `Ctrl+Alt+K` | 打开 PlainDesk 并聚焦搜索。 |
+| `Ctrl+F` | 在 PlainDesk 中搜索标题、正文或条目类型。 |
+| `Shift+F10` | 打开当前聚焦条目的操作菜单。 |
+
+也可以从系统托盘打开或退出 PlainDesk。退出后，`Win+V` 恢复为 Windows 剪贴板历史。
+
+## 备份与迁移
+
+默认数据目录是 `%LOCALAPPDATA%\PlainDesk-Rust`。备份时先从托盘退出，再复制整个目录。恢复时，在 PlainDesk 退出的状态下将备份放回原处。
+
+首次打开旧格式的工作区会自动迁移并保留原始索引。全新安装会检查 `%LOCALAPPDATA%\PlainDesk` 是否有可迁移的旧版数据。旧版未提交的草稿可在新数据目录的 `legacy-drafts` 文件夹中找到。
+
+条目正文可以在退出后用外部编辑器修改，保存时使用 UTF-8 编码。重命名、移动或归档条目请在 PlainDesk 中操作。

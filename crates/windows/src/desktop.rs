@@ -1,23 +1,29 @@
 use std::io;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{GetLastError, HWND, POINT, RECT, SetLastError};
+use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, POINT, RECT, SetLastError};
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows_sys::Win32::UI::HiDpi::{AreDpiAwarenessContextsEqual, GetWindowDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GA_PARENT, GA_ROOT, GW_OWNER, GWL_STYLE, GetAncestor, GetDesktopWindow,
-    GetForegroundWindow, GetParent, GetPropW, GetShellWindow, GetWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowThreadProcessId, HWND_TOP, IsChild, IsWindowVisible, RemovePropW,
-    SW_RESTORE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetParent,
-    SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_STYLE, WS_CAPTION, WS_CHILD,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    CreateWindowExW, DestroyWindow, EnumWindows, FindWindowExW, GA_PARENT, GA_ROOT, GW_OWNER,
+    GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetDesktopWindow, GetForegroundWindow, GetParent,
+    GetPropW, GetShellWindow, GetWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IsChild, IsIconic,
+    IsWindowVisible, RemovePropW, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
+    SetParent, SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_STYLE, WS_CAPTION,
+    WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
 };
 use windows_sys::core::w;
 
 use crate::{NativeWindow, Rect, hwnd};
 
 const WINDOW_MARKER: *const u16 = w!("PlainDesk.Rust.DesktopHost");
+const FRAME: WINDOW_STYLE =
+    WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CHILD;
 
 /// Owns the native attachment, while the toolkit continues to own the HWND.
 /// Hold this guard on the toolkit thread and drop it before dropping the toolkit window.
@@ -27,6 +33,7 @@ pub struct DesktopHost {
     original_style: WINDOW_STYLE,
     original_bounds: Rect,
     marker: Box<u8>,
+    raised: Option<RaisedDesktopHost>,
 }
 
 impl DesktopHost {
@@ -86,16 +93,10 @@ impl DesktopHost {
                 original_style: GetWindowLongPtrW(window, GWL_STYLE) as WINDOW_STYLE,
                 original_bounds: original_bounds.into(),
                 marker,
+                raised: None,
             }
         };
-        let child_style = (guard.original_style
-            & !(WS_POPUP
-                | WS_CAPTION
-                | WS_THICKFRAME
-                | WS_SYSMENU
-                | WS_MINIMIZEBOX
-                | WS_MAXIMIZEBOX))
-            | WS_CHILD;
+        let child_style = (guard.original_style & !FRAME) | WS_CHILD;
         set_style(window, child_style)?;
         reparent(window, parent)?;
         guard.place_inner(bounds, true)?;
@@ -117,8 +118,92 @@ impl DesktopHost {
         }
     }
 
-    pub fn place(&mut self, bounds: Rect) -> io::Result<()> {
-        self.place_inner(bounds, false)
+    pub fn is_raised(&self) -> bool {
+        // SAFETY: the marker verifies the original child HWND before querying its parent.
+        self.is_window_alive()
+            && self
+                .raised
+                .as_ref()
+                .is_some_and(|host| unsafe { GetParent(self.window) == host.0 })
+    }
+
+    pub fn is_on_top(&self) -> bool {
+        self.is_raised()
+            && self
+                .raised
+                .as_ref()
+                .is_some_and(RaisedDesktopHost::is_on_top)
+    }
+
+    pub fn bring_forward(&self) -> io::Result<()> {
+        let host = self
+            .raised
+            .as_ref()
+            .filter(|_| self.is_raised())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "desktop surface is unavailable")
+            })?;
+        host.bring_forward()
+    }
+
+    pub fn set_raised(&mut self, raised: bool, bounds: Rect) -> io::Result<()> {
+        let was_raised = self.is_raised();
+        if !was_raised && !self.is_attached() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "desktop surface is unavailable",
+            ));
+        }
+        if !raised && !was_raised {
+            return self.place_inner(bounds, false);
+        }
+
+        let mut previous = RECT::default();
+        // SAFETY: the marker identifies this thread's original HWND.
+        if unsafe { GetWindowRect(self.window, &mut previous) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if let Err(error) = self.move_to_layer(raised, bounds) {
+            let _ = self.move_to_layer(was_raised, previous.into());
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn move_to_layer(&mut self, raised: bool, bounds: Rect) -> io::Result<()> {
+        if !raised {
+            reparent(self.window, self.parent)?;
+            self.place_inner(bounds, true)?;
+            self.raised.take();
+            return Ok(());
+        }
+        // Keep the toolkit HWND a child while moving it out of the Explorer desktop.
+        let switching = !self.is_raised();
+        if self.raised.is_none() {
+            self.raised = Some(RaisedDesktopHost::new()?);
+        }
+        let host = self.raised.as_ref().unwrap();
+        if switching {
+            reparent(self.window, host.0)?;
+        }
+        position_window(
+            self.window,
+            HWND_TOP,
+            Rect {
+                x: 0,
+                y: 0,
+                ..bounds
+            },
+            SWP_NOZORDER,
+        )?;
+        position_window(host.0, HWND_TOP, bounds, SWP_NOZORDER)?;
+        // An existing raised surface keeps its Z order when only its bounds change.
+        if switching
+            && unsafe { GetWindowLongPtrW(self.window, GWL_STYLE) as u32 & WS_VISIBLE != 0 }
+        {
+            host.bring_forward()?;
+        }
+        Ok(())
     }
 
     fn place_inner(&self, bounds: Rect, attaching: bool) -> io::Result<()> {
@@ -146,6 +231,7 @@ impl DesktopHost {
         };
         position_window(
             self.window,
+            HWND_TOP,
             Rect {
                 x: position.x,
                 y: position.y,
@@ -169,15 +255,9 @@ impl DesktopHost {
         if !parent.is_null() {
             reparent(self.window, null_mut())?;
         }
+        self.raised.take();
         // Style bits (WS_VISIBLE, WS_MINIMIZE, etc.) may have changed while attached.
         // Restore the frame and window type without undoing the current visibility.
-        const FRAME: WINDOW_STYLE = WS_POPUP
-            | WS_CAPTION
-            | WS_THICKFRAME
-            | WS_SYSMENU
-            | WS_MINIMIZEBOX
-            | WS_MAXIMIZEBOX
-            | WS_CHILD;
         let style = unsafe { GetWindowLongPtrW(self.window, GWL_STYLE) as WINDOW_STYLE };
         set_style(
             self.window,
@@ -185,6 +265,7 @@ impl DesktopHost {
         )?;
         let result = position_window(
             self.window,
+            HWND_TOP,
             self.original_bounds,
             SWP_NOZORDER | SWP_FRAMECHANGED,
         );
@@ -192,6 +273,131 @@ impl DesktopHost {
             unsafe { RemovePropW(self.window, WINDOW_MARKER) };
         }
         result
+    }
+}
+
+struct RaisedDesktopHost(HWND);
+
+impl RaisedDesktopHost {
+    fn new() -> io::Result<Self> {
+        // SAFETY: STATIC is a system class, the strings are terminated, and this thread
+        // owns the new popup and the child it will host.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!("PlainDesk"),
+                WS_POPUP | WS_CLIPCHILDREN,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            )
+        };
+        if window.is_null() {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(Self(window))
+        }
+    }
+
+    fn is_on_top(&self) -> bool {
+        let mut bounds = RECT::default();
+        // SAFETY: the popup lives until this guard is dropped. The enumeration is
+        // synchronous and stops when it reaches the popup or a window covering it.
+        unsafe {
+            if IsWindowVisible(self.0) == 0
+                || IsIconic(self.0) != 0
+                || GetWindowRect(self.0, &mut bounds) == 0
+            {
+                return false;
+            }
+            let mut scan = FrontWindow {
+                popup: self.0,
+                bounds,
+                process: GetCurrentProcessId(),
+                reached_popup: false,
+            };
+            EnumWindows(Some(find_covering_window), (&raw mut scan) as LPARAM);
+            scan.reached_popup
+        }
+    }
+
+    fn bring_forward(&self) -> io::Result<()> {
+        // SAFETY: restore the popup on its owning thread if Windows minimized it.
+        unsafe {
+            if IsIconic(self.0) != 0 {
+                ShowWindow(self.0, SW_SHOWNOACTIVATE);
+            }
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            if SetWindowPos(self.0, HWND_TOPMOST, 0, 0, 0, 0, flags | SWP_SHOWWINDOW) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // Finish at the front of the ordinary window group without stealing focus.
+            if SetWindowPos(self.0, HWND_NOTOPMOST, 0, 0, 0, 0, flags) == 0 {
+                let error = io::Error::last_os_error();
+                ShowWindow(self.0, SW_HIDE);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+}
+
+struct FrontWindow {
+    popup: HWND,
+    bounds: RECT,
+    process: u32,
+    reached_popup: bool,
+}
+
+unsafe extern "system" fn find_covering_window(window: HWND, state: LPARAM) -> i32 {
+    // SAFETY: EnumWindows supplies an HWND and passes the live FrontWindow pointer unchanged.
+    unsafe {
+        let scan = &mut *(state as *mut FrontWindow);
+        if window == scan.popup {
+            scan.reached_popup = true;
+            return 0;
+        }
+        if IsWindowVisible(window) == 0
+            || IsIconic(window) != 0
+            || GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW)
+                != 0
+        {
+            return 1;
+        }
+        let mut process = 0;
+        if GetWindowThreadProcessId(window, &mut process) == 0 || process == scan.process {
+            return 1;
+        }
+        let mut bounds = RECT::default();
+        if GetWindowRect(window, &mut bounds) == 0
+            || bounds.right <= scan.bounds.left
+            || bounds.left >= scan.bounds.right
+            || bounds.bottom <= scan.bounds.top
+            || bounds.top >= scan.bounds.bottom
+        {
+            return 1;
+        }
+        let mut cloaked = 0u32;
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_CLOAKED as u32,
+            (&raw mut cloaked).cast(),
+            size_of::<u32>() as u32,
+        );
+        i32::from(cloaked != 0)
+    }
+}
+
+impl Drop for RaisedDesktopHost {
+    fn drop(&mut self) {
+        // SAFETY: the toolkit child was detached before this thread destroys the popup.
+        unsafe { DestroyWindow(self.0) };
     }
 }
 
@@ -329,7 +535,7 @@ fn set_style(window: HWND, style: WINDOW_STYLE) -> io::Result<()> {
     Ok(())
 }
 
-fn position_window(window: HWND, bounds: Rect, flags: u32) -> io::Result<()> {
+fn position_window(window: HWND, after: HWND, bounds: Rect, flags: u32) -> io::Result<()> {
     if bounds.width <= 0 || bounds.height <= 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -340,7 +546,7 @@ fn position_window(window: HWND, bounds: Rect, flags: u32) -> io::Result<()> {
     let placed = unsafe {
         SetWindowPos(
             window,
-            HWND_TOP,
+            after,
             bounds.x,
             bounds.y,
             bounds.width,
@@ -357,7 +563,6 @@ fn position_window(window: HWND, bounds: Rect, flags: u32) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
 
     const BOUNDS: Rect = Rect {
         x: 18,
@@ -424,12 +629,37 @@ mod tests {
             y: 62,
             ..BOUNDS
         };
-        host.place(moved).unwrap();
+        host.set_raised(false, moved).unwrap();
         assert_eq!(child.bounds(), moved);
         host.detach().unwrap();
         assert_eq!(child.style(), original_style);
         assert_eq!(child.bounds(), original_bounds);
         assert!(unsafe { GetParent(hwnd(child.0)).is_null() });
+    }
+
+    #[test]
+    fn raised_surface_returns_to_the_same_parent_and_bounds() {
+        let parent = HiddenWindow::new();
+        let child = HiddenWindow::new();
+        let mut host = DesktopHost::attach_to(child.0, hwnd(parent.0), BOUNDS).unwrap();
+
+        host.set_raised(true, BOUNDS).unwrap();
+        assert!(host.is_raised());
+        let raised = host.raised.as_ref().unwrap();
+        assert_eq!(unsafe { GetParent(hwnd(child.0)) }, raised.0);
+        assert_eq!(child.style() & FRAME, WS_CHILD);
+        assert_eq!(
+            unsafe { GetWindowLongPtrW(raised.0, GWL_EXSTYLE) as u32 } & WS_EX_TOPMOST,
+            0
+        );
+        assert_eq!(child.bounds(), BOUNDS);
+
+        host.set_raised(false, BOUNDS).unwrap();
+        assert!(host.is_attached());
+        assert!(!host.is_raised());
+        assert_eq!(child.style() & FRAME, WS_CHILD);
+        assert!(host.raised.is_none());
+        assert_eq!(child.bounds(), BOUNDS);
     }
 
     #[test]

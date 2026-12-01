@@ -1,3 +1,4 @@
+mod icon_picker;
 mod input;
 mod launch;
 mod options;
@@ -18,7 +19,7 @@ use plaindesk_storage::WorkspaceStore;
 use plaindesk_windows::{APP_ICON_RESOURCE_ID, DesktopHost, Monitor, SystemEvent};
 use slint::winit_030::winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
 use slint::winit_030::winit::window::Icon;
-use slint::{Model, SharedString, Timer};
+use slint::{ComponentHandle, Model, SharedString, Timer};
 
 use crate::persistence::{SaveFinished, SaveWorker};
 use crate::view::{self, Projection, Source};
@@ -88,6 +89,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         pending_revision: None,
         exiting: false,
         windowed: options.windowed,
+        desktop_raised: false,
         status: warnings.join(" · ").into(),
         status_error: !warnings.is_empty(),
         feedback_serial: 0,
@@ -102,7 +104,18 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         })?)
     };
     {
-        session.borrow_mut().reconcile()?;
+        let mut session = session.borrow_mut();
+        if events
+            .as_ref()
+            .is_some_and(|events| !events.desktop_hotkey_registered())
+        {
+            warnings.push(format!(
+                "无法注册桌面快捷键 {}。",
+                plaindesk_windows::DESKTOP_HOTKEY_LABEL
+            ));
+            session.say(warnings.join(" · "), true);
+        }
+        session.reconcile()?;
     }
     slint::run_event_loop_until_quit()?;
     drop(events);
@@ -118,6 +131,7 @@ struct Session {
     pending_revision: Option<u64>,
     exiting: bool,
     windowed: bool,
+    desktop_raised: bool,
     status: SharedString,
     status_error: bool,
     feedback_serial: u64,
@@ -201,19 +215,16 @@ impl Session {
         surface.window.set_first_searchable_pane(
             partitions
                 .iter()
-                .position(|pane| matches!(pane.kind.as_str(), "notes" | "view"))
+                .position(view::displays_entries)
                 .map_or(-1, |index| index as i32),
         );
-        surface.window.set_partitions(view::model(partitions));
+        surface.partitions.set_vec(partitions);
         let workspace = self.app.workspace();
-        let candidate = match &surface.spec.source {
-            Source::Layout(key) => workspace.layouts.get(key),
-            Source::AllEntries => workspace.layouts.values().find(|root| {
-                root.leaves()
-                    .any(|pane| pane.id == workspace.main_partition_id)
-            }),
-            Source::Empty => None,
-        };
+        surface.sync_appearance(&workspace.preferences.appearance);
+        let candidate = surface.layout_root(workspace);
+        surface
+            .split_handles
+            .set_vec(view::split_handles(candidate, None));
         surface
             .window
             .set_has_settings(surface.spec.primary || candidate.is_some());
@@ -241,7 +252,7 @@ impl Session {
             .set_reference_width(workspace.preferences.reference_width);
         surface
             .window
-            .set_layout_panes(self.projection.layout_panes(candidate));
+            .set_layout_panes(Projection::layout_panes(candidate, None));
         if let Some(bounds) = surface.spec.bounds {
             surface.window.set_layout_preview_width(bounds.width);
             surface.window.set_layout_preview_height(bounds.height);
@@ -265,26 +276,32 @@ impl Session {
         } else {
             Default::default()
         });
-        surface.window.set_reference_entries(if reference_visible {
-            let favorites = workspace
-                .preferences
-                .favorites
-                .iter()
-                .filter_map(|id| workspace.memo(id))
-                .collect();
-            view::entry_rows(workspace, favorites, true, &surface.query)
-        } else {
-            Default::default()
-        });
+        Self::render_reference_entries(workspace, surface);
         surface.window.set_status(self.status.clone());
         surface.window.set_status_error(self.status_error);
+    }
+
+    fn render_reference_entries(workspace: &plaindesk_core::Workspace, surface: &Surface) {
+        surface
+            .window
+            .set_reference_entries(if surface.window.get_reference_visible() {
+                let favorites = workspace
+                    .preferences
+                    .favorites
+                    .iter()
+                    .filter_map(|id| workspace.memo(id))
+                    .collect();
+                view::entry_rows(workspace, favorites, true, &surface.query)
+            } else {
+                Default::default()
+            });
     }
 
     fn place(&mut self, id: &str, retries: u8) {
         let Some(surface) = self.surfaces.get_mut(id) else {
             return;
         };
-        match surface.update_host() {
+        match surface.update_host(self.desktop_raised) {
             Ok(true) => {}
             Ok(false) if retries > 0 => {
                 let id = id.to_owned();
@@ -320,9 +337,93 @@ impl Session {
     }
 
     fn search(&mut self, surface: &str, query: SharedString) {
-        if let Some(window) = self.surfaces.get_mut(surface) {
-            window.query = query;
-            self.render(surface);
+        let Some(surface) = self.surfaces.get_mut(surface) else {
+            return;
+        };
+        if surface.query == query {
+            return;
+        }
+        surface.query = query;
+        let workspace = self.app.workspace();
+        for (index, mut pane) in surface.partitions.iter().enumerate() {
+            if !view::displays_entries(&pane) {
+                continue;
+            }
+            let entries = match surface.spec.source {
+                Source::AllEntries => workspace.entries_without_partitions(""),
+                Source::Layout(_) => workspace
+                    .partition(&pane.id)
+                    .map(|partition| workspace.entries_for(partition, ""))
+                    .unwrap_or_default(),
+                Source::Empty => continue,
+            };
+            pane.entries = view::entry_rows(workspace, entries, false, &surface.query);
+            surface.partitions.set_row_data(index, pane);
+        }
+        Self::render_reference_entries(workspace, surface);
+    }
+
+    fn render_split_geometry(&self, id: &str, resize: Option<(&str, f32)>) {
+        let Some(surface) = self.surfaces.get(id) else {
+            return;
+        };
+        let Some(root) = surface.layout_root(self.app.workspace()) else {
+            return;
+        };
+        if resize.is_none() && matches!(surface.spec.source, Source::Layout(_)) {
+            let panes = view::resize_partitions(root, &surface.partitions);
+            surface
+                .window
+                .set_partition_dividers(view::model(view::dividers(&panes)));
+        }
+        for (index, handle) in view::split_handles(Some(root), resize)
+            .into_iter()
+            .enumerate()
+        {
+            if surface
+                .split_handles
+                .row_data(index)
+                .is_some_and(|old| old != handle)
+            {
+                surface.split_handles.set_row_data(index, handle);
+            }
+        }
+        surface
+            .window
+            .set_layout_panes(Projection::layout_panes(Some(root), resize));
+    }
+
+    fn resize_split(
+        &mut self,
+        surface: &str,
+        split_id: &str,
+        ratio: f32,
+        phase: plaindesk_ui::ResizePhase,
+    ) {
+        use plaindesk_ui::ResizePhase;
+
+        if !ratio.is_finite()
+            || !self.surfaces.get(surface).is_some_and(|surface| {
+                surface
+                    .split_handles
+                    .iter()
+                    .any(|handle| handle.id == split_id)
+            })
+        {
+            return;
+        }
+        match phase {
+            ResizePhase::Preview => self.render_split_geometry(surface, Some((split_id, ratio))),
+            ResizePhase::Cancel => self.render_split_geometry(surface, None),
+            ResizePhase::Commit => {
+                self.dispatch(
+                    surface,
+                    Command::EditLayout(LayoutEdit::SetRatio {
+                        split_id: split_id.to_owned(),
+                        ratio: f64::from(ratio.clamp(0.05, 0.95)),
+                    }),
+                );
+            }
         }
     }
 
@@ -331,10 +432,27 @@ impl Session {
             self.say("正在保存并退出。", false);
             return false;
         }
-        let layout = matches!(
-            &command,
-            Command::EditLayout(_) | Command::UpdatePreferences(_)
-        );
+        let layout = matches!(&command, Command::EditLayout(_));
+        let resize = matches!(&command, Command::EditLayout(LayoutEdit::SetRatio { .. }));
+        let appearance = matches!(&command, Command::UpdateAppearance(_));
+        let previous_main = layout.then(|| self.app.workspace().main_partition_id.clone());
+        let rehost = match &command {
+            Command::EditLayout(LayoutEdit::SetEnabled(_) | LayoutEdit::EnsureDisplay { .. }) => {
+                true
+            }
+            Command::EditLayout(LayoutEdit::Remove { partition_id }) => self
+                .app
+                .workspace()
+                .layouts
+                .values()
+                .any(|root| root.id == *partition_id),
+            Command::UpdatePreferences(next) => {
+                let current = &self.app.workspace().preferences;
+                next.display_id != current.display_id
+                    || next.reference_display_id != current.reference_display_id
+            }
+            _ => false,
+        };
         let feedback_entry = match &command {
             Command::CopyMemo { memo_id } | Command::InteractMemo { memo_id } => {
                 Some(memo_id.clone())
@@ -349,16 +467,30 @@ impl Session {
             }
         };
         if change.changed {
-            if layout {
+            let main_changed =
+                previous_main.is_some_and(|id| id != self.app.workspace().main_partition_id);
+            if appearance {
+                let appearance = &self.app.workspace().preferences.appearance;
+                for surface in self.surfaces.values_mut() {
+                    surface.sync_appearance(appearance);
+                }
+            } else if rehost || main_changed {
                 if let Err(error) = self.reconcile() {
                     self.say(format!("更新桌面失败：{error}"), true);
                 }
-            } else {
+            } else if !resize {
+                if layout {
+                    self.projection
+                        .retain_partition_images(self.app.workspace());
+                }
                 for id in self.surfaces.keys().cloned().collect::<Vec<_>>() {
                     self.render(&id);
                 }
             }
             self.request_save();
+        }
+        if resize {
+            self.render_split_geometry(surface, None);
         }
         match change.effect {
             Some(Effect::CopyText(text)) => {
@@ -603,14 +735,66 @@ impl Session {
         }
     }
 
+    fn toggle_desktop_layer(&mut self) -> io::Result<()> {
+        if self.exiting || self.windowed {
+            return Ok(());
+        }
+        let raised = !self.desktop_raised
+            || !self
+                .surfaces
+                .values()
+                .filter(|surface| surface.spec.bounds.is_some())
+                .all(|surface| surface.host.as_ref().is_some_and(DesktopHost::is_on_top));
+        let mut surfaces = self
+            .surfaces
+            .values_mut()
+            .filter(|surface| surface.spec.bounds.is_some())
+            .peekable();
+        if surfaces.peek().is_none() {
+            return Err(io::Error::other("桌面视图尚未就绪。"));
+        }
+        for surface in surfaces {
+            let already_raised = surface.host.as_ref().is_some_and(DesktopHost::is_raised);
+            let result = surface.update_host(raised).and_then(|ready| {
+                if !ready {
+                    return Err(io::Error::other("桌面视图尚未就绪。"));
+                }
+                if raised
+                    && already_raised
+                    && let Some(host) = &surface.host
+                {
+                    host.bring_forward()?;
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
+                // Reconcile against the previous layer if only some displays were moved.
+                let _ = self.reconcile();
+                return Err(error);
+            }
+        }
+        self.desktop_raised = raised;
+        Ok(())
+    }
+
     fn event(&mut self, event: SystemEvent) {
         match event {
             SystemEvent::QuickMemo => self.open(true),
+            SystemEvent::ToggleDesktopLayer => {
+                if let Err(error) = self.toggle_desktop_layer() {
+                    self.say(format!("切换桌面层失败：{error}"), true);
+                }
+            }
             SystemEvent::OpenWindow => self.open(false),
             SystemEvent::SettingsRequested => {
                 self.open(false);
                 if let Some(primary) = self.surfaces.values().find(|surface| surface.spec.primary) {
-                    primary.window.invoke_open_settings();
+                    let window = primary.window.as_weak();
+                    Timer::single_shot(Duration::ZERO, move || {
+                        if let Some(window) = window.upgrade() {
+                            window.invoke_open_settings();
+                        }
+                    });
                 }
             }
             SystemEvent::ShowDesktop => {
@@ -620,6 +804,11 @@ impl Session {
             }
             SystemEvent::ExitRequested => self.exit(),
             SystemEvent::DisplayChanged | SystemEvent::ExplorerRestarted => {
+                if event == SystemEvent::ExplorerRestarted {
+                    for surface in self.surfaces.values_mut() {
+                        surface.suspend_desktop();
+                    }
+                }
                 if let Err(error) = self.reconcile() {
                     self.say(format!("更新桌面失败：{error}"), true);
                 }

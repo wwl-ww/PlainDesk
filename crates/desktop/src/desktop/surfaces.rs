@@ -1,12 +1,14 @@
 use std::io;
+use std::rc::Rc;
 
-use plaindesk_core::{ScriptShell, Workspace};
-use plaindesk_ui::DesktopWindow;
+use plaindesk_core::{Appearance, Partition, ScriptShell, Workspace};
+use plaindesk_ui::{DeskTheme, DesktopWindow, GridIconPicker, PartitionView, SplitHandleView};
 use plaindesk_windows::{DesktopHost, Monitor, NativeWindow, Rect};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use slint::{ComponentHandle, LogicalSize, SharedString};
+use slint::{ComponentHandle, LogicalSize, SharedString, VecModel};
 
 use super::input::connect;
+use crate::settings;
 use crate::view::Source;
 
 pub(super) struct SurfaceSpec {
@@ -21,10 +23,14 @@ pub(super) struct Surface {
     pub(super) host: Option<DesktopHost>,
     pub(super) native: Option<NativeWindow>,
     pub(super) window: DesktopWindow,
+    pub(super) icon_picker: Option<GridIconPicker>,
     pub(super) spec: SurfaceSpec,
     pub(super) query: SharedString,
+    pub(super) partitions: Rc<VecModel<PartitionView>>,
+    pub(super) split_handles: Rc<VecModel<SplitHandleView>>,
     pub(super) script_under_review: Option<(String, ScriptShell)>,
     pub(super) feedback_generation: u64,
+    appearance: Option<Appearance>,
     shown: bool,
 }
 
@@ -35,19 +41,58 @@ impl Surface {
         window.set_surface_ready(spec.bounds.is_none());
         window.window().set_size(LogicalSize::new(960.0, 700.0));
         connect(&window, &spec.id);
+        let partitions = Rc::new(VecModel::default());
+        window.set_partitions(partitions.clone().into());
+        let split_handles = Rc::new(VecModel::default());
+        window.set_split_handles(split_handles.clone().into());
         Ok(Self {
             host: None,
             native: None,
             window,
+            icon_picker: None,
             spec,
             query: SharedString::default(),
+            partitions,
+            split_handles,
             script_under_review: None,
             feedback_generation: 0,
+            appearance: None,
             shown: false,
         })
     }
 
-    pub(super) fn update_host(&mut self) -> io::Result<bool> {
+    pub(super) fn sync_appearance(&mut self, appearance: &Appearance) {
+        if self.appearance.as_ref() == Some(appearance) {
+            return;
+        }
+        let palette = settings::appearance::palette(appearance);
+        self.window
+            .global::<DeskTheme>()
+            .set_palette(palette.clone());
+        if let Some(picker) = &self.icon_picker {
+            picker.global::<DeskTheme>().set_palette(palette);
+        }
+        self.window
+            .set_theme_presets(settings::appearance::presets(appearance));
+        self.window
+            .set_theme_groups(settings::appearance::groups(appearance));
+        self.window
+            .set_active_theme(settings::appearance::preset_key(appearance.active).into());
+        self.appearance = Some(appearance.clone());
+    }
+
+    pub(super) fn layout_root<'a>(&self, workspace: &'a Workspace) -> Option<&'a Partition> {
+        match &self.spec.source {
+            Source::Layout(key) => workspace.layouts.get(key),
+            Source::AllEntries => workspace.layouts.values().find(|root| {
+                root.leaves()
+                    .any(|pane| pane.id == workspace.main_partition_id)
+            }),
+            Source::Empty => None,
+        }
+    }
+
+    pub(super) fn update_host(&mut self, raised: bool) -> io::Result<bool> {
         if !self.shown {
             self.window.show().map_err(io::Error::other)?;
             self.shown = true;
@@ -57,12 +102,20 @@ impl Surface {
         };
         self.native = Some(native);
         if let Some(bounds) = self.spec.bounds {
-            if self.host.as_ref().is_some_and(DesktopHost::is_attached) {
-                self.host.as_mut().unwrap().place(bounds)?;
+            if let Some(host) = self
+                .host
+                .as_mut()
+                .filter(|host| host.is_attached() || host.is_raised())
+            {
+                host.set_raised(raised, bounds)?;
             } else {
                 self.host.take();
                 self.window.set_frameless(true);
-                self.host = Some(DesktopHost::attach(native, bounds)?);
+                let mut host = DesktopHost::attach(native, bounds)?;
+                if raised {
+                    host.set_raised(true, bounds)?;
+                }
+                self.host = Some(host);
             }
             self.window.set_surface_ready(true);
             self.window.window().request_redraw();
@@ -91,7 +144,11 @@ impl Drop for Surface {
 }
 
 pub(super) fn native_of(window: &DesktopWindow) -> Option<NativeWindow> {
-    let handle = window.window().window_handle();
+    native_of_window(window.window())
+}
+
+pub(super) fn native_of_window(window: &slint::Window) -> Option<NativeWindow> {
+    let handle = window.window_handle();
     match handle.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd),
         _ => None,

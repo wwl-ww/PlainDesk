@@ -52,6 +52,7 @@ impl From<LegacyPreferences> for Preferences {
             reference_display_id: old.reference_display_id,
             open_folders: ids(old.open_folders),
             open_reference_folders: ids(old.open_reference_folders),
+            appearance: defaults.appearance,
         }
     }
 }
@@ -204,6 +205,7 @@ impl LayoutConversion {
             branches,
             active_branch_id,
             split,
+            grid_rows: Vec::new(),
         })
     }
 }
@@ -269,6 +271,8 @@ impl LegacyMemo {
             partition_id: self.partition_id.as_deref().and_then(id),
             branch_id: self.branch_id.as_deref().and_then(id),
             group: self.group,
+            grid_icon: None,
+            grid_row: None,
         })
     }
 }
