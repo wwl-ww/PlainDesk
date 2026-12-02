@@ -3286,7 +3286,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "plaindesk"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "embed-resource",
  "plaindesk-core",
@@ -3302,7 +3302,7 @@ dependencies = [
 
 [[package]]
 name = "plaindesk-core"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "serde",
  "uuid",
@@ -3310,7 +3310,7 @@ dependencies = [
 
 [[package]]
 name = "plaindesk-plugins"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3319,7 +3319,7 @@ dependencies = [
 
 [[package]]
 name = "plaindesk-storage"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "plaindesk-core",
  "serde",
@@ -3331,7 +3331,7 @@ dependencies = [
 
 [[package]]
 name = "plaindesk-ui"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "slint",
  "slint-build",
