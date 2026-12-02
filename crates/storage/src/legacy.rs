@@ -52,7 +52,7 @@ impl From<LegacyPreferences> for Preferences {
             reference_display_id: old.reference_display_id,
             open_folders: ids(old.open_folders),
             open_reference_folders: ids(old.open_reference_folders),
-            appearance: defaults.appearance,
+            ..defaults
         }
     }
 }

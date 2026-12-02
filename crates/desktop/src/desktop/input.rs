@@ -1,6 +1,6 @@
 use plaindesk_core::{
-    Command, GridPlacement, ImageFit, ImagePresentation, LayoutEdit, MemoColor, MemoPosition,
-    PartitionKind, ScriptShell, SplitDirection, Workspace,
+    Application, Command, GridPlacement, ImageFit, ImagePresentation, LayoutEdit, MemoColor,
+    MemoPosition, PartitionKind, PartitionMode, ScriptShell, SplitDirection,
 };
 use plaindesk_ui::{DesktopWindow, EntryDraft};
 use slint::{CloseRequestResponse, ComponentHandle};
@@ -155,7 +155,7 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
     let surface = id.to_owned();
     window.on_entry_saved(move |partition, entry, draft| {
         with_session(|session| {
-            let Ok(command) = save_command(session.app.workspace(), &partition, &entry, draft)
+            let Ok(command) = save_command(&session.app, &partition, &entry, draft)
                 .map_err(|message| session.say(message, true))
             else {
                 return false;
@@ -289,12 +289,15 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
         .unwrap_or(false)
     });
     let surface = id.to_owned();
-    window.on_layout_enabled_changed(move |enabled| {
+    window.on_layout_mode_changed(move |index| {
+        let mode = match index {
+            0 => PartitionMode::Automatic,
+            1 => PartitionMode::Enabled,
+            2 => PartitionMode::Disabled,
+            _ => return false,
+        };
         with_session(|session| {
-            session.dispatch(
-                &surface,
-                Command::EditLayout(LayoutEdit::SetEnabled(enabled)),
-            )
+            session.dispatch(&surface, Command::EditLayout(LayoutEdit::SetMode(mode)))
         })
         .unwrap_or(false)
     });
@@ -441,11 +444,12 @@ fn string_id(value: &str) -> Option<String> {
 }
 
 fn save_command(
-    workspace: &Workspace,
+    app: &Application,
     partition: &str,
     entry: &str,
     draft: EntryDraft,
 ) -> Result<Command, &'static str> {
+    let workspace = app.workspace();
     let kind = view::parse_kind(&draft.kind).ok_or("请选择条目类型。")?;
     let memo_id = string_id(entry);
     let placement = memo_id
@@ -462,7 +466,7 @@ fn save_command(
     let (partition_id, branch_id) = placement.unwrap_or_else(|| {
         let branch = workspace
             .partition(partition)
-            .filter(|_| workspace.partitions_enabled)
+            .filter(|_| app.partitions_active())
             .and_then(|partition| partition.active_branch_id.clone());
         (partition, branch)
     });

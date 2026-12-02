@@ -2,11 +2,11 @@ use std::io;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{LPARAM, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
-    MONITORINFOEXW,
+    DISPLAY_DEVICE_MIRRORING_DRIVER, DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors,
+    GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EDD_GET_DEVICE_INTERFACE_NAME, MONITORINFOF_PRIMARY,
+    EDD_GET_DEVICE_INTERFACE_NAME, GetSystemMetrics, MONITORINFOF_PRIMARY, SM_CMONITORS,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,6 +54,25 @@ pub fn monitors() -> io::Result<Vec<Monitor>> {
     };
     if success == 0 {
         return Err(collector.error.unwrap_or_else(io::Error::last_os_error));
+    }
+    // EnumDisplayMonitors also reports invisible monitors from legacy mirroring drivers.
+    let visible = unsafe { GetSystemMetrics(SM_CMONITORS) };
+    if visible > 0 && collector.monitors.len() > visible as usize {
+        for index in 0.. {
+            let mut adapter = DISPLAY_DEVICEW {
+                cb: size_of::<DISPLAY_DEVICEW>() as u32,
+                ..Default::default()
+            };
+            if unsafe { EnumDisplayDevicesW(null(), index, &mut adapter, 0) } == 0 {
+                break;
+            }
+            if adapter.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER != 0 {
+                let name = decode(&adapter.DeviceName);
+                collector
+                    .monitors
+                    .retain(|monitor| !monitor.device_name.eq_ignore_ascii_case(&name));
+            }
+        }
     }
     Ok(collector.monitors)
 }

@@ -387,6 +387,15 @@ pub enum ReferencePlacement {
     Right,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartitionMode {
+    #[default]
+    Automatic,
+    Enabled,
+    Disabled,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
     pub display_id: Option<String>,
@@ -400,6 +409,8 @@ pub struct Preferences {
     pub reference_display_id: Option<String>,
     pub open_folders: Vec<String>,
     pub open_reference_folders: Vec<String>,
+    #[serde(default)]
+    pub partition_mode: PartitionMode,
     #[serde(default)]
     pub appearance: crate::Appearance,
 }
@@ -418,6 +429,7 @@ impl Default for Preferences {
             reference_display_id: None,
             open_folders: Vec::new(),
             open_reference_folders: Vec::new(),
+            partition_mode: PartitionMode::Automatic,
             appearance: crate::Appearance::default(),
         }
     }
@@ -437,6 +449,7 @@ impl Preferences {
 pub struct Workspace {
     pub layouts: BTreeMap<String, Partition>,
     pub main_partition_id: String,
+    /// The single-display layout preference from existing workspaces and the starter layout.
     pub partitions_enabled: bool,
     pub legacy_group_panes: BTreeMap<String, String>,
     pub preferences: Preferences,

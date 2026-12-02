@@ -155,18 +155,18 @@ pub(super) fn native_of_window(window: &slint::Window) -> Option<NativeWindow> {
     }
 }
 
-pub(super) fn windowed_spec(workspace: &Workspace) -> SurfaceSpec {
+pub(super) fn windowed_spec(workspace: &Workspace, partitions_active: bool) -> SurfaceSpec {
     SurfaceSpec {
         id: String::new(),
-        source: source_for(workspace, None),
+        source: source_for(workspace, None, partitions_active),
         bounds: None,
         extensions: true,
         primary: true,
     }
 }
 
-fn source_for(workspace: &Workspace, display: Option<&str>) -> Source {
-    if workspace.partitions_enabled {
+fn source_for(workspace: &Workspace, display: Option<&str>, partitions_active: bool) -> Source {
+    if partitions_active {
         let key = display
             .and_then(|id| {
                 workspace
@@ -193,7 +193,8 @@ fn source_for(workspace: &Workspace, display: Option<&str>) -> Source {
 
 pub(super) fn desktop_specs(
     workspace: &Workspace,
-    monitors: &[plaindesk_windows::Monitor],
+    monitors: &[Monitor],
+    partitions_active: bool,
 ) -> Vec<SurfaceSpec> {
     let Some(primary) = monitors.first() else {
         return Vec::new();
@@ -210,21 +211,17 @@ pub(super) fn desktop_specs(
     let mut specs = Vec::new();
     for monitor in monitors {
         let main = monitor.id == primary.id;
-        let layout = workspace.partitions_enabled
-            && workspace
-                .layouts
-                .keys()
-                .any(|key| matches_display(monitor, key));
-        let extensions = reference.map_or(main, |target| monitor.id == target.id);
-        if !main && !layout && !extensions {
-            continue;
-        }
         let layout_key = workspace
             .layouts
             .keys()
             .find(|key| matches_display(monitor, key));
+        let layout = partitions_active && layout_key.is_some();
+        let extensions = reference.map_or(main, |target| monitor.id == target.id);
+        if !main && !layout && !extensions {
+            continue;
+        }
         let source = if main || layout {
-            source_for(workspace, layout_key.map(String::as_str))
+            source_for(workspace, layout_key.map(String::as_str), partitions_active)
         } else {
             Source::Empty
         };

@@ -115,6 +115,8 @@ export component DesktopWindow inherits Window {
     in property <bool> surface-ready: true;
     in property <bool> has-settings;
     in property <bool> layout-enabled;
+    in property <int> layout-mode;
+    in property <int> layout-display-count;
     in property <[LayoutPaneView]> layout-panes;
     in property <[PartitionDivider]> partition-dividers;
     in property <[SplitHandleView]> split-handles;
@@ -149,7 +151,7 @@ export component DesktopWindow inherits Window {
     callback entry-color-changed(string, string) -> bool;
     callback entry-emphasis-toggled(string) -> bool;
     callback script-confirmed(string, string);
-    callback layout-enabled-changed(bool) -> bool;
+    callback layout-mode-changed(int) -> bool;
     callback layout-split(string, string, string) -> bool;
     callback settings-resize-split(string, float, ResizePhase);
     callback layout-removed(string) -> bool;
@@ -727,7 +729,8 @@ export component DesktopWindow inherits Window {
             display-height: root.layout-preview-height;
             viewport-width: root.width;
             viewport-height: root.height;
-            layout-enabled: root.layout-enabled;
+            layout-mode: root.layout-mode;
+            display-count: root.layout-display-count;
             entry-text-size: root.entry-text-size;
             entry-wrap: root.entry-wrap;
             reference-placement: root.reference-placement;
@@ -739,7 +742,7 @@ export component DesktopWindow inherits Window {
             status: root.status;
             status-error: root.status-error;
             close => { root.close-editor(); }
-            toggle(enabled) => { root.layout-enabled-changed(enabled) }
+            mode-changed(index) => { root.layout-mode-changed(index) }
             split(id, direction, kind) => { root.layout-split(id, direction, kind) }
             resize(id, ratio, phase) => { root.settings-resize-split(id, ratio, phase); }
             remove(id) => { root.layout-removed(id) }

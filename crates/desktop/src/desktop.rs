@@ -14,7 +14,9 @@ use std::io;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use plaindesk_core::{Application, Command, Effect, LayoutEdit, MemoKind, ReferencePlacement};
+use plaindesk_core::{
+    Application, Command, Effect, LayoutEdit, MemoKind, PartitionMode, ReferencePlacement,
+};
 use plaindesk_storage::WorkspaceStore;
 use plaindesk_windows::{APP_ICON_RESOURCE_ID, DesktopHost, Monitor, SystemEvent};
 use slint::winit_030::winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
@@ -140,14 +142,22 @@ struct Session {
 impl Session {
     fn reconcile(&mut self) -> Result<(), Box<dyn Error>> {
         let specs = if self.windowed {
-            vec![windowed_spec(self.app.workspace())]
+            vec![windowed_spec(
+                self.app.workspace(),
+                self.app.partitions_active(),
+            )]
         } else {
             let mut monitors = plaindesk_windows::monitors()?;
             if let Some(primary) = primary_display(self.app.workspace(), &monitors) {
                 monitors.swap(0, primary);
             }
+            self.app.set_display_count(monitors.len());
             self.ensure_layouts(&monitors)?;
-            desktop_specs(self.app.workspace(), &monitors)
+            desktop_specs(
+                self.app.workspace(),
+                &monitors,
+                self.app.partitions_active(),
+            )
         };
         self.projection
             .retain_partition_images(self.app.workspace());
@@ -176,7 +186,7 @@ impl Session {
     }
 
     fn ensure_layouts(&mut self, monitors: &[Monitor]) -> Result<(), Box<dyn Error>> {
-        if !self.app.workspace().partitions_enabled {
+        if !self.app.partitions_active() {
             return Ok(());
         }
         let mut changed = false;
@@ -229,7 +239,17 @@ impl Session {
             .set_has_settings(surface.spec.primary || candidate.is_some());
         surface
             .window
-            .set_layout_enabled(workspace.partitions_enabled);
+            .set_layout_enabled(self.app.partitions_active());
+        surface
+            .window
+            .set_layout_display_count(self.app.display_count() as i32);
+        surface
+            .window
+            .set_layout_mode(match workspace.preferences.partition_mode {
+                PartitionMode::Automatic => 0,
+                PartitionMode::Enabled => 1,
+                PartitionMode::Disabled => 2,
+            });
         surface
             .window
             .set_mono_font(plaindesk_windows::preferred_mono_font().into());
@@ -431,9 +451,7 @@ impl Session {
         let appearance = matches!(&command, Command::UpdateAppearance(_));
         let previous_main = layout.then(|| self.app.workspace().main_partition_id.clone());
         let rehost = match &command {
-            Command::EditLayout(LayoutEdit::SetEnabled(_) | LayoutEdit::EnsureDisplay { .. }) => {
-                true
-            }
+            Command::EditLayout(LayoutEdit::SetMode(_) | LayoutEdit::EnsureDisplay { .. }) => true,
             Command::EditLayout(LayoutEdit::Remove { partition_id }) => self
                 .app
                 .workspace()

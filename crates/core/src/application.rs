@@ -181,6 +181,7 @@ impl std::error::Error for DomainError {}
 pub struct Application {
     workspace: Workspace,
     revision: Revision,
+    display_count: usize,
 }
 
 impl Application {
@@ -192,11 +193,30 @@ impl Application {
         Self {
             workspace,
             revision,
+            display_count: 0,
         }
     }
 
     pub fn workspace(&self) -> &Workspace {
         &self.workspace
+    }
+
+    pub fn set_display_count(&mut self, count: usize) {
+        self.display_count = count;
+    }
+
+    pub fn display_count(&self) -> usize {
+        self.display_count
+    }
+
+    pub fn partitions_active(&self) -> bool {
+        use crate::PartitionMode;
+
+        match self.workspace.preferences.partition_mode {
+            PartitionMode::Automatic => self.workspace.partitions_enabled || self.display_count > 1,
+            PartitionMode::Enabled => true,
+            PartitionMode::Disabled => false,
+        }
     }
 
     pub fn revision(&self) -> Revision {
@@ -526,7 +546,7 @@ impl Application {
         }
         if partition.kind.owns_entries() {
             validate_branch(partition, branch_id.as_deref())?;
-            if (self.workspace.partitions_enabled || branch_id.is_some())
+            if (self.partitions_active() || branch_id.is_some())
                 && let Some(memo) = original
                 && (self.workspace.owner_of(memo) != partition_id
                     || self.workspace.branch_of(memo, partition) != branch_id.as_deref())
@@ -628,7 +648,7 @@ impl Application {
     fn move_memo(&mut self, id: &str, position: MemoPosition) -> Result<bool, DomainError> {
         let source = self.find_memo(id)?;
         let memo = &self.workspace.memos[source];
-        let (entries, grid) = if self.workspace.partitions_enabled {
+        let (entries, grid) = if self.partitions_active() {
             let owner = self.workspace.owner_of(memo);
             let pane = self
                 .workspace

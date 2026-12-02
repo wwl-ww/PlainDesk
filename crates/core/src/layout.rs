@@ -1,6 +1,6 @@
 use crate::{
-    DomainError, ImagePresentation, Partition, PartitionContent, PartitionKind, PartitionSplit,
-    Workspace,
+    DomainError, ImagePresentation, Partition, PartitionContent, PartitionKind, PartitionMode,
+    PartitionSplit, Workspace,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,7 +13,7 @@ pub enum SplitDirection {
 
 #[derive(Debug, PartialEq)]
 pub enum LayoutEdit {
-    SetEnabled(bool),
+    SetMode(PartitionMode),
     EnsureDisplay {
         display_id: String,
     },
@@ -42,9 +42,9 @@ pub enum LayoutEdit {
 impl Workspace {
     pub(crate) fn edit_layout(&mut self, edit: LayoutEdit) -> Result<bool, DomainError> {
         match edit {
-            LayoutEdit::SetEnabled(enabled) => {
-                let changed = self.partitions_enabled != enabled;
-                self.partitions_enabled = enabled;
+            LayoutEdit::SetMode(mode) => {
+                let changed = self.preferences.partition_mode != mode;
+                self.preferences.partition_mode = mode;
                 Ok(changed)
             }
             LayoutEdit::EnsureDisplay { display_id } => self.ensure_display(display_id),

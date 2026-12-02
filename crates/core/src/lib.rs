@@ -14,6 +14,6 @@ pub use folders::{EntryLocation, FolderRow};
 pub use layout::{LayoutEdit, SplitDirection};
 pub use workspace::{
     Branch, GridIcon, GridLayoutRow, ImageFit, ImagePresentation, Memo, MemoColor, MemoKind,
-    Partition, PartitionContent, PartitionKind, PartitionSplit, Preferences, ReferencePlacement,
-    ScriptShell, Workspace,
+    Partition, PartitionContent, PartitionKind, PartitionMode, PartitionSplit, Preferences,
+    ReferencePlacement, ScriptShell, Workspace,
 };

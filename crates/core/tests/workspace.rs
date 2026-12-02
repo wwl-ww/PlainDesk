@@ -1,6 +1,6 @@
 use plaindesk_core::{
     Application, Command, DomainError, Effect, LayoutEdit, Memo, MemoKind, MemoPosition,
-    PartitionKind, Preferences, ScriptShell, SplitDirection, Workspace,
+    PartitionKind, PartitionMode, Preferences, ScriptShell, SplitDirection, Workspace,
 };
 
 #[test]
@@ -96,8 +96,10 @@ fn split_keeps_ownership_and_removal_leaves_entries_in_the_main_partition() {
     let tree = &app.workspace().layouts["DisplayA"];
     let new_id = tree.split.as_ref().unwrap().second.id.clone();
     assert!(!tree.split.as_ref().unwrap().side_by_side);
-    app.dispatch(Command::EditLayout(LayoutEdit::SetEnabled(true)))
-        .unwrap();
+    app.dispatch(Command::EditLayout(LayoutEdit::SetMode(
+        PartitionMode::Enabled,
+    )))
+    .unwrap();
     app.dispatch(Command::SaveMemo {
         partition_id: new_id.clone(),
         branch_id: None,

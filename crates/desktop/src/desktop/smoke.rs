@@ -94,7 +94,8 @@ fn slint_branch_edit_persists_through_clean_exit() {
                 .unwrap();
                 assert_eq!(native_of(&window), Some(native));
             }
-            assert!(window.invoke_layout_enabled_changed(true));
+            assert!(window.invoke_layout_mode_changed(1));
+            assert!(window.get_layout_enabled());
             let set_kind = |kind: &str| {
                 window.invoke_layout_updated(
                     partition.as_str().into(),

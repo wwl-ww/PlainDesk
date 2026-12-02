@@ -265,7 +265,8 @@ struct SplitAction {
 export component LayoutSettings inherits Rectangle {
     in property <[LayoutPaneView]> panes;
     in property <[SplitHandleView]> split-handles;
-    in property <bool> layout-enabled;
+    in property <int> layout-mode;
+    in property <int> display-count;
     in property <int> entry-text-size;
     in property <bool> entry-wrap;
     in property <string> reference-placement: "hidden";
@@ -282,7 +283,7 @@ export component LayoutSettings inherits Rectangle {
     in property <length> viewport-width;
     in property <length> viewport-height;
     callback close();
-    callback toggle(bool) -> bool;
+    callback mode-changed(int) -> bool;
     callback split(string, string, string) -> bool;
     callback resize(string, float, ResizePhase);
     callback remove(string) -> bool;
@@ -493,24 +494,42 @@ export component LayoutSettings inherits Rectangle {
                     spacing: 16px;
 
                     HorizontalLayout {
-                        height: 38px;
+                        height: 44px;
                         spacing: 12px;
-                        SettingsLabel {
-                            text: "启用分屏桌面";
-                            font-size: 16px;
-                            font-weight: 650;
+                        VerticalLayout {
                             horizontal-stretch: 1;
+                            alignment: center;
+                            SettingsLabel {
+                                height: 22px;
+                                text: "分屏模式";
+                                font-size: 16px;
+                                font-weight: 650;
+                            }
+                            if root.display-count > 0: SettingsLabel {
+                                height: 20px;
+                                text: "检测到 " + root.display-count + " 个桌面显示区域";
+                                color: DeskTheme.subtle;
+                                font-size: 13px;
+                            }
                         }
-                        if root.width >= 590px: SettingsLabel {
+                        if root.width >= 680px: SettingsLabel {
                             text: "拖动下方预览中的分隔柄调整比例";
                             color: DeskTheme.subtle;
                             font-size: 13px;
                         }
-                        SettingsSwitch {
-                            label: "启用分屏桌面";
-                            checked: root.layout-enabled;
-                            toggled => {
-                                if (root.toggle(!root.layout-enabled) && root.selected-id == "") { root.select-first(); }
+                        ClassicSelect {
+                            width: 132px;
+                            height: 36px;
+                            cross-axis-self-alignment: center;
+                            label: "分屏模式";
+                            options: ["自动检测", "始终开启", "始终关闭"];
+                            selected-index: root.layout-mode;
+                            selected(index) => {
+                                if (root.save-pane() && root.mode-changed(index)) {
+                                    if (root.selected-id == "") { root.select-first(); }
+                                } else {
+                                    self.selected-index = root.layout-mode;
+                                }
                             }
                         }
                     }

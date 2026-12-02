@@ -1,6 +1,6 @@
 use plaindesk_core::{
     Application, Command, ImageFit, ImagePresentation, LayoutEdit, Memo, MemoColor, MemoKind,
-    PartitionContent, PartitionKind, ScriptShell, SplitDirection, Workspace,
+    PartitionContent, PartitionKind, PartitionMode, ScriptShell, SplitDirection, Workspace,
 };
 use plaindesk_storage::WorkspaceStore;
 use serde_json::json;
@@ -56,7 +56,7 @@ fn new_workspace_saves_the_starter_layout_once() {
 }
 
 #[test]
-fn prior_snapshots_get_default_appearance_and_image_options() {
+fn prior_snapshots_get_default_appearance_image_and_partition_options() {
     let data = tempfile::tempdir().unwrap();
     let snapshot = data.path().join("workspace-v1.json");
     let mut prior =
@@ -65,10 +65,9 @@ fn prior_snapshots_get_default_appearance_and_image_options() {
         .as_object_mut()
         .unwrap()
         .remove("image_presentation");
-    prior["workspace"]["preferences"]
-        .as_object_mut()
-        .unwrap()
-        .remove("appearance");
+    let preferences = prior["workspace"]["preferences"].as_object_mut().unwrap();
+    preferences.remove("appearance");
+    preferences.remove("partition_mode");
     json_file(&snapshot, prior);
 
     let image_id;
@@ -85,6 +84,10 @@ fn prior_snapshots_get_default_appearance_and_image_options() {
             loaded.workspace.preferences.appearance,
             plaindesk_core::Appearance::default()
         );
+        assert_eq!(
+            loaded.workspace.preferences.partition_mode,
+            PartitionMode::Automatic
+        );
         let main = loaded.workspace.main_partition_id.clone();
         assert_eq!(
             loaded
@@ -95,6 +98,19 @@ fn prior_snapshots_get_default_appearance_and_image_options() {
             ImagePresentation::default(),
         );
         let mut app = Application::with_revision(loaded.workspace, loaded.revision);
+        app.set_display_count(1);
+        assert!(!app.partitions_active());
+        app.set_display_count(2);
+        assert!(app.partitions_active());
+        app.set_display_count(1);
+        assert!(!app.partitions_active());
+        assert_eq!(app.revision(), 0);
+        app.dispatch(Command::EditLayout(LayoutEdit::SetMode(
+            PartitionMode::Disabled,
+        )))
+        .unwrap();
+        app.set_display_count(2);
+        assert!(!app.partitions_active());
         app.dispatch(Command::EditLayout(LayoutEdit::Split {
             partition_id: main,
             direction: SplitDirection::Right,
@@ -122,6 +138,10 @@ fn prior_snapshots_get_default_appearance_and_image_options() {
     let reopened = WorkspaceStore::new(data.path().into(), None)
         .load()
         .unwrap();
+    assert_eq!(
+        reopened.workspace.preferences.partition_mode,
+        PartitionMode::Disabled
+    );
     assert_eq!(
         reopened
             .workspace
