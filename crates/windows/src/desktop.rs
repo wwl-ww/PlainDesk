@@ -1,21 +1,25 @@
 use std::io;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, POINT, RECT, SetLastError};
+use windows_sys::Win32::Foundation::{
+    GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SetLastError, WPARAM,
+};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows_sys::Win32::UI::HiDpi::{AreDpiAwarenessContextsEqual, GetWindowDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, EnumWindows, FindWindowExW, GA_PARENT, GA_ROOT, GW_OWNER,
     GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetDesktopWindow, GetForegroundWindow, GetParent,
     GetPropW, GetShellWindow, GetWindow, GetWindowLongPtrW, GetWindowRect,
     GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IsChild, IsIconic,
-    IsWindowVisible, RemovePropW, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
-    SetParent, SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_STYLE, WS_CAPTION,
-    WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-    WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
+    IsWindowVisible, MA_ACTIVATE, RemovePropW, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SendMessageW, SetForegroundWindow, SetParent, SetPropW, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WA_INACTIVE, WINDOW_STYLE, WM_ACTIVATE, WM_MOUSEACTIVATE, WM_NCACTIVATE,
+    WM_NCDESTROY, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
 };
 use windows_sys::core::w;
 
@@ -180,7 +184,7 @@ impl DesktopHost {
         // Keep the toolkit HWND a child while moving it out of the Explorer desktop.
         let switching = !self.is_raised();
         if self.raised.is_none() {
-            self.raised = Some(RaisedDesktopHost::new()?);
+            self.raised = Some(RaisedDesktopHost::new(self.window)?);
         }
         let host = self.raised.as_ref().unwrap();
         if switching {
@@ -279,7 +283,7 @@ impl DesktopHost {
 struct RaisedDesktopHost(HWND);
 
 impl RaisedDesktopHost {
-    fn new() -> io::Result<Self> {
+    fn new(child: HWND) -> io::Result<Self> {
         // SAFETY: STATIC is a system class, the strings are terminated, and this thread
         // owns the new popup and the child it will host.
         let window = unsafe {
@@ -299,10 +303,14 @@ impl RaisedDesktopHost {
             )
         };
         if window.is_null() {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(Self(window))
+            return Err(io::Error::last_os_error());
         }
+        let host = Self(window);
+        // SAFETY: both HWNDs belong to this thread. Only the child handle is stored.
+        if unsafe { SetWindowSubclass(window, Some(raised_host_proc), 0, child as usize) } == 0 {
+            return Err(io::Error::other("could not set up raised desktop focus"));
+        }
+        Ok(host)
     }
 
     fn is_on_top(&self) -> bool {
@@ -345,6 +353,39 @@ impl RaisedDesktopHost {
             }
         }
         Ok(())
+    }
+}
+
+unsafe extern "system" fn raised_host_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    id: usize,
+    child: usize,
+) -> LRESULT {
+    let child = child as HWND;
+    // SAFETY: the subclass runs on the owner thread. Check that the toolkit window is
+    // still hosted here before forwarding anything to it.
+    unsafe {
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(window, Some(raised_host_proc), id);
+        } else if matches!(message, WM_ACTIVATE | WM_MOUSEACTIVATE) && GetParent(child) == window {
+            if message == WM_MOUSEACTIVATE {
+                return MA_ACTIVATE as LRESULT;
+            }
+            let active = wparam as u16 != WA_INACTIVE as u16 && (wparam >> 16) as u16 == 0;
+            // Winit tracks nonclient activation and keyboard focus separately. Windows
+            // sends activation to this popup, so mirror it to the frameless child.
+            SendMessageW(child, WM_NCACTIVATE, usize::from(active), -1);
+            if active && IsWindowVisible(child) != 0 {
+                SetFocus(child);
+                if GetFocus() == child {
+                    return 0;
+                }
+            }
+        }
+        DefSubclassProc(window, message, wparam, lparam)
     }
 }
 
@@ -660,6 +701,56 @@ mod tests {
         assert_eq!(child.style() & FRAME, WS_CHILD);
         assert!(host.raised.is_none());
         assert_eq!(child.bounds(), BOUNDS);
+    }
+
+    #[test]
+    fn raised_host_forwards_activation_to_the_toolkit_child() {
+        use std::cell::Cell;
+        use windows_sys::Win32::UI::WindowsAndMessaging::WA_CLICKACTIVE;
+
+        thread_local! {
+            static ACTIVATION: Cell<Option<bool>> = const { Cell::new(None) };
+        }
+
+        unsafe extern "system" fn record_activation(
+            window: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+            id: usize,
+            _: usize,
+        ) -> LRESULT {
+            if message == WM_NCACTIVATE {
+                ACTIVATION.set(Some(wparam != 0));
+            } else if message == WM_NCDESTROY {
+                unsafe { RemoveWindowSubclass(window, Some(record_activation), id) };
+            }
+            unsafe { DefSubclassProc(window, message, wparam, lparam) }
+        }
+
+        let parent = HiddenWindow::new();
+        let child = HiddenWindow::new();
+        let mut host = DesktopHost::attach_to(child.0, hwnd(parent.0), BOUNDS).unwrap();
+        host.set_raised(true, BOUNDS).unwrap();
+        let popup = host.raised.as_ref().unwrap().0;
+
+        // This thread owns both unshown test windows. The simulated activation does
+        // not take focus away from any visible window.
+        unsafe {
+            assert_eq!(IsWindowVisible(popup), 0);
+            assert_ne!(
+                SetWindowSubclass(hwnd(child.0), Some(record_activation), 0, 0),
+                0
+            );
+            assert_eq!(
+                SendMessageW(popup, WM_MOUSEACTIVATE, 0, 0),
+                MA_ACTIVATE as LRESULT
+            );
+            SendMessageW(popup, WM_ACTIVATE, WA_CLICKACTIVE as WPARAM, 0);
+            assert_eq!(ACTIVATION.get(), Some(true));
+            SendMessageW(popup, WM_ACTIVATE, WA_INACTIVE as WPARAM, 0);
+            assert_eq!(ACTIVATION.get(), Some(false));
+        }
     }
 
     #[test]

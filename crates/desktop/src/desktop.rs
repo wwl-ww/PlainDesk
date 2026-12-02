@@ -786,6 +786,16 @@ impl Session {
             }
         }
         self.desktop_raised = raised;
+        if raised
+            && let Some(native) = self
+                .surfaces
+                .values()
+                .find(|surface| surface.spec.primary)
+                .and_then(|surface| surface.native)
+        {
+            // If Windows declines activation, a click will activate the raised host.
+            let _ = plaindesk_windows::focus(native);
+        }
         Ok(())
     }
 
