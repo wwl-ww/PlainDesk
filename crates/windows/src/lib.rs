@@ -28,6 +28,9 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+use windows_sys::Win32::System::Recovery::{
+    RESTART_NO_PATCH, RESTART_NO_REBOOT, RegisterApplicationRestart,
+};
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -124,6 +127,11 @@ pub fn single_instance() -> io::Result<Option<InstanceGuard>> {
         let guard = InstanceGuard(handle);
         Ok((!already_exists).then_some(guard))
     }
+}
+
+pub fn offer_restart_after_failure() {
+    // SAFETY: null requests a restart with no arguments. Login startup is configured separately.
+    unsafe { RegisterApplicationRestart(null(), RESTART_NO_PATCH | RESTART_NO_REBOOT) };
 }
 
 pub fn write_clipboard(window: NativeWindow, text: &str) -> io::Result<()> {

@@ -17,13 +17,13 @@ use std::time::Duration;
 use plaindesk_core::{
     Application, Command, Effect, LayoutEdit, MemoKind, PartitionMode, ReferencePlacement,
 };
-use plaindesk_storage::WorkspaceStore;
+use plaindesk_storage::{EditingDraft, WorkspaceStore};
 use plaindesk_windows::{APP_ICON_RESOURCE_ID, DesktopHost, Monitor, SystemEvent};
 use slint::winit_030::winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
 use slint::winit_030::winit::window::Icon;
 use slint::{ComponentHandle, Model, SharedString, Timer, TimerMode};
 
-use crate::persistence::{SaveFinished, SaveWorker};
+use crate::persistence::{Persisted, SaveFinished, SaveWorker};
 use crate::view::{self, Projection, Source};
 use crate::{scripts, settings};
 use launch::open_target;
@@ -65,6 +65,17 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 .ok_or("当前 Windows 会话已有 PlainDesk 桌面实例，请从系统托盘打开。")?,
         )
     };
+    if std::env::args_os().nth(1).is_none()
+        && [
+            "PLAINDESK_RUST_DATA_DIR",
+            "PLAINDESK_LEGACY_DATA_DIR",
+            "PLAINDESK_DATA_DIR",
+        ]
+        .into_iter()
+        .all(|name| std::env::var_os(name).is_none())
+    {
+        plaindesk_windows::offer_restart_after_failure();
+    }
     let backend = slint::BackendSelector::new()
         .backend_name("winit".into())
         .renderer_name("software".into());
@@ -88,7 +99,10 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let store = WorkspaceStore::new(options.data.clone(), options.legacy.clone());
     let loaded = store.load()?;
     let extensions = plaindesk_plugins::read_compatible(&options.data, options.legacy.as_deref());
-    let save = SaveWorker::start(store, |event| enqueue(move |session| session.saved(event)))?;
+    let save = SaveWorker::start(store, |event| {
+        enqueue(move |session| session.persisted(event))
+    })?;
+    let flush = save.flush_handle();
     let mut warnings = loaded.warnings;
     warnings.extend(extensions.errors);
     let session = Rc::new(RefCell::new(Session {
@@ -96,6 +110,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         projection: Projection::new(extensions.active),
         surfaces: BTreeMap::new(),
         topology_retry: Timer::default(),
+        editing_drafts: Vec::new(),
+        draft_checkpoint_failed: false,
+        detached_drafts: Vec::new(),
         save,
         saved_revision: loaded.revision,
         pending_revision: None,
@@ -111,8 +128,18 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let events = if options.windowed {
         None
     } else {
-        Some(plaindesk_windows::start_events(|event| {
-            enqueue(move |session| session.event(event))
+        Some(plaindesk_windows::start_events(move |event| {
+            if matches!(event, SystemEvent::SessionEnding | SystemEvent::Suspending) {
+                let (queued, checkpointed) = std::sync::mpsc::sync_channel(1);
+                enqueue(move |session| {
+                    session.event(event);
+                    let _ = queued.send(());
+                });
+                let _ = checkpointed.recv_timeout(Duration::from_millis(250));
+                flush.wait(Duration::from_millis(1_250));
+            } else {
+                enqueue(move |session| session.event(event));
+            }
         })?)
     };
     {
@@ -129,6 +156,10 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         }
         session.reconcile()?;
     }
+    let checkpoint = Timer::default();
+    checkpoint.start(TimerMode::Repeated, Duration::from_secs(1), || {
+        with_session(Session::checkpoint_editing);
+    });
     slint::run_event_loop_until_quit()?;
     drop(events);
     Ok(())
@@ -139,6 +170,9 @@ struct Session {
     projection: Projection,
     surfaces: BTreeMap<String, Surface>,
     topology_retry: Timer,
+    editing_drafts: Vec<EditingDraft>,
+    draft_checkpoint_failed: bool,
+    detached_drafts: Vec<EditingDraft>,
     save: SaveWorker,
     saved_revision: u64,
     pending_revision: Option<u64>,
@@ -193,7 +227,11 @@ impl Session {
         self.projection
             .retain_partition_images(self.app.workspace());
         self.surfaces.retain(|id, surface| {
-            specs.iter().any(|spec| spec.id == *id) && surface.native_is_alive()
+            let keep = specs.iter().any(|spec| spec.id == *id) && surface.native_is_alive();
+            if !keep {
+                self.detached_drafts.extend(surface.editing_draft());
+            }
+            keep
         });
         for spec in specs {
             let id = spec.id.clone();
@@ -212,6 +250,7 @@ impl Session {
         if let Err(error) = self.reconcile() {
             self.say(format!("更新桌面失败：{error}"), true);
         }
+        self.checkpoint_editing();
     }
 
     fn recover_missing_surfaces(&mut self) {
@@ -358,6 +397,7 @@ impl Session {
         if !surface.native_is_alive() {
             match Surface::create(surface.spec.clone()) {
                 Ok(replacement) => {
+                    self.detached_drafts.extend(surface.editing_draft());
                     self.surfaces.insert(id.to_owned(), replacement);
                     self.render(id);
                 }
@@ -744,6 +784,43 @@ impl Session {
         }
     }
 
+    fn checkpoint_editing(&mut self) {
+        let mut drafts: Vec<_> = self
+            .detached_drafts
+            .iter()
+            .cloned()
+            .chain(self.surfaces.values().filter_map(Surface::editing_draft))
+            .collect();
+        // Keep checkpoints for editors that closed while their saves are still pending.
+        if self.saved_revision != self.app.revision() {
+            for draft in &self.editing_drafts {
+                if !drafts.iter().any(|current| {
+                    current.display == draft.display
+                        && current.partition == draft.partition
+                        && current.entry == draft.entry
+                }) {
+                    drafts.push(draft.clone());
+                }
+            }
+        }
+        if self.draft_checkpoint_failed || self.editing_drafts != drafts {
+            self.save.checkpoint(drafts.clone());
+            self.editing_drafts = drafts;
+            self.draft_checkpoint_failed = false;
+        }
+    }
+
+    fn persisted(&mut self, event: Persisted) {
+        match event {
+            Persisted::Workspace(event) => self.saved(event),
+            Persisted::Drafts(Err(error)) => {
+                self.draft_checkpoint_failed = true;
+                self.say(format!("草稿备份失败，将自动重试：{error}"), true);
+            }
+            Persisted::Drafts(Ok(())) => {}
+        }
+    }
+
     fn saved(&mut self, event: SaveFinished) {
         let is_latest = self.pending_revision == Some(event.revision);
         if is_latest {
@@ -753,6 +830,7 @@ impl Session {
             Ok(()) => {
                 self.saved_revision = event.revision;
                 if self.exiting && self.app.revision() == event.revision {
+                    self.checkpoint_editing();
                     let _ = slint::quit_event_loop();
                 } else if is_latest {
                     self.say("已保存", false);
@@ -775,6 +853,7 @@ impl Session {
             self.say("请先保存条目，或取消编辑后退出。", true);
             return;
         }
+        self.checkpoint_editing();
         if self.saved_revision == self.app.revision() {
             let _ = slint::quit_event_loop();
         } else {
@@ -891,8 +970,20 @@ impl Session {
                 }
             }
             SystemEvent::ExitRequested => self.exit(),
+            SystemEvent::SessionEnding | SystemEvent::Suspending => {
+                self.checkpoint_editing();
+                if self.saved_revision != self.app.revision() {
+                    self.request_save();
+                }
+                if event == SystemEvent::SessionEnding {
+                    let _ = slint::quit_event_loop();
+                }
+            }
             SystemEvent::DisplayChanged | SystemEvent::ExplorerRestarted => {
                 self.refresh_desktop();
+                if self.saved_revision != self.app.revision() {
+                    self.request_save();
+                }
             }
         }
     }

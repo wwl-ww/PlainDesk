@@ -201,6 +201,16 @@ export component DesktopWindow inherits Window {
         || (entry-form.edit-grid && entry-form.grid-tile !=
             (root.original-entry.grid-icon == "" ? "long" : root.original-entry.grid-icon))
     );
+    out property <string> draft-partition-id: root.editor-partition-id;
+    out property <string> draft-entry-id: root.editor-entry-id;
+
+    public function snapshot-entry-draft() -> EntryDraft {
+        return {
+            title: entry-form.draft-title, body: entry-form.body, kind: entry-form.kind,
+            script-shell: entry-form.script-shell, grid-tile: entry-form.grid-tile,
+            grid-row-id: root.editor-grid-row, grid-after-entry: root.editor-grid-after,
+        };
+    }
 
     public function focus-search() {
         if (root.editor-mode == "" && root.first-searchable-pane >= 0) {
@@ -673,11 +683,8 @@ export component DesktopWindow inherits Window {
                 root.original-body = "";
             }
             save => {
-                if (root.entry-saved(root.editor-partition-id, root.editor-entry-id, {
-                    title: self.draft-title, body: self.body, kind: self.kind,
-                    script-shell: self.script-shell, grid-tile: self.grid-tile,
-                    grid-row-id: root.editor-grid-row, grid-after-entry: root.editor-grid-after,
-                })) {
+                if (root.entry-saved(root.editor-partition-id, root.editor-entry-id,
+                    root.snapshot-entry-draft())) {
                     root.close-editor();
                 }
             }

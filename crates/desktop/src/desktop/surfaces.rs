@@ -2,6 +2,7 @@ use std::io;
 use std::rc::Rc;
 
 use plaindesk_core::{Appearance, Partition, ScriptShell, Workspace};
+use plaindesk_storage::EditingDraft;
 use plaindesk_ui::{DeskTheme, DesktopWindow, GridIconPicker, PartitionView, SplitHandleView};
 use plaindesk_windows::{DesktopHost, Monitor, NativeWindow, Rect};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -143,6 +144,26 @@ impl Surface {
     pub(super) fn ready_native(&self) -> Option<NativeWindow> {
         self.native
             .filter(|_| self.window.get_surface_ready() && self.native_is_alive())
+    }
+
+    pub(super) fn editing_draft(&self) -> Option<EditingDraft> {
+        let window = &self.window;
+        if !window.get_has_unsaved_entry() {
+            return None;
+        }
+        let draft = window.invoke_snapshot_entry_draft();
+        Some(EditingDraft {
+            display: self.spec.id.clone(),
+            partition: window.get_draft_partition_id().into(),
+            entry: window.get_draft_entry_id().into(),
+            title: draft.title.into(),
+            body: draft.body.into(),
+            kind: draft.kind.into(),
+            script_shell: draft.script_shell.into(),
+            grid_tile: draft.grid_tile.into(),
+            grid_row: draft.grid_row_id.into(),
+            grid_after: draft.grid_after_entry.into(),
+        })
     }
 
     pub(super) fn close_icon_picker(&mut self) -> bool {

@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -9,7 +9,9 @@ use sha2::{Digest, Sha256};
 use tempfile::Builder;
 use uuid::Uuid;
 
-use crate::{StorageError, atomic_write, legacy::is_reparse_point, read_json, write_json};
+use crate::{
+    StorageError, atomic_write, legacy::is_reparse_point, publish_path, read_json, write_json,
+};
 
 pub(super) const INDEX_FILE: &str = "workspace-v2.json";
 const PENDING: &str = ".workspace-pending";
@@ -215,7 +217,7 @@ pub(super) fn commit(
     let plan = preflight(directory, staged.path(), &journal, &layout)?;
     write_json(&staged.path().join(JOURNAL_FILE), &journal)?;
     let pending = directory.join(PENDING);
-    fs::rename(staged.path(), &pending).map_err(|error| StorageError::new(&pending, error))?;
+    publish_path(staged.path(), &pending).map_err(|error| StorageError::new(&pending, error))?;
     let _ = staged.keep();
     sync_directory(directory)?;
     apply(directory, &pending, journal, &layout.directories, plan)?;
@@ -248,11 +250,9 @@ fn prepare(
             .map(|old| old.hash);
         if old != Some(digest) {
             let path = staging.join(format!("{}.txt", memo.id));
-            let mut file =
-                File::create_new(&path).map_err(|error| StorageError::new(&path, error))?;
-            file.write_all(text.as_bytes())
-                .and_then(|()| file.sync_all())
-                .map_err(|error| StorageError::new(&path, error))?;
+            atomic_write(&path, |file| {
+                file.write_all(text.as_bytes()).map_err(Into::into)
+            })?;
             writes.insert(
                 memo.id.clone(),
                 BodyWrite {
@@ -348,12 +348,6 @@ fn preflight(
             .bodies
             .get(id)
             .ok_or_else(|| StorageError::new(&journal_path, "保存记录指定了不存在的条目。"))?;
-        let staging_path = PathBuf::from(format!("{id}.txt"));
-        let text = read_body(staging, &staging_path)?
-            .filter(|text| hash(text) == change.staged)
-            .ok_or_else(|| {
-                StorageError::new(staging.join(staging_path), "待保存正文缺失或内容校验失败。")
-            })?;
         let relative = scope.body(id);
         let actual = read_body(directory, &relative)?.map(|contents| hash(&contents));
         if actual == Some(change.staged) {
@@ -362,6 +356,12 @@ fn preflight(
         if actual.is_some() && actual != change.previous {
             return Err(conflict(directory.join(relative)));
         }
+        let staging_path = PathBuf::from(format!("{id}.txt"));
+        let text = read_body(staging, &staging_path)?
+            .filter(|text| hash(text) == change.staged)
+            .ok_or_else(|| {
+                StorageError::new(staging.join(staging_path), "待保存正文缺失或内容校验失败。")
+            })?;
         replacements.push((relative, text));
     }
     let mut removals = Vec::new();
@@ -443,9 +443,10 @@ fn apply(
         .prefix(".workspace-retired-")
         .tempdir_in(directory)
         .map_err(|error| StorageError::new(directory, error))?;
-    fs::rename(pending, retired.path().join("completed"))
+    publish_path(pending, &retired.path().join("completed"))
         .map_err(|error| StorageError::new(pending, error))?;
-    let _ = sync_directory(directory);
+    sync_directory(retired.path())?;
+    sync_directory(directory)?;
     Ok(())
 }
 
@@ -487,7 +488,23 @@ fn ordinary_directory(path: &Path) -> Result<bool, StorageError> {
     ordinary(path, true)
 }
 
-fn ensure_directory(path: &Path) -> Result<(), StorageError> {
+pub(super) fn check_unindexed_bodies(directory: &Path) -> Result<(), StorageError> {
+    let partitions = directory.join(PARTITIONS);
+    if ordinary_directory(&partitions)?
+        && fs::read_dir(&partitions)
+            .map_err(|error| StorageError::new(&partitions, error))?
+            .next()
+            .is_some()
+    {
+        return Err(StorageError::new(
+            directory.join(INDEX_FILE),
+            "工作区索引缺失，但仍有分区数据。请保留数据目录以便恢复。",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_directory(path: &Path) -> Result<(), StorageError> {
     if !ordinary_directory(path)? {
         fs::create_dir(path).map_err(|error| StorageError::new(path, error))?;
         sync_directory(path.parent().expect("scope path has a parent"))?;
@@ -495,7 +512,7 @@ fn ensure_directory(path: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn ordinary(path: &Path, directory: bool) -> Result<bool, StorageError> {
+pub(super) fn ordinary(path: &Path, directory: bool) -> Result<bool, StorageError> {
     match fs::symlink_metadata(path) {
         Ok(meta)
             if (if directory {
@@ -514,7 +531,7 @@ fn ordinary(path: &Path, directory: bool) -> Result<bool, StorageError> {
 
 pub(super) fn sync_directory(path: &Path) -> Result<(), StorageError> {
     #[cfg(unix)]
-    File::open(path)
+    fs::File::open(path)
         .and_then(|directory| directory.sync_all())
         .map_err(|error| StorageError::new(path, error))?;
     #[cfg(not(unix))]
@@ -539,21 +556,29 @@ fn conflict(path: PathBuf) -> StorageError {
 
 #[cfg(test)]
 mod tests {
+    use std::process::{Child, Command};
+    use std::time::{Duration, Instant};
+
     use plaindesk_core::Memo;
 
     use super::*;
 
     #[test]
-    fn resumes_after_some_body_changes_reached_disk() {
-        let data = tempfile::tempdir().unwrap();
-        let directory = data.path();
+    #[ignore = "started as a subprocess by the interrupted save test"]
+    fn interrupted_save_writer() {
+        let Some(directory) = std::env::var_os("PLAINDESK_INTERRUPTED_SAVE_TEST") else {
+            return;
+        };
+        let directory = PathBuf::from(directory);
         let mut workspace = Workspace::default();
         let member = Memo::new("旧正文".into());
         let mut folder = Memo::new(member.id.clone());
         folder.kind = MemoKind::Folder;
         let other = Memo::new("也要恢复".into());
         workspace.memos = vec![member.clone(), folder, other.clone()];
-        let current = commit(directory, 1, &workspace, None).unwrap();
+        let store = crate::WorkspaceStore::new(directory.clone(), None);
+        store.save(1, &workspace).unwrap();
+        let (_, current) = read(&directory).unwrap().unwrap();
         let previous = current.files[&member.id].scope.body(&member.id);
 
         workspace.memos.remove(1);
@@ -567,14 +592,68 @@ mod tests {
         write_json(&pending.join(JOURNAL_FILE), &journal).unwrap();
 
         let destination = directory.join(expected[&member.id].scope.body(&member.id));
-        fs::write(&destination, &workspace.memos[0].text).unwrap();
+        atomic_write(&destination, |file| {
+            file.write_all(workspace.memos[0].text.as_bytes())?;
+            Ok(())
+        })
+        .unwrap();
         fs::remove_file(directory.join(&previous)).unwrap();
+        // The replay can use the destination when its checksum already matches.
+        fs::remove_file(pending.join(format!("{}.txt", member.id))).unwrap();
 
-        assert!(recover(directory).unwrap());
+        write_json(&directory.join("expected.json"), &(workspace, previous)).unwrap();
+        loop {
+            std::thread::park();
+        }
+    }
+
+    #[test]
+    fn resumes_after_the_writer_is_killed_during_a_save() {
+        struct Writer(Child);
+        impl Drop for Writer {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let data = tempfile::tempdir().unwrap();
+        let directory = data.path();
+        let mut writer = Writer(
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "hierarchy::tests::interrupted_save_writer",
+                ])
+                .env("PLAINDESK_INTERRUPTED_SAVE_TEST", directory)
+                .spawn()
+                .unwrap(),
+        );
+        let started = Instant::now();
+        while !directory.join("expected.json").exists() {
+            assert!(
+                writer.0.try_wait().unwrap().is_none(),
+                "writer exited early"
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "writer timed out"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        writer.0.kill().unwrap();
+        assert!(!writer.0.wait().unwrap().success());
+
+        let (workspace, previous): (Workspace, PathBuf) =
+            read_json(&directory.join("expected.json"))
+                .unwrap()
+                .unwrap();
+        let store = crate::WorkspaceStore::new(directory.to_owned(), None);
+        let restored = store.load().unwrap();
         assert!(!recover(directory).unwrap());
         assert!(!directory.join(previous).exists());
-        let (restored, actual) = read(directory).unwrap().unwrap();
-        assert_eq!(actual.revision, 2);
-        assert_eq!(restored, workspace);
+        assert_eq!(restored.revision, 2);
+        assert_eq!(restored.workspace, workspace);
     }
 }

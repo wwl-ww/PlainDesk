@@ -161,6 +161,7 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
             else {
                 return false;
             };
+            session.checkpoint_editing();
             session.dispatch(&surface, command)
         })
         .unwrap_or(false)

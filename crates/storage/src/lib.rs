@@ -11,6 +11,21 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 const V1_SNAPSHOT: &str = "workspace-v1.json";
+const EDITING_DRAFTS: &str = ".workspace-drafts.json";
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct EditingDraft {
+    pub display: String,
+    pub partition: String,
+    pub entry: String,
+    pub title: String,
+    pub body: String,
+    pub kind: String,
+    pub script_shell: String,
+    pub grid_tile: String,
+    pub grid_row: String,
+    pub grid_after: String,
+}
 
 #[derive(Debug)]
 pub struct LoadedWorkspace {
@@ -82,10 +97,20 @@ impl WorkspaceStore {
         let mut guard = self.session()?;
         let session = guard.as_mut().expect("session was initialized");
         hierarchy::recover(&self.directory)?;
+        let mut loaded = self.load_workspace(session)?;
+        if let Some(path) = self.archive_editing_drafts()? {
+            loaded.warnings.push(format!(
+                "找到了上次中断时的编辑草稿，已保存在 {}。",
+                path.display()
+            ));
+        }
+        Ok(loaded)
+    }
+
+    fn load_workspace(&self, session: &mut Session) -> Result<LoadedWorkspace, StorageError> {
         if let Some(loaded) = self.load_committed(session)? {
             return Ok(loaded);
         }
-
         if let Some(directory) = &self.legacy_directory
             && let Some(imported) = legacy::import(directory)?
         {
@@ -112,6 +137,35 @@ impl WorkspaceStore {
             imported: false,
             warnings: Vec::new(),
         })
+    }
+
+    /// Stores edits separately from the committed workspace. Recovery never applies them automatically.
+    pub fn checkpoint_drafts(&self, drafts: &[EditingDraft]) -> Result<(), StorageError> {
+        let _guard = self.session()?;
+        let path = self.directory.join(EDITING_DRAFTS);
+        if !hierarchy::ordinary(&path, false)? && drafts.is_empty() {
+            return Ok(());
+        }
+        write_json(&path, &drafts)
+    }
+
+    fn archive_editing_drafts(&self) -> Result<Option<PathBuf>, StorageError> {
+        let active = self.directory.join(EDITING_DRAFTS);
+        if !hierarchy::ordinary(&active, false)? {
+            return Ok(None);
+        }
+        if matches!(read_json::<Vec<EditingDraft>>(&active), Ok(Some(drafts)) if drafts.is_empty())
+        {
+            return Ok(None);
+        }
+        // Preserve malformed checkpoints too, so any readable text remains available.
+        let directory = self.directory.join("recovered-drafts");
+        hierarchy::ensure_directory(&directory)?;
+        let path = directory.join(format!("draft-{}.json", uuid::Uuid::new_v4()));
+        publish_path(&active, &path).map_err(|error| StorageError::new(&path, error))?;
+        hierarchy::sync_directory(&directory)?;
+        hierarchy::sync_directory(&self.directory)?;
+        Ok(Some(path))
     }
 
     /// Commits one coherent workspace revision. Older requests cannot overwrite a newer one.
@@ -146,7 +200,11 @@ impl WorkspaceStore {
     ) -> Result<Option<LoadedWorkspace>, StorageError> {
         let (workspace, committed) = if let Some(state) = hierarchy::read(&self.directory)? {
             state
-        } else if let Some(snapshot) = self.read_v1()? {
+        } else {
+            hierarchy::check_unindexed_bodies(&self.directory)?;
+            let Some(snapshot) = self.read_v1()? else {
+                return Ok(None);
+            };
             let committed = hierarchy::commit(
                 &self.directory,
                 snapshot.revision,
@@ -154,8 +212,6 @@ impl WorkspaceStore {
                 None,
             )?;
             (snapshot.workspace, committed)
-        } else {
-            return Ok(None);
         };
         let revision = committed.revision;
         session.committed = Some(committed);
@@ -278,9 +334,50 @@ fn atomic_write(
     file.as_file()
         .sync_all()
         .map_err(|error| StorageError::new(path, error))?;
-    file.persist(path)
-        .map_err(|error| StorageError::new(path, error.error))?;
+    let temp = file.into_temp_path();
+    replace_file(&temp, path).map_err(|error| StorageError::new(path, error))?;
     hierarchy::sync_directory(parent)
+}
+
+#[cfg(not(windows))]
+fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
+}
+
+#[cfg(windows)]
+fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::MOVEFILE_REPLACE_EXISTING;
+    move_write_through(from, to, MOVEFILE_REPLACE_EXISTING)
+}
+
+fn publish_path(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    return move_write_through(from, to, 0);
+    #[cfg(not(windows))]
+    fs::rename(from, to)
+}
+
+#[cfg(windows)]
+fn move_write_through(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+
+    fn wide(path: &Path) -> io::Result<Vec<u16>> {
+        let absolute = path
+            .parent()
+            .expect("workspace path has a parent")
+            .canonicalize()?
+            .join(path.file_name().expect("workspace path has a name"));
+        Ok(absolute.as_os_str().encode_wide().chain([0]).collect())
+    }
+
+    let from = wide(from)?;
+    let to = wide(to)?;
+    // SAFETY: both arguments are terminated UTF-16 paths and live through the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags | MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 fn write_json(path: &Path, data: &impl Serialize) -> Result<(), StorageError> {
@@ -301,4 +398,66 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, S
     serde_json::from_reader(BufReader::new(file))
         .map(Some)
         .map_err(|error| StorageError::new(path, error))
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use plaindesk_core::Memo;
+
+    #[test]
+    fn reopening_preserves_interrupted_editor_text_separately() {
+        let data = tempfile::tempdir().unwrap();
+        let path = data.path();
+        let store = WorkspaceStore::new(path.to_owned(), None);
+        let mut workspace = Workspace::default();
+        workspace.memos.push(Memo::new("已保存的正文".into()));
+        store.save(1, &workspace).unwrap();
+        let draft = EditingDraft {
+            display: "display".into(),
+            partition: workspace.main_partition_id.clone(),
+            entry: workspace.memos[0].id.clone(),
+            title: String::new(),
+            body: "还没保存的编辑\n第二行".into(),
+            kind: "memo".into(),
+            script_shell: "powershell".into(),
+            grid_tile: String::new(),
+            grid_row: String::new(),
+            grid_after: String::new(),
+        };
+        store
+            .checkpoint_drafts(std::slice::from_ref(&draft))
+            .unwrap();
+        drop(store);
+
+        let store = WorkspaceStore::new(path.to_owned(), None);
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.workspace, workspace);
+        assert_eq!(loaded.warnings.len(), 1);
+        let archive = fs::read_dir(path.join("recovered-drafts"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(
+            read_json::<Vec<EditingDraft>>(&archive).unwrap(),
+            Some(vec![draft])
+        );
+        assert!(store.load().unwrap().warnings.is_empty());
+    }
+
+    #[test]
+    fn missing_index_never_replaces_surviving_partitions_with_a_starter() {
+        let data = tempfile::tempdir().unwrap();
+        let path = data.path();
+        let body_dir = path.join("partitions").join("existing");
+        fs::create_dir_all(&body_dir).unwrap();
+        let body = body_dir.join("old.txt");
+        fs::write(&body, "保留").unwrap();
+        let store = WorkspaceStore::new(path.to_owned(), None);
+        assert!(store.load().is_err());
+        assert!(!path.join(hierarchy::INDEX_FILE).exists());
+        assert_eq!(fs::read_to_string(body).unwrap(), "保留");
+    }
 }

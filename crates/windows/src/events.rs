@@ -25,6 +25,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_DISPLAYCHANGE, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_NCCREATE, WM_NCDESTROY, WM_NULL,
     WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION,
+};
 use windows_sys::core::w;
 
 use crate::hotkey::{DESKTOP_HOTKEY_MESSAGE, WinVHook};
@@ -48,6 +51,8 @@ pub enum SystemEvent {
     ToggleDesktopLayer,
     DisplayChanged,
     ExplorerRestarted,
+    Suspending,
+    SessionEnding,
     OpenWindow,
     ShowDesktop,
     SettingsRequested,
@@ -260,6 +265,24 @@ unsafe extern "system" fn window_proc(
                     return 0;
                 }
                 WM_DISPLAYCHANGE => state.emit(SystemEvent::DisplayChanged),
+                WM_POWERBROADCAST if wparam == PBT_APMSUSPEND as usize => {
+                    state.emit(SystemEvent::Suspending);
+                    return 1;
+                }
+                WM_POWERBROADCAST if wparam == PBT_APMRESUMEAUTOMATIC as usize => {
+                    if state.register_interaction {
+                        restore_tray(window);
+                    }
+                    state.emit(SystemEvent::DisplayChanged);
+                    return 1;
+                }
+                WM_QUERYENDSESSION => return 1,
+                WM_ENDSESSION => {
+                    if wparam != 0 {
+                        state.emit(SystemEvent::SessionEnding);
+                    }
+                    return 0;
+                }
                 WM_SETTINGCHANGE if wparam == SPI_SETWORKAREA as usize => {
                     state.emit(SystemEvent::DisplayChanged);
                 }
@@ -445,6 +468,21 @@ mod tests {
             let taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
             assert_ne!(taskbar_created, 0);
             assert_ne!(PostMessageW(window, taskbar_created, 0, 0), 0);
+            assert_ne!(
+                PostMessageW(window, WM_POWERBROADCAST, PBT_APMSUSPEND as usize, 0),
+                0
+            );
+            assert_ne!(
+                PostMessageW(
+                    window,
+                    WM_POWERBROADCAST,
+                    PBT_APMRESUMEAUTOMATIC as usize,
+                    0
+                ),
+                0
+            );
+            assert_ne!(PostMessageW(window, WM_ENDSESSION, 0, 0), 0);
+            assert_ne!(PostMessageW(window, WM_ENDSESSION, 1, 0), 0);
             assert_ne!(PostMessageW(window, WM_HOTKEY, HOTKEY_ID as usize, 0), 0);
             assert_ne!(PostMessageW(window, DESKTOP_HOTKEY_MESSAGE, 0, 0), 0);
         }
@@ -455,6 +493,18 @@ mod tests {
         assert_eq!(
             receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
             SystemEvent::ExplorerRestarted
+        );
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
+            SystemEvent::Suspending
+        );
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
+            SystemEvent::DisplayChanged
+        );
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
+            SystemEvent::SessionEnding
         );
         assert_eq!(
             receiver.recv_timeout(Duration::from_secs(2)).unwrap(),

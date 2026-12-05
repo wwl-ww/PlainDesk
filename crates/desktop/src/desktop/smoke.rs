@@ -53,13 +53,18 @@ fn slint_branch_edit_persists_through_clean_exit() {
         .unwrap();
     let loaded = store.load().unwrap();
     let partition = loaded.workspace.main_partition_id.clone();
-    let save =
-        SaveWorker::start(store, |event| enqueue(move |session| session.saved(event))).unwrap();
+    let save = SaveWorker::start(store, |event| {
+        enqueue(move |session| session.persisted(event))
+    })
+    .unwrap();
     let session = Rc::new(RefCell::new(Session {
         app: Application::with_revision(loaded.workspace, loaded.revision),
         projection: Projection::new(Vec::new()),
         surfaces: BTreeMap::new(),
         topology_retry: Timer::default(),
+        editing_drafts: Vec::new(),
+        draft_checkpoint_failed: false,
+        detached_drafts: Vec::new(),
         save,
         saved_revision: loaded.revision,
         pending_revision: None,
