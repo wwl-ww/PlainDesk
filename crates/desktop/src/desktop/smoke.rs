@@ -10,6 +10,29 @@ use winit::platform::windows::EventLoopBuilderExtWindows;
 use super::surfaces::{native_of, native_of_window};
 use super::*;
 
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn DestroyWindow(window: *mut std::ffi::c_void) -> i32;
+}
+
+fn recreate_destroyed_surface(session: &mut Session) -> plaindesk_windows::NativeWindow {
+    let surface = session.surfaces.values_mut().next().unwrap();
+    let native = surface.native.unwrap();
+    // Mark the scratch window as mounted so the restart handler suspends it.
+    // The session remains windowed and recreates it without touching Explorer.
+    surface.spec.bounds = Some(plaindesk_windows::Rect {
+        x: 0,
+        y: 0,
+        width: 960,
+        height: 700,
+    });
+    // SAFETY: this is the scratch window owned by the current UI thread.
+    assert_ne!(unsafe { DestroyWindow(native.get() as _) }, 0);
+    surface.suspend_desktop();
+    session.event(SystemEvent::ExplorerRestarted);
+    native
+}
+
 #[test]
 fn slint_branch_edit_persists_through_clean_exit() {
     let desktop_mode = std::env::var_os("PLAINDESK_TEST_EXPLORER").is_some();
@@ -36,6 +59,7 @@ fn slint_branch_edit_persists_through_clean_exit() {
         app: Application::with_revision(loaded.workspace, loaded.revision),
         projection: Projection::new(Vec::new()),
         surfaces: BTreeMap::new(),
+        topology_retry: Timer::default(),
         save,
         saved_revision: loaded.revision,
         pending_revision: None,
@@ -49,6 +73,12 @@ fn slint_branch_edit_persists_through_clean_exit() {
     SESSION.with(|slot| *slot.borrow_mut() = Rc::downgrade(&session));
     session.borrow_mut().reconcile().unwrap();
 
+    let delivered = Rc::new(std::cell::Cell::new(false));
+    {
+        let _busy = session.borrow_mut();
+        let delivered = delivered.clone();
+        deliver(move |_| delivered.set(true));
+    }
     let result = Rc::new(RefCell::new(None));
     let callback_result = result.clone();
     let window = session
@@ -59,9 +89,39 @@ fn slint_branch_edit_persists_through_clean_exit() {
         .expect("a primary display or standalone view")
         .window
         .as_weak();
-    Timer::single_shot(Duration::from_millis(250), move || {
+    let recovery = Rc::new(RefCell::new(None));
+    if !desktop_mode {
+        let recovery = recovery.clone();
+        Timer::single_shot(Duration::from_millis(250), move || {
+            *recovery.borrow_mut() = Some(catch_unwind(AssertUnwindSafe(|| {
+                with_session(recreate_destroyed_surface).unwrap()
+            })));
+        });
+    }
+    Timer::single_shot(Duration::from_millis(500), move || {
         let result = catch_unwind(AssertUnwindSafe(|| {
-            let window = window.upgrade().unwrap();
+            assert!(delivered.get(), "queued work should survive a busy session");
+            let window = if desktop_mode {
+                window.upgrade().unwrap()
+            } else {
+                let old = recovery
+                    .borrow_mut()
+                    .take()
+                    .unwrap()
+                    .unwrap_or_else(|err| resume_unwind(err));
+                assert!(
+                    window.upgrade().is_none(),
+                    "destroyed component was retained"
+                );
+                with_session(|session| {
+                    let surface = session.surfaces.values().next().unwrap();
+                    let replacement = surface.native.expect("recreated native window");
+                    assert_ne!(replacement, old);
+                    assert!(plaindesk_windows::is_window_alive(replacement));
+                    surface.window.clone_strong()
+                })
+                .unwrap()
+            };
             assert!(
                 native_of(&window).is_some(),
                 "Slint should have a real Windows HWND"

@@ -17,13 +17,13 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CREATESTRUCTW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, DispatchMessageW, EndMenu, GWLP_USERDATA, GetCursorPos, GetMessageW,
-    GetSystemMetrics, GetWindowLongPtrW, IDI_APPLICATION, IMAGE_ICON, LR_SHARED, LoadIconW,
-    LoadImageW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SPI_SETWORKAREA, SetForegroundWindow,
-    SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY,
-    WM_LBUTTONDBLCLK, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_USER,
-    WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    GetSystemMetrics, GetWindowLongPtrW, IDI_APPLICATION, IMAGE_ICON, KillTimer, LR_SHARED,
+    LoadIconW, LoadImageW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
+    RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SPI_SETWORKAREA,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_NCCREATE, WM_NCDESTROY, WM_NULL,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows_sys::core::w;
 
@@ -35,6 +35,7 @@ const NIN_KEYSELECT: u32 = WM_USER + 1;
 const HOTKEY_ID: i32 = 1;
 pub const DESKTOP_HOTKEY_LABEL: &str = "Win+V";
 const TRAY_ID: u32 = 1;
+const TRAY_RETRY_TIMER: usize = 1;
 const OPEN: usize = 1;
 const DESKTOP: usize = 2;
 const SETTINGS: usize = 3;
@@ -173,7 +174,7 @@ fn run(
             None
         };
         let desktop = desktop_hook.is_some();
-        let tray = register_interaction && register_tray(hwnd(window));
+        let tray = register_interaction && restore_tray(hwnd(window));
         if ready
             .send(Ok((
                 window,
@@ -262,6 +263,10 @@ unsafe extern "system" fn window_proc(
                 WM_SETTINGCHANGE if wparam == SPI_SETWORKAREA as usize => {
                     state.emit(SystemEvent::DisplayChanged);
                 }
+                WM_TIMER if wparam == TRAY_RETRY_TIMER && state.register_interaction => {
+                    restore_tray(window);
+                    return 0;
+                }
                 WM_CLOSE => {
                     EndMenu();
                     DestroyWindow(window);
@@ -304,7 +309,7 @@ unsafe extern "system" fn window_proc(
                 }
                 _ if message == state.taskbar_created && message != 0 => {
                     if state.register_interaction {
-                        register_tray(window);
+                        restore_tray(window);
                     }
                     state.emit(SystemEvent::ExplorerRestarted);
                 }
@@ -322,6 +327,19 @@ fn tray_data(window: HWND) -> NOTIFYICONDATAW {
         uID: TRAY_ID,
         ..Default::default()
     }
+}
+
+fn restore_tray(window: HWND) -> bool {
+    let registered = register_tray(window);
+    // SAFETY: the event thread owns this window and handles its WM_TIMER messages.
+    unsafe {
+        if registered {
+            KillTimer(window, TRAY_RETRY_TIMER);
+        } else {
+            SetTimer(window, TRAY_RETRY_TIMER, 1_000, None);
+        }
+    }
+    registered
 }
 
 fn register_tray(window: HWND) -> bool {
@@ -424,12 +442,19 @@ mod tests {
         // SAFETY: only post fake events to the private hidden test window.
         unsafe {
             assert_ne!(PostMessageW(window, WM_DISPLAYCHANGE, 0, 0), 0);
+            let taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
+            assert_ne!(taskbar_created, 0);
+            assert_ne!(PostMessageW(window, taskbar_created, 0, 0), 0);
             assert_ne!(PostMessageW(window, WM_HOTKEY, HOTKEY_ID as usize, 0), 0);
             assert_ne!(PostMessageW(window, DESKTOP_HOTKEY_MESSAGE, 0, 0), 0);
         }
         assert_eq!(
             receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
             SystemEvent::DisplayChanged
+        );
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
+            SystemEvent::ExplorerRestarted
         );
         assert_eq!(
             receiver.recv_timeout(Duration::from_secs(2)).unwrap(),

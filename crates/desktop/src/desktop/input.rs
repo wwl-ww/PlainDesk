@@ -5,6 +5,7 @@ use plaindesk_core::{
 use plaindesk_ui::{DesktopWindow, EntryDraft};
 use slint::{CloseRequestResponse, ComponentHandle};
 
+use super::surfaces::Surface;
 use super::{Session, with_session};
 use crate::{settings, view};
 
@@ -375,8 +376,13 @@ pub(super) fn connect(window: &DesktopWindow, id: &str) {
     });
     let surface = id.to_owned();
     window.on_select_partition_image(move || {
-        let owner =
-            with_session(|session| session.surfaces.get(&surface).and_then(|s| s.native)).flatten();
+        let owner = with_session(|session| {
+            session
+                .surfaces
+                .get(&surface)
+                .and_then(Surface::ready_native)
+        })
+        .flatten();
         let result = owner
             .ok_or_else(|| std::io::Error::other("窗口尚未就绪"))
             .and_then(plaindesk_windows::pick_partition_image)

@@ -2,7 +2,7 @@ use plaindesk_ui::{DeskTheme, GridIconPicker};
 use slint::winit_030::{WinitWindowAccessor, winit::window::Theme};
 use slint::{
     CloseRequestResponse, ComponentHandle, LogicalSize, PhysicalPosition, PhysicalSize,
-    SharedString,
+    SharedString, Weak,
 };
 
 use super::surfaces::native_of_window;
@@ -30,10 +30,14 @@ impl Session {
             return Ok(());
         };
         if let Some(picker) = &surface.icon_picker {
-            if let Some(native) = native_of_window(picker.window()) {
+            let Some(native) = native_of_window(picker.window()) else {
+                return Ok(());
+            };
+            if plaindesk_windows::is_window_alive(native) {
                 let _ = plaindesk_windows::focus(native);
+                return Ok(());
             }
-            return Ok(());
+            surface.close_icon_picker();
         }
         let picker = GridIconPicker::new()?;
         picker
@@ -44,19 +48,18 @@ impl Session {
 
         let id = id.to_owned();
         let source = id.clone();
+        let origin = picker.as_weak();
         picker.on_picked(move |key| {
-            let source = source.clone();
-            let key = key.to_string();
-            enqueue(move |session| session.finish_grid_picker(&source, &key));
+            enqueue_picker_result(&source, &origin, key.to_string());
         });
         let source = id.clone();
+        let origin = picker.as_weak();
         picker.on_cancelled(move || {
-            let source = source.clone();
-            enqueue(move |session| session.finish_grid_picker(&source, ""));
+            enqueue_picker_result(&source, &origin, String::new());
         });
+        let origin = picker.as_weak();
         picker.window().on_close_requested(move || {
-            let id = id.clone();
-            enqueue(move |session| session.finish_grid_picker(&id, ""));
+            enqueue_picker_result(&id, &origin, String::new());
             CloseRequestResponse::KeepWindowShown
         });
 
@@ -84,7 +87,10 @@ impl Session {
             size.height as f32 / scale,
         ));
         picker.invoke_prepare(selected);
-        picker.show()?;
+        if let Err(error) = picker.show() {
+            let _ = picker.hide();
+            return Err(error);
+        }
         let actual = picker.window().size();
         picker.window().set_position(PhysicalPosition::new(
             origin.x + available.width.saturating_sub(actual.width) as i32 / 2,
@@ -104,12 +110,27 @@ impl Session {
         let Some(surface) = self.surfaces.get_mut(id) else {
             return;
         };
-        if let Some(picker) = surface.icon_picker.take() {
-            let _ = picker.hide();
-            if let Some(native) = surface.native {
+        if surface.close_icon_picker() {
+            if let Some(native) = surface.ready_native() {
                 let _ = plaindesk_windows::focus(native);
             }
             surface.window.invoke_finish_icon_choice(key.into());
         }
     }
+}
+
+fn enqueue_picker_result(id: &str, origin: &Weak<GridIconPicker>, key: String) {
+    let id = id.to_owned();
+    let origin = origin.clone();
+    enqueue(move |session| {
+        let current = session
+            .surfaces
+            .get(&id)
+            .and_then(|surface| surface.icon_picker.as_ref());
+        if let (Some(origin), Some(current)) = (origin.upgrade(), current)
+            && std::ptr::eq(origin.window(), current.window())
+        {
+            session.finish_grid_picker(&id, &key);
+        }
+    });
 }

@@ -5,12 +5,13 @@ use plaindesk_core::{Appearance, Partition, ScriptShell, Workspace};
 use plaindesk_ui::{DeskTheme, DesktopWindow, GridIconPicker, PartitionView, SplitHandleView};
 use plaindesk_windows::{DesktopHost, Monitor, NativeWindow, Rect};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use slint::{ComponentHandle, LogicalSize, SharedString, VecModel};
+use slint::{ComponentHandle, LogicalSize, SharedString, Timer, VecModel};
 
 use super::input::connect;
 use crate::settings;
 use crate::view::Source;
 
+#[derive(Clone)]
 pub(super) struct SurfaceSpec {
     pub(super) id: String,
     pub(super) source: Source,
@@ -30,6 +31,7 @@ pub(super) struct Surface {
     pub(super) split_handles: Rc<VecModel<SplitHandleView>>,
     pub(super) script_under_review: Option<(String, ScriptShell)>,
     pub(super) feedback_generation: u64,
+    pub(super) placement_retry: Timer,
     appearance: Option<Appearance>,
     shown: bool,
 }
@@ -56,6 +58,7 @@ impl Surface {
             split_handles,
             script_under_review: None,
             feedback_generation: 0,
+            placement_retry: Timer::default(),
             appearance: None,
             shown: false,
         })
@@ -93,8 +96,17 @@ impl Surface {
     }
 
     pub(super) fn update_host(&mut self, raised: bool) -> io::Result<bool> {
+        if !self.native_is_alive() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "desktop window was destroyed",
+            ));
+        }
         if !self.shown {
-            self.window.show().map_err(io::Error::other)?;
+            if let Err(error) = self.window.show() {
+                let _ = self.window.hide();
+                return Err(io::Error::other(error));
+            }
             self.shown = true;
         }
         let Some(native) = native_of(&self.window) else {
@@ -102,11 +114,9 @@ impl Surface {
         };
         self.native = Some(native);
         if let Some(bounds) = self.spec.bounds {
-            if let Some(host) = self
-                .host
-                .as_mut()
-                .filter(|host| host.is_attached() || host.is_raised())
-            {
+            if let Some(host) = self.host.as_mut().filter(|host| {
+                (host.is_attached() || host.is_raised()) && host.uses_current_desktop()
+            }) {
                 host.set_raised(raised, bounds)?;
             } else {
                 self.host.take();
@@ -117,28 +127,51 @@ impl Surface {
                 }
                 self.host = Some(host);
             }
-            self.window.set_surface_ready(true);
             self.window.window().request_redraw();
         }
+        self.window.set_surface_ready(true);
         Ok(true)
     }
 
+    pub(super) fn native_is_alive(&self) -> bool {
+        self.host.as_ref().map_or_else(
+            || self.native.is_none_or(plaindesk_windows::is_window_alive),
+            DesktopHost::is_window_alive,
+        )
+    }
+
+    pub(super) fn ready_native(&self) -> Option<NativeWindow> {
+        self.native
+            .filter(|_| self.window.get_surface_ready() && self.native_is_alive())
+    }
+
+    pub(super) fn close_icon_picker(&mut self) -> bool {
+        let Some(picker) = self.icon_picker.take() else {
+            return false;
+        };
+        let _ = picker.hide();
+        true
+    }
+
     pub(super) fn suspend_desktop(&mut self) {
-        if self.spec.bounds.is_none() {
-            return;
-        }
         self.window.set_surface_ready(false);
+        // Slint retains a shown component even after Windows destroys its HWND.
         if self.shown {
             let _ = self.window.hide();
             self.shown = false;
         }
-        self.host.take();
-        self.native = None;
+        // Keep evidence of a destroyed HWND so the next placement replaces its
+        // Slint component instead of trying to show the old native window.
+        if self.native_is_alive() {
+            self.host.take();
+            self.native = None;
+        }
     }
 }
 
 impl Drop for Surface {
     fn drop(&mut self) {
+        self.close_icon_picker();
         self.suspend_desktop();
     }
 }

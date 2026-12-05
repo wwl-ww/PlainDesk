@@ -122,6 +122,10 @@ impl DesktopHost {
         }
     }
 
+    pub fn uses_current_desktop(&self) -> bool {
+        find_desktop_host() == Some(self.parent)
+    }
+
     pub fn is_raised(&self) -> bool {
         // SAFETY: the marker verifies the original child HWND before querying its parent.
         self.is_window_alive()

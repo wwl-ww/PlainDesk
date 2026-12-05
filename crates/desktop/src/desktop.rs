@@ -21,7 +21,7 @@ use plaindesk_storage::WorkspaceStore;
 use plaindesk_windows::{APP_ICON_RESOURCE_ID, DesktopHost, Monitor, SystemEvent};
 use slint::winit_030::winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
 use slint::winit_030::winit::window::Icon;
-use slint::{ComponentHandle, Model, SharedString, Timer};
+use slint::{ComponentHandle, Model, SharedString, Timer, TimerMode};
 
 use crate::persistence::{SaveFinished, SaveWorker};
 use crate::view::{self, Projection, Source};
@@ -41,9 +41,18 @@ fn with_session<T>(apply: impl FnOnce(&mut Session) -> T) -> Option<T> {
 }
 
 fn enqueue(apply: impl FnOnce(&mut Session) + Send + 'static) {
-    let _ = slint::invoke_from_event_loop(move || {
-        with_session(apply);
-    });
+    let _ = slint::invoke_from_event_loop(move || deliver(apply));
+}
+
+fn deliver(apply: impl FnOnce(&mut Session) + 'static) {
+    let Some(session) = SESSION.with(|slot| slot.borrow().upgrade()) else {
+        return;
+    };
+    match session.try_borrow_mut() {
+        Ok(mut session) => apply(&mut session),
+        // A native modal loop can dispatch queued work during another UI callback.
+        Err(_) => Timer::single_shot(Duration::from_millis(25), move || deliver(apply)),
+    }
 }
 
 pub fn run() -> Result<(), Box<dyn Error>> {
@@ -86,6 +95,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         app: Application::with_revision(loaded.workspace, loaded.revision),
         projection: Projection::new(extensions.active),
         surfaces: BTreeMap::new(),
+        topology_retry: Timer::default(),
         save,
         saved_revision: loaded.revision,
         pending_revision: None,
@@ -128,6 +138,7 @@ struct Session {
     app: Application,
     projection: Projection,
     surfaces: BTreeMap<String, Surface>,
+    topology_retry: Timer,
     save: SaveWorker,
     saved_revision: u64,
     pending_revision: Option<u64>,
@@ -147,7 +158,27 @@ impl Session {
                 self.app.partitions_active(),
             )]
         } else {
-            let mut monitors = plaindesk_windows::monitors()?;
+            let mut monitors = match plaindesk_windows::monitors() {
+                Ok(monitors)
+                    if !monitors.is_empty()
+                        && monitors.iter().all(|monitor| {
+                            monitor.work_area.width > 0 && monitor.work_area.height > 0
+                        }) =>
+                {
+                    monitors
+                }
+                // Display enumeration can race with hot-plug or shell startup.
+                // Keep the last layout until Windows returns a usable snapshot.
+                _ => {
+                    self.topology_retry.start(
+                        TimerMode::SingleShot,
+                        Duration::from_secs(1),
+                        || deliver(Session::refresh_desktop),
+                    );
+                    return Ok(());
+                }
+            };
+            self.topology_retry.stop();
             if let Some(primary) = primary_display(self.app.workspace(), &monitors) {
                 monitors.swap(0, primary);
             }
@@ -162,15 +193,7 @@ impl Session {
         self.projection
             .retain_partition_images(self.app.workspace());
         self.surfaces.retain(|id, surface| {
-            specs.iter().any(|spec| spec.id == *id)
-                && surface.host.as_ref().map_or_else(
-                    || {
-                        surface
-                            .native
-                            .is_none_or(plaindesk_windows::is_window_alive)
-                    },
-                    DesktopHost::is_window_alive,
-                )
+            specs.iter().any(|spec| spec.id == *id) && surface.native_is_alive()
         });
         for spec in specs {
             let id = spec.id.clone();
@@ -183,6 +206,24 @@ impl Session {
             self.place(&id, 5);
         }
         Ok(())
+    }
+
+    fn refresh_desktop(&mut self) {
+        if let Err(error) = self.reconcile() {
+            self.say(format!("更新桌面失败：{error}"), true);
+        }
+    }
+
+    fn recover_missing_surfaces(&mut self) {
+        if !self.windowed
+            && (self.surfaces.is_empty()
+                || self
+                    .surfaces
+                    .values()
+                    .any(|surface| surface.ready_native().is_none()))
+        {
+            self.refresh_desktop();
+        }
     }
 
     fn ensure_layouts(&mut self, monitors: &[Monitor]) -> Result<(), Box<dyn Error>> {
@@ -311,33 +352,56 @@ impl Session {
     }
 
     fn place(&mut self, id: &str, retries: u8) {
-        let Some(surface) = self.surfaces.get_mut(id) else {
+        let Some(surface) = self.surfaces.get(id) else {
             return;
         };
-        match surface.update_host(self.desktop_raised) {
-            Ok(true) => {}
-            Ok(false) if retries > 0 => {
-                let id = id.to_owned();
-                Timer::single_shot(Duration::from_millis(35), move || {
-                    with_session(|session| session.place(&id, retries - 1));
-                });
-            }
-            Ok(false) => {
-                surface.suspend_desktop();
-                self.say("桌面视图未就绪，正在等待系统恢复。", true);
-            }
-            Err(error) => {
-                surface.suspend_desktop();
-                if retries > 0 {
-                    let id = id.to_owned();
-                    Timer::single_shot(Duration::from_millis(350), move || {
-                        with_session(|session| session.place(&id, retries - 1));
-                    });
-                } else {
-                    self.say(format!("无法挂载到 Windows 桌面：{error}"), true);
+        if !surface.native_is_alive() {
+            match Surface::create(surface.spec.clone()) {
+                Ok(replacement) => {
+                    self.surfaces.insert(id.to_owned(), replacement);
+                    self.render(id);
+                }
+                Err(error) => {
+                    self.say(format!("无法重建桌面窗口：{error}"), true);
+                    return;
                 }
             }
         }
+        let surface = self.surfaces.get_mut(id).unwrap();
+        surface.placement_retry.stop();
+        let retry_delay = match surface.update_host(self.desktop_raised) {
+            Ok(true) => return,
+            Ok(false) if retries > 0 => 35,
+            Ok(false) => 1_000,
+            Err(error) => {
+                surface.suspend_desktop();
+                let waiting_for_explorer =
+                    surface.spec.bounds.is_some() && error.kind() == io::ErrorKind::NotFound;
+                if retries == 0 && !waiting_for_explorer {
+                    self.say(format!("无法挂载到 Windows 桌面：{error}"), true);
+                    return;
+                }
+                if retries > 0 { 350 } else { 1_000 }
+            }
+        };
+        let id = id.to_owned();
+        let origin = surface.window.as_weak();
+        surface.placement_retry.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(retry_delay),
+            move || {
+                let id = id.clone();
+                let origin = origin.clone();
+                deliver(move |session| {
+                    if let (Some(origin), Some(surface)) =
+                        (origin.upgrade(), session.surfaces.get(&id))
+                        && std::ptr::eq(origin.window(), surface.window.window())
+                    {
+                        session.place(&id, retries.saturating_sub(1));
+                    }
+                });
+            },
+        );
     }
 
     fn say(&mut self, message: impl Into<SharedString>, error: bool) {
@@ -509,7 +573,7 @@ impl Session {
                 let result = self
                     .surfaces
                     .get(surface)
-                    .and_then(|s| s.native)
+                    .and_then(Surface::ready_native)
                     .ok_or_else(|| io::Error::other("窗口尚未就绪。"))
                     .and_then(|hwnd| plaindesk_windows::write_clipboard(hwnd, &text));
                 match result {
@@ -720,6 +784,7 @@ impl Session {
     }
 
     fn open(&mut self, search: bool) {
+        self.recover_missing_surfaces();
         let Some(surface) = self
             .surfaces
             .values()
@@ -735,7 +800,7 @@ impl Session {
         }
         .and_then(|()| {
             surface
-                .native
+                .ready_native()
                 .map(plaindesk_windows::focus)
                 .unwrap_or(Ok(()))
         });
@@ -751,6 +816,7 @@ impl Session {
         if self.exiting || self.windowed {
             return Ok(());
         }
+        self.recover_missing_surfaces();
         let raised = !self.desktop_raised
             || !self
                 .surfaces
@@ -791,7 +857,7 @@ impl Session {
                 .surfaces
                 .values()
                 .find(|surface| surface.spec.primary)
-                .and_then(|surface| surface.native)
+                .and_then(Surface::ready_native)
         {
             // If Windows declines activation, a click will activate the raised host.
             let _ = plaindesk_windows::focus(native);
@@ -826,14 +892,7 @@ impl Session {
             }
             SystemEvent::ExitRequested => self.exit(),
             SystemEvent::DisplayChanged | SystemEvent::ExplorerRestarted => {
-                if event == SystemEvent::ExplorerRestarted {
-                    for surface in self.surfaces.values_mut() {
-                        surface.suspend_desktop();
-                    }
-                }
-                if let Err(error) = self.reconcile() {
-                    self.say(format!("更新桌面失败：{error}"), true);
-                }
+                self.refresh_desktop();
             }
         }
     }
