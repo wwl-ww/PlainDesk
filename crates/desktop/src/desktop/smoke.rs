@@ -94,26 +94,42 @@ fn slint_branch_edit_persists_through_clean_exit() {
         .expect("a primary display or standalone view")
         .window
         .as_weak();
-    let recovery = Rc::new(RefCell::new(None));
-    if !desktop_mode {
-        let recovery = recovery.clone();
-        Timer::single_shot(Duration::from_millis(250), move || {
-            *recovery.borrow_mut() = Some(catch_unwind(AssertUnwindSafe(|| {
+    let mut recovery = None;
+    let mut finished = false;
+    let checks = Timer::default();
+    checks.start(TimerMode::Repeated, Duration::from_millis(25), move || {
+        if finished || !delivered.get() {
+            return;
+        }
+        let ready = with_session(|session| {
+            session
+                .surfaces
+                .values()
+                .any(|surface| surface.spec.primary && surface.ready_native().is_some())
+        })
+        .unwrap_or(false);
+        if !ready {
+            return;
+        }
+        if !desktop_mode && recovery.is_none() {
+            match catch_unwind(AssertUnwindSafe(|| {
                 with_session(recreate_destroyed_surface).unwrap()
-            })));
-        });
-    }
-    Timer::single_shot(Duration::from_millis(500), move || {
+            })) {
+                Ok(old) => recovery = Some(old),
+                Err(error) => {
+                    finished = true;
+                    *callback_result.borrow_mut() = Some(Err(error));
+                    let _ = slint::quit_event_loop();
+                }
+            }
+            return;
+        }
+        finished = true;
         let result = catch_unwind(AssertUnwindSafe(|| {
-            assert!(delivered.get(), "queued work should survive a busy session");
             let window = if desktop_mode {
                 window.upgrade().unwrap()
             } else {
-                let old = recovery
-                    .borrow_mut()
-                    .take()
-                    .unwrap()
-                    .unwrap_or_else(|err| resume_unwind(err));
+                let old = recovery.unwrap();
                 assert!(
                     window.upgrade().is_none(),
                     "destroyed component was retained"
@@ -496,7 +512,13 @@ fn slint_branch_edit_persists_through_clean_exit() {
             assert_eq!(window.global::<DeskTheme>().get_palette().grid_tile, color);
             with_session(Session::exit);
             (
-                partition, branch.id, entry.id, image.id, second.id, split.id, share,
+                partition.clone(),
+                branch.id,
+                entry.id,
+                image.id,
+                second.id,
+                split.id,
+                share,
             )
         }));
         if result.is_err() {
@@ -512,7 +534,7 @@ fn slint_branch_edit_persists_through_clean_exit() {
         let _ = slint::quit_event_loop();
     });
     slint::run_event_loop_until_quit().unwrap();
-    assert!(!*timeout.borrow(), "window never completed its exit save");
+    assert!(!*timeout.borrow(), "window recovery or exit save timed out");
     let (partition, branch, memo, image, short_memo, split_id, share) = result
         .borrow_mut()
         .take()
